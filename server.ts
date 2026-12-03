@@ -107,6 +107,7 @@ import {
   inferRpsComponentCode,
 } from './src/shared/gradebook.ts';
 import type {
+  AssessmentComponent,
   GradebookBulkAction,
   GradebookColumnKind,
   GradebookColumnSourceType,
@@ -6813,6 +6814,249 @@ app.post('/api/courses/:courseId/gradebook/sync-rps', requireAuth, requireDosen,
     });
 
     return res.json({ columns, syncedCount: syncedColumns.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Atomic component reorder, weight update, and automatic RPS assessmentComponents sync (enforces hard 100% cap)
+app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    if (!Array.isArray(body.assessmentComponents) || !Array.isArray(body.columns)) {
+      return res.status(400).json({ error: 'columns and assessmentComponents arrays are required.' });
+    }
+    if (body.assessmentComponents.length > 60 || body.columns.length > 250) {
+      return res.status(400).json({ error: 'Too many components or columns in sync payload.' });
+    }
+
+    const validatedComponents: AssessmentComponent[] = [];
+    const seenCodes = new Set<string>();
+    let totalWeight = 0;
+
+    for (const raw of body.assessmentComponents) {
+      if (!isPlainObject(raw)) {
+        return res.status(400).json({ error: 'Invalid assessment component entry.' });
+      }
+      const rec = raw as Record<string, unknown>;
+      const code = typeof rec.code === 'string' ? rec.code.trim().slice(0, 60) : '';
+      const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 160) : '';
+      const weight = typeof rec.weight === 'number' && Number.isFinite(rec.weight)
+        ? Math.round(rec.weight * 10) / 10
+        : NaN;
+      if (!code || !title || !Number.isFinite(weight) || weight < 0 || weight > 100) {
+        return res.status(400).json({ error: 'Each assessment component must have a valid code, title, and weight (0–100).' });
+      }
+      if (seenCodes.has(code)) {
+        return res.status(400).json({ error: `Duplicate assessment component code: ${code}.` });
+      }
+      seenCodes.add(code);
+      totalWeight = Math.round((totalWeight + weight) * 10) / 10;
+
+      const kind: AssessmentComponent['kind'] =
+        rec.kind === 'task' ? 'task' : 'component';
+      const comp: AssessmentComponent = { code, title, weight, kind };
+      if (typeof rec.componentType === 'string' && rec.componentType.trim()) {
+        comp.componentType = rec.componentType.trim().slice(0, 80);
+      }
+      if (typeof rec.bonusMax === 'number' && Number.isFinite(rec.bonusMax) && rec.bonusMax >= 0) {
+        comp.bonusMax = Math.round(rec.bonusMax * 10) / 10;
+      }
+      if (Array.isArray(rec.subCpmkCodes)) {
+        const cleanedCodes = rec.subCpmkCodes
+          .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+          .map((c) => c.trim().slice(0, 40))
+          .slice(0, 20);
+        if (cleanedCodes.length > 0) comp.subCpmkCodes = cleanedCodes;
+      }
+      if (isPlainObject(rec.details)) {
+        comp.details = rec.details as AssessmentComponent['details'];
+      }
+      validatedComponents.push(comp);
+    }
+
+    if (totalWeight > 100.001) {
+      return res.status(400).json({
+        error: `Total bobot komponen utama (${totalWeight}%) tidak boleh melebihi 100%.`,
+      });
+    }
+
+    const existingCourseCols = await gradebookRepo.listGradebookColumnsForCourses([courseId]);
+    const existingById = new Map(existingCourseCols.map((c) => [c.id, c]));
+
+    type ParsedColSync = {
+      persistedId: string | null;
+      sourceType: GradebookColumnSourceType;
+      sourceId: string | null;
+      title: string;
+      kind: GradebookColumnKind;
+      componentCode: string | null;
+      weight: number | null;
+      maxPoints: number;
+      bonusMax?: number;
+      sortOrder: number;
+      published?: boolean;
+      locked?: boolean;
+      includeInTotal?: boolean;
+      dueDate?: string | null;
+    };
+
+    const parsedColumns: ParsedColSync[] = [];
+    for (const raw of body.columns) {
+      if (!isPlainObject(raw)) {
+        return res.status(400).json({ error: 'Invalid column entry.' });
+      }
+      const rec = raw as Record<string, unknown>;
+      const persistedId = typeof rec.persistedId === 'string' && rec.persistedId.trim()
+        ? rec.persistedId.trim()
+        : null;
+      if (persistedId && !existingById.has(persistedId)) {
+        const foreign = await gradebookRepo.findGradebookColumnById(persistedId);
+        if (foreign && foreign.courseId !== courseId) {
+          return res.status(403).json({ error: 'Column does not belong to this course.' });
+        }
+        return res.status(404).json({ error: 'Gradebook column not found.' });
+      }
+
+      const sourceType = typeof rec.sourceType === 'string' ? rec.sourceType.trim() : 'manual';
+      if (!VALID_GB_SOURCE_TYPES.includes(sourceType as GradebookColumnSourceType)) {
+        return res.status(400).json({ error: 'Invalid sourceType.' });
+      }
+      const typedSource = sourceType as GradebookColumnSourceType;
+      const sourceId =
+        typedSource === 'attendance'
+          ? ATTENDANCE_SOURCE_ID
+          : typedSource === 'manual'
+          ? null
+          : typeof rec.sourceId === 'string' && rec.sourceId.trim()
+          ? rec.sourceId.trim().slice(0, 120)
+          : null;
+
+      const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 160) : '';
+      if (!title) {
+        return res.status(400).json({ error: 'Column title is required.' });
+      }
+
+      const rawKind = typeof rec.kind === 'string' ? rec.kind.trim() : 'manual';
+      if (!VALID_GB_COLUMN_KINDS.includes(rawKind as GradebookColumnKind)) {
+        return res.status(400).json({ error: 'Invalid gradebook column kind.' });
+      }
+
+      const maxPoints =
+        typeof rec.maxPoints === 'number' && Number.isFinite(rec.maxPoints) && rec.maxPoints > 0 && rec.maxPoints <= 10_000
+          ? Math.round(rec.maxPoints * 100) / 100
+          : NaN;
+      if (!Number.isFinite(maxPoints)) {
+        return res.status(400).json({ error: 'maxPoints must be a positive number up to 10000.' });
+      }
+
+      let weight: number | null = null;
+      if (rec.weight !== undefined && rec.weight !== null && rec.weight !== '') {
+        if (typeof rec.weight !== 'number' || !Number.isFinite(rec.weight) || rec.weight < 0 || rec.weight > 100) {
+          return res.status(400).json({ error: 'weight must be between 0 and 100 or null.' });
+        }
+        weight = Math.round(rec.weight * 100) / 100;
+      }
+
+      let bonusMax: number | undefined = undefined;
+      if (rec.bonusMax !== undefined && rec.bonusMax !== null && rec.bonusMax !== '') {
+        if (typeof rec.bonusMax !== 'number' || !Number.isFinite(rec.bonusMax) || rec.bonusMax < 0 || rec.bonusMax > 1000) {
+          return res.status(400).json({ error: 'bonusMax must be between 0 and 1000.' });
+        }
+        bonusMax = Math.round(rec.bonusMax * 100) / 100;
+      }
+
+      if (typeof rec.sortOrder !== 'number' || !Number.isInteger(rec.sortOrder)) {
+        return res.status(400).json({ error: 'sortOrder must be an integer.' });
+      }
+
+      const componentCode =
+        typeof rec.componentCode === 'string' && rec.componentCode.trim()
+          ? rec.componentCode.trim().slice(0, 60)
+          : null;
+
+      parsedColumns.push({
+        persistedId,
+        sourceType: typedSource,
+        sourceId,
+        title,
+        kind: rawKind as GradebookColumnKind,
+        componentCode,
+        weight,
+        maxPoints,
+        bonusMax,
+        sortOrder: rec.sortOrder,
+        published: typeof rec.published === 'boolean' ? rec.published : undefined,
+        locked: typeof rec.locked === 'boolean' ? rec.locked : undefined,
+        includeInTotal: typeof rec.includeInTotal === 'boolean' ? rec.includeInTotal : undefined,
+        dueDate:
+          rec.dueDate === null
+            ? null
+            : typeof rec.dueDate === 'string' && isValidIsoDate(rec.dueDate.trim())
+            ? rec.dueDate.trim()
+            : undefined,
+      });
+    }
+
+    for (const item of parsedColumns) {
+      if (item.persistedId) {
+        await gradebookRepo.updateGradebookColumn(item.persistedId, {
+          title: item.title,
+          kind: item.kind,
+          componentCode: item.componentCode,
+          weight: item.weight,
+          maxPoints: item.maxPoints,
+          ...(item.bonusMax !== undefined ? { bonusMax: item.bonusMax } : {}),
+          sortOrder: item.sortOrder,
+          ...(item.includeInTotal !== undefined ? { includeInTotal: item.includeInTotal } : {}),
+        });
+      } else {
+        await gradebookRepo.createOrUpsertGradebookColumn({
+          courseId,
+          sourceType: item.sourceType,
+          sourceId: item.sourceId,
+          title: item.title,
+          kind: item.kind,
+          componentCode: item.componentCode,
+          weight: item.weight,
+          maxPoints: item.maxPoints,
+          bonusMax: item.bonusMax,
+          sortOrder: item.sortOrder,
+          published: item.published,
+          locked: item.locked,
+          includeInTotal: item.includeInTotal,
+          dueDate: item.dueDate,
+        });
+      }
+    }
+
+    await coursesRepo.updateCourseAssessmentComponents(courseId, validatedComponents);
+    const freshColumns = await gradebookRepo.listGradebookColumnsForCourses([courseId]);
+
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action: 'Updated Gradebook Components & Synced RPS',
+      target: courseId,
+      targetId: courseId,
+      details: `Synced ${validatedComponents.length} RPS component(s) (total ${totalWeight}%) and ${parsedColumns.length} column(s).`,
+    });
+
+    return res.json({
+      columns: freshColumns,
+      assessmentComponents: validatedComponents,
+    });
   } catch (err) {
     next(err);
   }

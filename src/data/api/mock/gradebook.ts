@@ -382,6 +382,91 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
         };
       });
     },
+    syncComponentsAndRps(courseId, payload, requestId) {
+      return store.runMutation(
+        'gradebook.syncComponentsAndRps',
+        requestId ?? `mock-gb-compsync-${Date.now()}`,
+        () => {
+          const { columns } = ensureArrays();
+          const course = store.workspace.courses.find((c) => c.id === courseId);
+          if (!course) {
+            throw new ApiError({ code: 'NOT_FOUND', message: 'Course not found.', status: 404 });
+          }
+          const totalWeight =
+            Math.round(
+              payload.assessmentComponents.reduce((sum, c) => sum + Number(c.weight ?? 0), 0) * 10
+            ) / 10;
+          if (totalWeight > 100.001) {
+            throw new ApiError({
+              code: 'VALIDATION_ERROR',
+              message: `Total bobot komponen utama (${totalWeight}%) tidak boleh melebihi 100%.`,
+              status: 400,
+            });
+          }
+          const now = new Date().toISOString();
+          for (const item of payload.columns) {
+            const sourceId =
+              item.sourceType === 'attendance'
+                ? ATTENDANCE_SOURCE_ID
+                : item.sourceType === 'manual'
+                ? null
+                : item.sourceId ?? null;
+            const existing = item.persistedId
+              ? columns.find((c) => c.id === item.persistedId && c.courseId === courseId)
+              : item.sourceType !== 'manual' && sourceId
+              ? columns.find(
+                  (c) =>
+                    c.courseId === courseId &&
+                    c.sourceType === item.sourceType &&
+                    c.sourceId === sourceId
+                )
+              : undefined;
+
+            if (existing) {
+              Object.assign(existing, {
+                title: item.title,
+                kind: item.kind,
+                componentCode: item.componentCode,
+                weight: item.weight,
+                maxPoints: item.maxPoints,
+                ...(item.bonusMax !== undefined ? { bonusMax: item.bonusMax } : {}),
+                sortOrder: item.sortOrder,
+                ...(item.includeInTotal !== undefined ? { includeInTotal: item.includeInTotal } : {}),
+                updatedAt: now,
+              });
+            } else {
+              columns.push({
+                id: `gbcol-mock-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                courseId,
+                sourceType: item.sourceType,
+                sourceId,
+                kind: item.kind,
+                title: item.title,
+                componentCode: item.componentCode,
+                maxPoints: item.maxPoints,
+                weight: item.weight,
+                bonusMax: item.bonusMax ?? 0,
+                attendanceCredit: 0,
+                sortOrder: item.sortOrder,
+                published: item.published ?? false,
+                locked: item.locked ?? false,
+                includeInTotal: item.includeInTotal ?? true,
+                dueDate: item.dueDate ?? null,
+                createdAt: now,
+                updatedAt: now,
+              });
+            }
+          }
+
+          course.assessmentComponents = payload.assessmentComponents.map((c) => ({ ...c }));
+          pushEvent(courseId, 'components.synced', 'Komponen penilaian dan bobot RPS diperbarui.');
+          return {
+            columns: columns.filter((c) => c.courseId === courseId).map((c) => ({ ...c })),
+            assessmentComponents: course.assessmentComponents.map((c) => ({ ...c })),
+          };
+        }
+      );
+    },
     exportCsv(courseId, options) {
       return store.runQuery(() => {
         const { columns, entries } = ensureArrays();

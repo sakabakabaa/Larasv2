@@ -12,6 +12,7 @@ import {
   AIRecommendation,
   AnnotationSeverity,
   Announcement,
+  AssessmentComponent,
   Assignment,
   AssignmentCategory,
   AttendanceCellChange,
@@ -1990,6 +1991,28 @@ export interface GradebookFinalOverride {
   updatedBy?: string;
 }
 
+export interface GradebookComponentSyncColumnInput {
+  persistedId: string | null;
+  sourceType: GradebookColumnSourceType;
+  sourceId: string | null;
+  title: string;
+  kind: GradebookColumnKind;
+  componentCode: string | null;
+  weight: number | null;
+  maxPoints: number;
+  bonusMax?: number;
+  sortOrder: number;
+  published?: boolean;
+  locked?: boolean;
+  includeInTotal?: boolean;
+  dueDate?: string | null;
+}
+
+export interface GradebookComponentsSyncInput {
+  columns: GradebookComponentSyncColumnInput[];
+  assessmentComponents: AssessmentComponent[];
+}
+
 export interface GradebookApi {
   listCourseSummaries(): Promise<Result<{ summaries: GradebookCourseSummary[] }>>;
   listFinalOverrides(
@@ -2042,6 +2065,16 @@ export interface GradebookApi {
     courseId: string,
     requestId?: string
   ): Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
+  syncComponentsAndRps(
+    courseId: string,
+    payload: GradebookComponentsSyncInput,
+    requestId?: string
+  ): Promise<
+    Result<{
+      columns: GradebookColumn[];
+      assessmentComponents: AssessmentComponent[];
+    }>
+  >;
   exportCsv(
     courseId: string,
     options: { scope: GradebookCsvScope; delimiter?: ',' | ';'; sectionId?: string }

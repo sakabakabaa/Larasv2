@@ -41,7 +41,6 @@ import type {
   ResolvedStudentRow,
 } from '../../shared/gradebook';
 import {
-  buildKindGroupedGridColumns,
   clampColumnWidth,
   classifyStudentGradeStatus,
   COL_DEFAULT_WIDTH,
@@ -50,7 +49,6 @@ import {
   computeGroupSubtotalPct,
   computeRowWindow,
   isEmptyCountedCell,
-  DEFAULT_LAYOUT_PREFS,
   GROUP_SUMMARY_COL_WIDTH,
   loadLayoutPrefs,
   RESULT_FINAL_WIDTH,
@@ -60,13 +58,17 @@ import {
   ROW_HEIGHT_COMPACT,
   saveLayoutPrefs,
   STUDENT_COL_DEFAULT_WIDTH,
-  type ColumnKindGroupKey,
   type FinalGradeOverrideRecord,
-  type GridDisplayColumn,
   type PenilaianLayoutPrefs,
   type PenilaianStatusFilter,
   type StudentGradeStatus,
 } from '../../shared/penilaianWorkspace';
+import {
+  buildKomponenModel,
+  buildOrderedGridColumns,
+  formatWeightNumber,
+  type OrderedGridDisplayColumn,
+} from '../../shared/penilaianComponents';
 import { useT } from '../../i18n';
 import {
   compareRowsByColumn,
@@ -119,6 +121,13 @@ export interface PenilaianSpreadsheetProps {
   onEmptyCellModeChange?: (next: 'skip' | 'zero') => void;
   /** Column ids where an empty, counted cell is zero-filled in the zero version (from the ledger). */
   zeroFillColumnIds: readonly string[];
+  /** Synced canonical reordering callbacks (updates backend sortOrder + RPS order). */
+  onReorderMainItems?: (fromKey: string, toKey: string) => Promise<void>;
+  onReorderGroupSubItems?: (
+    groupKey: string,
+    fromColId: string,
+    toColId: string
+  ) => Promise<void>;
 }
 
 const formatFinalPct = (value: number | null): string => (value === null ? '-' : value.toFixed(1));
@@ -166,6 +175,8 @@ export const PenilaianSpreadsheet = forwardRef<
     emptyCellMode,
     onEmptyCellModeChange,
     zeroFillColumnIds,
+    onReorderMainItems,
+    onReorderGroupSubItems,
   },
   ref
 ) {
@@ -208,7 +219,17 @@ export const PenilaianSpreadsheet = forwardRef<
   const [openSummaryMenu, setOpenSummaryMenu] = useState(false);
   // Excel-style sort/filter menu on a header. One at a time. Key: student | kelas | final | grade | status | col:<id>
   const [openSortMenu, setOpenSortMenu] = useState<string | null>(null);
-  const [dragColId, setDragColId] = useState<string | null>(null);
+  const [collapsedBands, setCollapsedBands] = useState<Set<string>>(() => new Set());
+  const [expandedPopoverGroups, setExpandedPopoverGroups] = useState<Record<string, boolean>>({});
+  const [dragMainKey, setDragMainKey] = useState<string | null>(null);
+  const [dragOverMainKey, setDragOverMainKey] = useState<string | null>(null);
+  const [dragSubItem, setDragSubItem] = useState<{ groupKey: string; colId: string } | null>(null);
+  const [dragOverSubId, setDragOverSubId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCollapsedBands(new Set());
+    setExpandedPopoverGroups({});
+  }, [course.id]);
 
   // Active grid focus & inline editing state
   const [focusedCell, setFocusedCell] = useState<{ rowIdx: number; colIdx: number } | null>(null);
@@ -326,16 +347,17 @@ export const PenilaianSpreadsheet = forwardRef<
     return map;
   }, [sections]);
 
-  // 1. Ordered & filtered columns
+  // 1. Ordered & filtered columns (canonical backend sortOrder synced with Komponen)
   const orderedAllColumns = useMemo(() => {
-    const orderIdx = new Map<string, number>();
-    prefs.order.forEach((id, idx) => orderIdx.set(id, idx));
-    return [...columns].sort((a, b) => {
-      const ia = orderIdx.has(a.id) ? orderIdx.get(a.id)! : 10000 + a.sortOrder;
-      const ib = orderIdx.has(b.id) ? orderIdx.get(b.id)! : 10000 + b.sortOrder;
-      return ia - ib;
-    });
-  }, [columns, prefs.order]);
+    return [...columns].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title)
+    );
+  }, [columns]);
+
+  const komponenModel = useMemo(
+    () => buildKomponenModel(course, { columns: orderedAllColumns, rows }),
+    [course, orderedAllColumns, rows]
+  );
 
   const hiddenSet = useMemo(() => new Set(prefs.hiddenIds), [prefs.hiddenIds]);
 
@@ -353,15 +375,16 @@ export const PenilaianSpreadsheet = forwardRef<
     });
   }, [orderedAllColumns, hiddenSet, onlyNeedsGradingCols, rows]);
 
-  const collapsedGroupSet = useMemo(
-    () => new Set<ColumnKindGroupKey>(prefs.collapsedGroups),
-    [prefs.collapsedGroups]
+  const { bands, displayColumns } = useMemo(
+    () => buildOrderedGridColumns(visibleColumns, collapsedBands, course.assessmentComponents ?? []),
+    [visibleColumns, collapsedBands, course.assessmentComponents]
   );
 
-  const { bands, displayColumns } = useMemo(
-    () => buildKindGroupedGridColumns(visibleColumns, collapsedGroupSet),
-    [visibleColumns, collapsedGroupSet]
-  );
+  const bandByKey = useMemo(() => {
+    const map = new Map<string, (typeof bands)[number]>();
+    for (const band of bands) map.set(band.bandKey, band);
+    return map;
+  }, [bands]);
 
   const displayColWidths = useMemo(() => {
     return displayColumns.map((dc) => {
@@ -652,17 +675,14 @@ export const PenilaianSpreadsheet = forwardRef<
       if (targetDisplayIdx >= 0) {
         ensureCellVisible(0, targetDisplayIdx);
       } else {
-        updatePrefs((prev) => ({
-          ...prev,
-          collapsedGroups: [],
-        }));
+        setCollapsedBands(new Set());
       }
       setHighlightedColId(col.id);
       setJumpQuery('');
       setJumpOpen(false);
       setTimeout(() => setHighlightedColId(null), 1600);
     },
-    [displayColumns, ensureCellVisible, updatePrefs]
+    [displayColumns, ensureCellVisible]
   );
 
   // Column resize drag & double-click auto-fit
@@ -737,35 +757,18 @@ export const PenilaianSpreadsheet = forwardRef<
     setOpenSummaryMenu(false);
   }, [updatePrefs]);
 
-  // Reorder helper for Columns popover
-  const moveColumnOrder = useCallback(
-    (colId: string, direction: -1 | 1) => {
-      const currentOrder = orderedAllColumns.map((c) => c.id);
-      const idx = currentOrder.indexOf(colId);
-      const nextIdx = idx + direction;
-      if (idx < 0 || nextIdx < 0 || nextIdx >= currentOrder.length) return;
-      const copy = [...currentOrder];
-      const [moved] = copy.splice(idx, 1);
-      copy.splice(nextIdx, 0, moved);
-      updatePrefs((prev) => ({ ...prev, order: copy }));
+  // Synced visibility toggle for a group or individual column
+  const toggleColumnsVisibility = useCallback(
+    (colIds: readonly string[], makeVisible: boolean) => {
+      const idSet = new Set(colIds);
+      updatePrefs((prev) => ({
+        ...prev,
+        hiddenIds: makeVisible
+          ? prev.hiddenIds.filter((id) => !idSet.has(id))
+          : Array.from(new Set([...prev.hiddenIds, ...colIds])),
+      }));
     },
-    [orderedAllColumns, updatePrefs]
-  );
-
-  const dropReorderColumn = useCallback(
-    (targetColId: string) => {
-      if (!dragColId || dragColId === targetColId) return;
-      const currentOrder = orderedAllColumns.map((c) => c.id);
-      const fromIdx = currentOrder.indexOf(dragColId);
-      const toIdx = currentOrder.indexOf(targetColId);
-      if (fromIdx < 0 || toIdx < 0) return;
-      const copy = [...currentOrder];
-      const [moved] = copy.splice(fromIdx, 1);
-      copy.splice(toIdx, 0, moved);
-      updatePrefs((prev) => ({ ...prev, order: copy }));
-      setDragColId(null);
-    },
-    [dragColId, orderedAllColumns, updatePrefs]
+    [updatePrefs]
   );
 
   // Inline cell editing commit
@@ -849,7 +852,7 @@ export const PenilaianSpreadsheet = forwardRef<
 
   // Keyboard navigation on grid cells (Arrows, Enter, Tab, Alt+Left/Right resize)
   const handleCellKeyDown = useCallback(
-    (e: React.KeyboardEvent, rowIdx: number, colIdx: number, dc: GridDisplayColumn) => {
+    (e: React.KeyboardEvent, rowIdx: number, colIdx: number, dc: OrderedGridDisplayColumn) => {
       if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !dc.isGroupSummary) {
         e.preventDefault();
         const delta = e.key === 'ArrowLeft' ? -8 : 8;
@@ -1016,15 +1019,12 @@ export const PenilaianSpreadsheet = forwardRef<
   const visibleMiddleCols = displayColumns.slice(colWindow.startCol, colWindow.endCol);
   const visibleRows = processedRows.slice(rowWindow.startIndex, rowWindow.endIndex);
 
-  const toggleGroupCollapsed = (groupKey: ColumnKindGroupKey) => {
-    updatePrefs((prev) => {
-      const exists = prev.collapsedGroups.includes(groupKey);
-      return {
-        ...prev,
-        collapsedGroups: exists
-          ? prev.collapsedGroups.filter((g) => g !== groupKey)
-          : [...prev.collapsedGroups, groupKey],
-      };
+  const toggleBandCollapsed = (bandKey: string) => {
+    setCollapsedBands((prev) => {
+      const next = new Set(prev);
+      if (next.has(bandKey)) next.delete(bandKey);
+      else next.add(bandKey);
+      return next;
     });
   };
 
@@ -1217,7 +1217,7 @@ export const PenilaianSpreadsheet = forwardRef<
               )}
             </div>
 
-            {/* Columns visibility & reorder popover */}
+            {/* Atur Urutan Kolom & Visibility popover (synced with Komponen) */}
             <div className="relative" data-penilaian-popover>
               <button
                 type="button"
@@ -1226,24 +1226,30 @@ export const PenilaianSpreadsheet = forwardRef<
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink)] hover:border-[var(--border-strong)]"
               >
                 <Columns3 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                <span>
-                  {t('penilaian.toolbar.columnsBtn', {
-                    visible: visibleColumns.length,
-                    total: columns.length,
-                  })}
-                </span>
+                <span>{t('penilaian.toolbar.reorderBtn')}</span>
+                {visibleColumns.length < columns.length && (
+                  <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand-text)]">
+                    {visibleColumns.length}/{columns.length}
+                  </span>
+                )}
               </button>
 
               {columnsPopoverOpen && (
-                <div className="absolute right-0 mt-1.5 w-72 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl z-40 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[var(--text-ink)]">
-                      {t('penilaian.toolbar.columnsTitle')}
-                    </span>
+                <div className="absolute right-0 mt-1.5 w-80 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-semibold text-[var(--text-ink)] block">
+                        {t('penilaian.toolbar.reorderTitle')}
+                      </span>
+                      <span className="text-[10.5px] text-[var(--text-ink-3)]">
+                        {t('penilaian.toolbar.reorderSyncedHint')}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setOnlyNeedsGradingCols(false);
+                        setCollapsedBands(new Set());
                         updatePrefs((p) => ({
                           ...p,
                           hiddenIds: [],
@@ -1251,13 +1257,13 @@ export const PenilaianSpreadsheet = forwardRef<
                           collapsedGroups: [],
                         }));
                       }}
-                      className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
+                      className="text-[11px] font-medium text-[var(--brand-text)] hover:underline shrink-0"
                     >
                       {t('penilaian.toolbar.showAllColumns')}
                     </button>
                   </div>
 
-                  <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink-2)] cursor-pointer">
+                  <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink-2)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={onlyNeedsGradingCols}
@@ -1266,64 +1272,288 @@ export const PenilaianSpreadsheet = forwardRef<
                     <span>{t('penilaian.toolbar.onlyNeedsGrading')}</span>
                   </label>
 
-                  <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]/60">
-                    {orderedAllColumns.map((col, idx) => {
-                      const isVisible = !hiddenSet.has(col.id);
+                  <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
+                    {komponenModel.mainItems.map((item, idx) => {
+                      const memberIds = item.columns.map((c) => c.id);
+                      const visibleCount = memberIds.filter((id) => !hiddenSet.has(id)).length;
+                      const allVisible = visibleCount === memberIds.length;
+                      const isExpandedGroup = Boolean(expandedPopoverGroups[item.key]);
+                      const isDragOver = dragOverMainKey === item.key && dragMainKey !== item.key;
+
                       return (
                         <div
-                          key={col.id}
-                          draggable
-                          onDragStart={() => setDragColId(col.id)}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={() => dropReorderColumn(col.id)}
-                          className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                          key={item.key}
+                          className={`rounded-xl border transition-colors ${
+                            isDragOver
+                              ? 'border-[var(--brand-action)] bg-[var(--brand-tint)]/35'
+                              : 'border-transparent hover:bg-[var(--bg-surface-2)]/70'
+                          }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              title={t('penilaian.toolbar.dragToReorder')}
-                              className="cursor-grab text-[var(--text-ink-3)]"
-                            >
-                              <GripVertical className="w-3.5 h-3.5" />
-                            </span>
-                            <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                          <div
+                            draggable={Boolean(onReorderMainItems)}
+                            onDragStart={() => setDragMainKey(item.key)}
+                            onDragOver={(e) => {
+                              if (!dragMainKey || dragMainKey === item.key) return;
+                              e.preventDefault();
+                              setDragOverMainKey(item.key);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverMainKey === item.key) setDragOverMainKey(null);
+                            }}
+                            onDrop={() => {
+                              if (dragMainKey && dragMainKey !== item.key && onReorderMainItems) {
+                                void onReorderMainItems(dragMainKey, item.key);
+                              }
+                              setDragMainKey(null);
+                              setDragOverMainKey(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragMainKey(null);
+                              setDragOverMainKey(null);
+                            }}
+                            className="px-2 py-1.5 flex items-center justify-between gap-1.5 text-xs"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {onReorderMainItems && (
+                                <span
+                                  title={t('penilaian.toolbar.dragToReorder')}
+                                  className="cursor-grab text-[var(--text-ink-3)] shrink-0"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
+                              )}
                               <input
                                 type="checkbox"
-                                checked={isVisible}
-                                onChange={() =>
-                                  updatePrefs((p) => ({
-                                    ...p,
-                                    hiddenIds: isVisible
-                                      ? [...p.hiddenIds, col.id]
-                                      : p.hiddenIds.filter((id) => id !== col.id),
-                                  }))
-                                }
+                                checked={allVisible}
+                                onChange={() => toggleColumnsVisibility(memberIds, !allVisible)}
+                                aria-label={item.title}
                               />
-                              <span className="truncate text-[var(--text-ink)]">{col.title}</span>
-                            </label>
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: item.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate font-medium text-[var(--text-ink)]">
+                                {item.title}
+                              </span>
+                              <span className="font-mono tabular-nums text-[10.5px] text-[var(--text-ink-3)] shrink-0">
+                                {formatWeightNumber(item.weight)}%
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {item.isGroup && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedPopoverGroups((prev) => ({
+                                      ...prev,
+                                      [item.key]: !prev[item.key],
+                                    }))
+                                  }
+                                  aria-expanded={isExpandedGroup}
+                                  aria-label={
+                                    isExpandedGroup
+                                      ? t('penilaian.komponen.collapseGroup')
+                                      : t('penilaian.komponen.expandGroup')
+                                  }
+                                  className="p-1 rounded hover:bg-[var(--bg-surface)] text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                                >
+                                  {isExpandedGroup ? (
+                                    <ChevronDown className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronRight className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                              {onReorderMainItems && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => {
+                                      const prevItem = komponenModel.mainItems[idx - 1];
+                                      if (prevItem) void onReorderMainItems(item.key, prevItem.key);
+                                    }}
+                                    aria-label={t('penilaian.komponen.moveUp')}
+                                    className="p-1 rounded hover:bg-[var(--bg-surface)] text-[var(--text-ink-3)] disabled:opacity-25"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === komponenModel.mainItems.length - 1}
+                                    onClick={() => {
+                                      const nextItem = komponenModel.mainItems[idx + 1];
+                                      if (nextItem) void onReorderMainItems(item.key, nextItem.key);
+                                    }}
+                                    aria-label={t('penilaian.komponen.moveDown')}
+                                    className="p-1 rounded hover:bg-[var(--bg-surface)] text-[var(--text-ink-3)] disabled:opacity-25"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => moveColumnOrder(col.id, -1)}
-                              aria-label="Move up"
-                              className="p-1 rounded hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] disabled:opacity-30"
-                            >
-                              <ArrowUp className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === orderedAllColumns.length - 1}
-                              onClick={() => moveColumnOrder(col.id, 1)}
-                              aria-label="Move down"
-                              className="p-1 rounded hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] disabled:opacity-30"
-                            >
-                              <ArrowDown className="w-3 h-3" />
-                            </button>
-                          </div>
+
+                          {/* Expandable sub-item ordering for multi-column groups (e.g. Tugas -> TP1..TP6) */}
+                          {item.isGroup && isExpandedGroup && (
+                            <div className="pl-7 pr-2 pb-1.5 space-y-0.5 border-t border-[var(--border-subtle)]/60 pt-1">
+                              {item.columns.map((subCol, subIdx) => {
+                                const subVisible = !hiddenSet.has(subCol.id);
+                                const isSubOver =
+                                  dragOverSubId === subCol.id &&
+                                  dragSubItem?.groupKey === item.key &&
+                                  dragSubItem.colId !== subCol.id;
+                                return (
+                                  <div
+                                    key={subCol.id}
+                                    draggable={Boolean(onReorderGroupSubItems)}
+                                    onDragStart={() =>
+                                      setDragSubItem({ groupKey: item.key, colId: subCol.id })
+                                    }
+                                    onDragOver={(e) => {
+                                      if (
+                                        !dragSubItem ||
+                                        dragSubItem.groupKey !== item.key ||
+                                        dragSubItem.colId === subCol.id
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      setDragOverSubId(subCol.id);
+                                    }}
+                                    onDragLeave={() => {
+                                      if (dragOverSubId === subCol.id) setDragOverSubId(null);
+                                    }}
+                                    onDrop={() => {
+                                      if (
+                                        dragSubItem &&
+                                        dragSubItem.groupKey === item.key &&
+                                        dragSubItem.colId !== subCol.id &&
+                                        onReorderGroupSubItems
+                                      ) {
+                                        void onReorderGroupSubItems(
+                                          item.key,
+                                          dragSubItem.colId,
+                                          subCol.id
+                                        );
+                                      }
+                                      setDragSubItem(null);
+                                      setDragOverSubId(null);
+                                    }}
+                                    onDragEnd={() => {
+                                      setDragSubItem(null);
+                                      setDragOverSubId(null);
+                                    }}
+                                    className={`px-1.5 py-1 rounded-lg flex items-center justify-between gap-1.5 text-[11.5px] ${
+                                      isSubOver
+                                        ? 'bg-[var(--brand-tint)]/50 ring-1 ring-[var(--brand-action)]'
+                                        : 'hover:bg-[var(--bg-surface)]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      {onReorderGroupSubItems && (
+                                        <span className="cursor-grab text-[var(--text-ink-3)] shrink-0">
+                                          <GripVertical className="w-3 h-3" />
+                                        </span>
+                                      )}
+                                      <input
+                                        type="checkbox"
+                                        checked={subVisible}
+                                        onChange={() =>
+                                          toggleColumnsVisibility([subCol.id], !subVisible)
+                                        }
+                                        aria-label={subCol.title}
+                                      />
+                                      <span className="truncate text-[var(--text-ink-2)]">
+                                        {subCol.title}
+                                      </span>
+                                    </div>
+                                    {onReorderGroupSubItems && (
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={subIdx === 0}
+                                          onClick={() => {
+                                            const prevSub = item.columns[subIdx - 1];
+                                            if (prevSub) {
+                                              void onReorderGroupSubItems(
+                                                item.key,
+                                                subCol.id,
+                                                prevSub.id
+                                              );
+                                            }
+                                          }}
+                                          aria-label={t('penilaian.komponen.moveUp')}
+                                          className="p-0.5 rounded hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] disabled:opacity-25"
+                                        >
+                                          <ArrowUp className="w-2.5 h-2.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={subIdx === item.columns.length - 1}
+                                          onClick={() => {
+                                            const nextSub = item.columns[subIdx + 1];
+                                            if (nextSub) {
+                                              void onReorderGroupSubItems(
+                                                item.key,
+                                                subCol.id,
+                                                nextSub.id
+                                              );
+                                            }
+                                          }}
+                                          aria-label={t('penilaian.komponen.moveDown')}
+                                          className="p-0.5 rounded hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] disabled:opacity-25"
+                                        >
+                                          <ArrowDown className="w-2.5 h-2.5" />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
+
+                    {komponenModel.bonusItems.length > 0 && (
+                      <div className="pt-1.5 mt-1.5 border-t border-[var(--border-subtle)] space-y-1">
+                        {komponenModel.bonusItems.map((bonus) => {
+                          const isVisible = !hiddenSet.has(bonus.column.id);
+                          return (
+                            <label
+                              key={bonus.key}
+                              className="px-2 py-1.5 rounded-xl hover:bg-[var(--bg-surface-2)]/70 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isVisible}
+                                  onChange={() =>
+                                    toggleColumnsVisibility([bonus.column.id], !isVisible)
+                                  }
+                                />
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: bonus.color }}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate font-medium text-[var(--text-ink)]">
+                                  {bonus.title}
+                                </span>
+                              </span>
+                              <span className="font-mono tabular-nums text-[10.5px] font-semibold text-[var(--semantic-success)] shrink-0">
+                                +{formatWeightNumber(bonus.maxBonus)}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1460,7 +1690,7 @@ export const PenilaianSpreadsheet = forwardRef<
                     </span>
                   </div>
 
-                  {/* Middle Kind Bands */}
+                  {/* Middle Component Bands (exact canonical Komponen order) */}
                   <div className="flex items-stretch shrink-0" style={{ width: `${colWindow.totalWidthPx}px` }}>
                     {bands.map((band) => {
                       const bandWidth = band.displayColumns.reduce((sum, dc) => {
@@ -1469,39 +1699,71 @@ export const PenilaianSpreadsheet = forwardRef<
                           : clampColumnWidth(prefs.widths[dc.id] ?? COL_DEFAULT_WIDTH, false);
                         return sum + w;
                       }, 0);
-                      const groupLabel = t(`penilaian.grid.group.${band.groupKey}`);
+                      const badgeText = band.isBonus
+                        ? `+${formatWeightNumber(band.bonusMax ?? 5)}`
+                        : band.weight !== null
+                        ? `${formatWeightNumber(band.weight)}%`
+                        : null;
+
                       return (
                         <div
-                          key={band.groupKey}
+                          key={band.bandKey}
                           style={{ width: `${bandWidth}px` }}
-                          className="shrink-0 px-2 flex items-center justify-between border-r border-[var(--border-subtle)] overflow-hidden"
+                          className="shrink-0 px-2.5 flex items-center justify-between gap-1.5 border-r border-[var(--border-subtle)] overflow-hidden"
                         >
-                          <button
-                            type="button"
-                            onClick={() => toggleGroupCollapsed(band.groupKey)}
-                            title={
-                              band.collapsed
-                                ? t('penilaian.grid.groupExpand', {
-                                    group: groupLabel,
-                                    count: band.totalColumnsInGroup,
-                                  })
-                                : t('penilaian.grid.groupCollapse', {
-                                    group: groupLabel,
-                                    count: band.totalColumnsInGroup,
-                                  })
-                            }
-                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)] truncate"
-                          >
-                            {band.collapsed ? (
-                              <ChevronRight className="w-3 h-3 shrink-0" />
-                            ) : (
-                              <ChevronDown className="w-3 h-3 shrink-0" />
-                            )}
-                            <span className="truncate">{groupLabel}</span>
-                            <span className="font-mono text-[10px] opacity-75">
-                              ({band.totalColumnsInGroup})
+                          {band.isCollapsible ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleBandCollapsed(band.bandKey)}
+                              title={
+                                band.collapsed
+                                  ? t('penilaian.grid.groupExpand', {
+                                      group: band.title,
+                                      count: band.totalColumnsInGroup,
+                                    })
+                                  : t('penilaian.grid.groupCollapse', {
+                                      group: band.title,
+                                      count: band.totalColumnsInGroup,
+                                    })
+                              }
+                              className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold normal-case tracking-normal text-[var(--text-ink)] hover:text-[var(--brand-text)] truncate min-w-0"
+                            >
+                              {band.collapsed ? (
+                                <ChevronRight className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3 shrink-0" />
+                              )}
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: band.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{band.title}</span>
+                              <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
+                                ({band.totalColumnsInGroup})
+                              </span>
+                            </button>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold normal-case tracking-normal text-[var(--text-ink-2)] truncate min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: band.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{band.title}</span>
+                            </div>
+                          )}
+                          {badgeText && (
+                            <span
+                              className={`font-mono tabular-nums text-[10.5px] font-semibold shrink-0 ${
+                                band.isBonus
+                                  ? 'text-[var(--semantic-success)]'
+                                  : 'text-[var(--text-ink-2)]'
+                              }`}
+                            >
+                              {badgeText}
                             </span>
-                          </button>
+                          )}
                         </div>
                       );
                     })}
@@ -1730,7 +1992,8 @@ export const PenilaianSpreadsheet = forwardRef<
                     const isHighlighted = highlightedColId === dc.id;
 
                     if (dc.isGroupSummary) {
-                      const groupLabel = t(`penilaian.grid.group.${dc.groupKey}`);
+                      const band = bandByKey.get(dc.bandKey);
+                      const groupLabel = band?.title ?? dc.bandKey;
                       const groupSortKey = `col:${dc.id}`;
                       return (
                         <div
@@ -1742,14 +2005,14 @@ export const PenilaianSpreadsheet = forwardRef<
                           <div className="flex items-start justify-between gap-1 min-w-0">
                             <button
                               type="button"
-                              onClick={() => toggleGroupCollapsed(dc.groupKey)}
+                              onClick={() => toggleBandCollapsed(dc.bandKey)}
                               className="text-left group min-w-0 flex-1"
                             >
                               <span className="text-[11px] font-semibold text-[var(--brand-text)] group-hover:underline block truncate">
                                 {t('penilaian.grid.groupSubtotal', { group: groupLabel })}
                               </span>
                               <span className="text-[10px] text-[var(--text-ink-3)] font-mono">
-                                {dc.sourceColumns.length} col (%)
+                                {dc.sourceColumns.length} item (%)
                               </span>
                             </button>
                             <HeaderSortMenu
@@ -1883,18 +2146,33 @@ export const PenilaianSpreadsheet = forwardRef<
                           </HeaderSortMenu>
                         </div>
 
-                        <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums text-[var(--text-ink-3)]">
-                          <span className="truncate">
-                            {t('penilaian.grid.maxShort', { max: col.maxPoints })}
-                          </span>
-                          <span className="shrink-0 font-semibold text-[var(--text-ink-2)]">
-                            {col.weight !== null && col.weight > 0
-                              ? `${col.weight}%`
-                              : col.kind === 'bonus'
-                              ? `+${col.bonusMax ?? 10}`
-                              : '-'}
-                          </span>
-                        </div>
+                        {(() => {
+                          const parentBand = bandByKey.get(dc.bandKey);
+                          const displayWeight =
+                            parentBand && !parentBand.isCollapsible && !parentBand.isBonus
+                              ? parentBand.weight
+                              : col.weight;
+                          const isBonusCol = col.kind === 'bonus';
+                          const bonusCap = col.bonusMax > 0 ? col.bonusMax : col.maxPoints;
+                          return (
+                            <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                              <span className="truncate">/{col.maxPoints}</span>
+                              {isBonusCol ? (
+                                <span className="shrink-0 font-semibold text-[var(--semantic-success)]">
+                                  +{formatWeightNumber(bonusCap)}
+                                </span>
+                              ) : parentBand?.isCollapsible ? (
+                                <span className="shrink-0 text-[var(--text-ink-3)]">
+                                  {parentBand.title}
+                                </span>
+                              ) : displayWeight !== null && displayWeight > 0 ? (
+                                <span className="shrink-0 font-semibold text-[var(--text-ink-2)]">
+                                  {formatWeightNumber(displayWeight)}%
+                                </span>
+                              ) : null}
+                            </div>
+                          );
+                        })()}
 
                         {/* Column header action menu */}
                         {menuOpen && (

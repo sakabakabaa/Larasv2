@@ -5,12 +5,14 @@ import {
   GradebookChangeSetCreateInput,
   GradebookColumnPatchInput,
   GradebookColumnUpsertInput,
+  GradebookComponentsSyncInput,
   GradebookCourseSummary,
   GradebookEntryUpsertInput,
   GradebookFinalOverride,
   paginateArray,
 } from '../types';
 import type {
+  AssessmentComponent,
   GradebookBulkAction,
   GradebookChangeSet,
   GradebookColumn,
@@ -180,6 +182,20 @@ export function createRealGradebookApi(): GradebookApi {
           `/api/courses/${encodeURIComponent(courseId)}/gradebook/sync-rps`,
           { method: 'POST', requestId }
         );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    syncComponentsAndRps(courseId, payload: GradebookComponentsSyncInput, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          columns: GradebookColumn[];
+          assessmentComponents: AssessmentComponent[];
+        }>(`/api/courses/${encodeURIComponent(courseId)}/gradebook/components/sync`, {
+          method: 'PUT',
+          body: payload,
+          requestId,
+        });
         swrCache.invalidate('workspace');
         return res;
       });

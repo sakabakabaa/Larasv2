@@ -6,5 +6,7 @@ export {
   AddComponentModal,
   type PenilaianKomponenTabProps,
   type AddComponentModalProps,
+  type ComponentModalSavePayload,
 } from './PenilaianKomponenTab';
+export { WeightDonutCard, type WeightDonutCardProps } from './WeightDonutCard';
 export { PenilaianAnalitikTab, type PenilaianAnalitikTabProps } from './PenilaianAnalitikTab';

@@ -19,6 +19,7 @@ import type {
   AgentTask,
   AIRecommendation,
   Announcement,
+  AssessmentComponent,
   ClassMeeting,
   Course,
   CourseExam,
@@ -248,6 +249,22 @@ export async function updateCoursePlan(courseId: string, plan: RpsPlanPayload) {
       sections: plan.sections,
       assessmentComponents: plan.assessmentComponents,
       courseDetails: plan.courseDetails,
+      updatedAt: new Date(),
+    })
+    .where(eq(courses.id, courseId))
+    .returning();
+  return row ?? null;
+}
+
+export async function updateCourseAssessmentComponents(
+  courseId: string,
+  assessmentComponents: AssessmentComponent[]
+) {
+  const db = getDb();
+  const [row] = await db
+    .update(courses)
+    .set({
+      assessmentComponents,
       updatedAt: new Date(),
     })
     .where(eq(courses.id, courseId))

@@ -11,6 +11,7 @@ import {
   AIRecommendation,
   AnnotationSeverity,
   Announcement,
+  AssessmentComponent,
   Assignment,
   AssignmentCategory,
   AttendanceCellChange,
@@ -90,6 +91,7 @@ import {
   CourseSectionsMutation,
   GradebookColumnPatchInput,
   GradebookColumnUpsertInput,
+  GradebookComponentsSyncInput,
   GradebookEntryUpsertInput,
   ImpersonationSessionInfo,
   ImpersonationStartResponse,
@@ -662,6 +664,15 @@ interface LMSContextValue {
   syncGradebookWithRps: (
     courseId: string
   ) => Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
+  syncGradebookComponentsAndRps: (
+    courseId: string,
+    payload: GradebookComponentsSyncInput
+  ) => Promise<
+    Result<{
+      columns: GradebookColumn[];
+      assessmentComponents: AssessmentComponent[];
+    }>
+  >;
   exportGradebookCsv: (
     courseId: string,
     options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
@@ -4569,6 +4580,42 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [pushToast, reportApiError]
   );
 
+  const syncGradebookComponentsAndRps = useCallback(
+    async (
+      courseId: string,
+      payload: GradebookComponentsSyncInput
+    ): Promise<
+      Result<{
+        columns: GradebookColumn[];
+        assessmentComponents: AssessmentComponent[];
+      }>
+    > => {
+      const res = await api.gradebook.syncComponentsAndRps(
+        courseId,
+        payload,
+        generateRequestId()
+      );
+      if (res.ok) {
+        setGradebookColumns((prev) => [
+          ...prev.filter((c) => c.courseId !== courseId),
+          ...res.data.columns,
+        ]);
+        setCourses((prev) =>
+          prev.map((course) =>
+            course.id === courseId
+              ? { ...course, assessmentComponents: res.data.assessmentComponents }
+              : course
+          )
+        );
+        return res;
+      }
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
+      return res;
+    },
+    [pushToast, reportApiError]
+  );
+
   const exportGradebookCsv = useCallback(
     async (
       courseId: string,
@@ -5225,6 +5272,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     upsertGradebookEntry,
     applyGradebookBulkAction,
     syncGradebookWithRps,
+    syncGradebookComponentsAndRps,
     exportGradebookCsv,
     uploadCourseFile,
     downloadCourseFile,
