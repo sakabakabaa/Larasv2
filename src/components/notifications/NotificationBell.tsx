@@ -131,10 +131,10 @@ export const NotificationBell: React.FC = () => {
         aria-controls={open ? 'student-notifications-popover' : undefined}
         aria-label={bellAriaLabel}
         title={bellAriaLabel}
-        className={`relative inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+        className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
           open
             ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
-            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-2)]'
         }`}
       >
         <Bell className="w-4 h-4" aria-hidden="true" />

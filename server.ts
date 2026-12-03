@@ -336,14 +336,14 @@ function setSessionCookie(res: Response, session: { token: string; persistent: b
     : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE}=${encodeURIComponent(session.token)}; Path=/${maxAge}; HttpOnly; Secure; SameSite=Lax`
+    `${SESSION_COOKIE}=${encodeURIComponent(session.token)}; Path=/${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
   );
 }
 
 function clearSessionCookie(res: Response) {
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
+    `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
   );
 }
 

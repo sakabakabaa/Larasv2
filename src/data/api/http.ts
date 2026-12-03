@@ -295,12 +295,16 @@ function makeNonce(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// Unique per-window identifier so BroadcastChannel messages created on throwaway
+// channel instances never self-deliver back to the originating tab.
+const CURRENT_TAB_ID = `tab-${makeNonce()}`;
+
 // In-memory-only cross-tab sync for rotated Bearer tokens (never written to localStorage).
 export function broadcastTokenRotation(token: string): void {
   if (!token || typeof BroadcastChannel === 'undefined') return;
   try {
     const ch = new BroadcastChannel(TOKEN_SYNC_CHANNEL_NAME);
-    ch.postMessage({ token, at: Date.now(), nonce: makeNonce() });
+    ch.postMessage({ token, at: Date.now(), nonce: makeNonce(), senderTabId: CURRENT_TAB_ID });
     ch.close();
   } catch {
     // ignore in restricted environments
@@ -314,10 +318,11 @@ export function subscribeTokenRotationSync(onToken: (token: string) => void): ()
   try {
     ch = new BroadcastChannel(TOKEN_SYNC_CHANNEL_NAME);
     ch.onmessage = (ev) => {
-      const raw = ev.data as { token?: unknown; nonce?: unknown } | null;
+      const raw = ev.data as { token?: unknown; nonce?: unknown; senderTabId?: unknown } | null;
       if (!raw || typeof raw.token !== 'string' || !raw.token || typeof raw.nonce !== 'string') {
         return;
       }
+      if (raw.senderTabId === CURRENT_TAB_ID) return;
       if (seenNonces.has(raw.nonce)) return;
       seenNonces.add(raw.nonce);
       if (seenNonces.size > 50) {
@@ -344,11 +349,12 @@ export function broadcastAuthChange(
   type: AuthSyncEventType,
   userId: string | null = null
 ): void {
-  const payload: AuthSyncPayload = {
+  const payload: AuthSyncPayload & { senderTabId: string } = {
     type,
     userId,
     at: Date.now(),
     nonce: makeNonce(),
+    senderTabId: CURRENT_TAB_ID,
   };
 
   if (typeof BroadcastChannel !== 'undefined') {
@@ -376,8 +382,9 @@ export function subscribeAuthSync(
   const seenNonces = new Set<string>();
   const dispatchOnce = (raw: unknown) => {
     if (!raw || typeof raw !== 'object') return;
-    const payload = raw as Partial<AuthSyncPayload>;
+    const payload = raw as Partial<AuthSyncPayload> & { senderTabId?: unknown };
     if (!payload.type || !payload.nonce) return;
+    if (payload.senderTabId === CURRENT_TAB_ID) return;
     if (seenNonces.has(payload.nonce)) return;
     seenNonces.add(payload.nonce);
     if (seenNonces.size > 50) {
@@ -434,12 +441,13 @@ export function broadcastImpersonationChange(
   targetUserId: string | null = null,
   mode: 'view' | 'full' | null = null
 ): void {
-  const payload: ImpersonationSyncPayload = {
+  const payload: ImpersonationSyncPayload & { senderTabId: string } = {
     type,
     targetUserId,
     mode,
     at: Date.now(),
     nonce: makeNonce(),
+    senderTabId: CURRENT_TAB_ID,
   };
 
   if (typeof BroadcastChannel !== 'undefined') {
@@ -467,8 +475,9 @@ export function subscribeImpersonationSync(
   const seenNonces = new Set<string>();
   const dispatchOnce = (raw: unknown) => {
     if (!raw || typeof raw !== 'object') return;
-    const payload = raw as Partial<ImpersonationSyncPayload>;
+    const payload = raw as Partial<ImpersonationSyncPayload> & { senderTabId?: unknown };
     if (!payload.type || !payload.nonce) return;
+    if (payload.senderTabId === CURRENT_TAB_ID) return;
     if (seenNonces.has(payload.nonce)) return;
     seenNonces.add(payload.nonce);
     if (seenNonces.size > 50) {

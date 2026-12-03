@@ -29,7 +29,6 @@ import {
   PageTransition,
   SlidingTabIndicator,
 } from './components/motion';
-import { ThemeToggle } from './components/ThemeToggle';
 import { LoginPage } from './components/LoginPage';
 import {
   LEGAL_NAV_EVENT,
@@ -327,8 +326,8 @@ const AppShell: React.FC = () => {
         />
 
         <div className="flex-1 min-w-0 max-w-full flex flex-col">
-          {/* Sticky Top Header (Desktop: search + notifications + theme toggle + profile; Mobile: menu + logo + search + chat + notifications + theme + profile) */}
-          <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+          {/* Sticky Top Header (Desktop: centered search + right notifications/profile; Mobile: menu + logo + search + chat + notifications + profile) */}
+          <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr]">
           {/* Mobile Left: Drawer Trigger + Logo */}
           <div className="flex lg:hidden items-center gap-2.5 min-w-0">
             <button
@@ -349,44 +348,47 @@ const AppShell: React.FC = () => {
             </button>
           </div>
 
-          {/* Desktop Left Spacer */}
-          <div className="hidden lg:block" />
+          {/* Desktop Left Track (balances centered search bar) */}
+          <div className="hidden lg:block" aria-hidden="true" />
 
-          {/* Right Utilities: Search + Theme Toggle (+ Mobile Avatar) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Desktop Center: Global Command Search */}
+          <div className="hidden lg:flex items-center justify-center">
             {headerUtils.showSearch && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(true)}
-                  aria-label={
-                    role === 'admin'
-                      ? t('nav.header.searchAdmin')
-                      : t('nav.header.searchCourses')
-                  }
-                  className="lg:hidden w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
-                >
-                  <Search className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(true)}
-                  className="hidden lg:inline-flex items-center justify-between gap-3 w-56 xl:w-64 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-ink-3)] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span className="inline-flex items-center gap-2 truncate">
-                    <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                    <span className="truncate">
-                      {role === 'admin'
-                        ? t('nav.header.searchHintAdmin')
-                        : t('nav.header.searchHint')}
-                    </span>
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                className="inline-flex items-center justify-between gap-3 w-72 xl:w-80 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-ink-3)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                  <span className="truncate">
+                    {role === 'admin'
+                      ? t('nav.header.searchHintAdmin')
+                      : t('nav.header.searchHint')}
                   </span>
-                  <kbd className="font-mono-tabular text-[10px] font-medium text-[var(--text-ink-3)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5 shrink-0">
-                    ⌘K
-                  </kbd>
-                </button>
-              </>
+                </span>
+                <kbd className="font-mono-tabular text-[10px] font-medium text-[var(--text-ink-3)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5 shrink-0">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
+          </div>
+
+          {/* Right Utilities: Mobile Search + Mobile Chat + Notifications + Profile */}
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            {headerUtils.showSearch && (
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label={
+                  role === 'admin'
+                    ? t('nav.header.searchAdmin')
+                    : t('nav.header.searchCourses')
+                }
+                className="lg:hidden w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
+              >
+                <Search className="w-4 h-4" />
+              </button>
             )}
 
             {role !== 'admin' && (
@@ -405,7 +407,7 @@ const AppShell: React.FC = () => {
                     ? t('nav.header.openChatUnread', { count: chatUnreadCount })
                     : t('nav.header.openChat')
                 }
-                className={`lg:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+                className={`lg:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
                   chatOpen
                     ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
@@ -426,8 +428,6 @@ const AppShell: React.FC = () => {
             )}
 
             {role === 'mahasiswa' && <NotificationBell />}
-
-            {headerUtils.showThemeToggle && <ThemeToggle variant="icon" />}
 
             <UserMenu />
           </div>
