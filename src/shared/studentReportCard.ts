@@ -48,6 +48,10 @@ export interface ReportCardGroup {
   sectionKey: string;
   /** Plain RPS component title when grouped by RPS component, null when falling back to kind group label. */
   componentTitle: string | null;
+  /** True when the section has one item titled like the section; the row then omits its title. */
+  compactItem: boolean;
+  /** True when items have no own weight, share one component and equal max points. */
+  weightSharedEqually: boolean;
   items: ReportCardItem[];
   /** Configured weight % attributed to this group, or null when unweighted/bonus. */
   weightPct: number | null;
@@ -63,7 +67,6 @@ export interface ReportCardGroup {
 export type ReportCardAttentionKind =
   | 'missing_assignments'
   | 'missing_items'
-  | 'unpublished_scores'
   | 'weight_unbalanced';
 
 export interface ReportCardAttentionFlag {
@@ -111,6 +114,10 @@ export interface StudentReportCardModel {
   } | null;
   coverage: ReportCardCoverage;
   groups: ReportCardGroup[];
+  /** Lecturer only: graded items whose scores are not published to the student yet. */
+  unpublishedCount: number;
+  /** Publication state whose rows get a marker (the minority among graded rows); null when there is no split. */
+  minorityPublication: 'published' | 'unpublished' | null;
   attentionFlags: ReportCardAttentionFlag[];
   cpmkRows: ReportCardCpmkRow[];
   applicableItemCount: number;
@@ -307,6 +314,112 @@ function buildCpmkRows(
   return rows;
 }
 
+interface ReportCardSectionSpec {
+  sectionKey: string;
+  groupKey: ColumnKindGroupKey;
+  cols: ResolvedGradebookColumn[];
+  /** RPS component code of this section; null for bonus or columns without a component. */
+  componentCode: string | null;
+  /** Name before disambiguation; null means show the kind label. */
+  baseTitle: string | null;
+  /** Section header: baseTitle, plus the code when another component has the same name. */
+  displayTitle: string | null;
+}
+
+/**
+ * Splits each kind group into one section per RPS component, in RPS component order, so a
+ * mixed group (e.g. "Manual" holding several components) reads as one block per component.
+ * Naming matches the Penilaian grid bands (RPS title; a lone column without a component uses
+ * its own title). Bonus stays one section. Shared by both audiences: the audience only changes
+ * which columns and scores reach colsByGroup.
+ */
+function buildReportCardSections(
+  course: Course,
+  colsByGroup: ReadonlyMap<ColumnKindGroupKey, ResolvedGradebookColumn[]>,
+  rpsTitleByCode: ReadonlyMap<string, string>
+): ReportCardSectionSpec[] {
+  const rpsOrder = new Map<string, number>();
+  (course.assessmentComponents ?? []).forEach((comp, idx) => {
+    if (comp.code && !rpsOrder.has(comp.code)) rpsOrder.set(comp.code, idx);
+  });
+
+  const specs: Omit<ReportCardSectionSpec, 'displayTitle'>[] = [];
+  for (const groupKey of KIND_GROUP_ORDER) {
+    const groupCols = colsByGroup.get(groupKey);
+    if (!groupCols || groupCols.length === 0) continue;
+
+    if (groupKey === 'bonus') {
+      specs.push({
+        sectionKey: groupKey,
+        groupKey,
+        cols: groupCols,
+        componentCode: null,
+        baseTitle: null,
+      });
+      continue;
+    }
+
+    const byCode = new Map<string | null, ResolvedGradebookColumn[]>();
+    for (const col of groupCols) {
+      const code = col.componentCode || null;
+      const list = byCode.get(code);
+      if (list) list.push(col);
+      else byCode.set(code, [col]);
+    }
+
+    const codes = [...byCode.keys()].sort((a, b) => {
+      if (a === b) return 0;
+      if (a === null) return 1;
+      if (b === null) return -1;
+      return (
+        (rpsOrder.get(a) ?? Number.MAX_SAFE_INTEGER) - (rpsOrder.get(b) ?? Number.MAX_SAFE_INTEGER)
+      );
+    });
+
+    for (const code of codes) {
+      const cols = byCode.get(code) ?? [];
+      let baseTitle: string | null;
+      if (code !== null) {
+        baseTitle = rpsTitleByCode.get(code) ?? null;
+      } else {
+        baseTitle = cols.length === 1 ? cols[0].title.trim() || null : null;
+      }
+      specs.push({
+        sectionKey: `${groupKey}:${code ?? 'none'}`,
+        groupKey,
+        cols,
+        componentCode: code,
+        baseTitle,
+      });
+    }
+  }
+
+  // Two different components with the same name would look identical: append the code only when
+  // it differs from the display name (ignoring case).
+  const componentsByTitle = new Map<string, Set<string>>();
+  for (const spec of specs) {
+    if (!spec.baseTitle || !spec.componentCode) continue;
+    const key = spec.baseTitle.trim().toLowerCase();
+    const set = componentsByTitle.get(key) ?? new Set<string>();
+    set.add(spec.componentCode);
+    componentsByTitle.set(key, set);
+  }
+
+  return specs.map((spec) => {
+    const baseKey = spec.baseTitle?.trim().toLowerCase() ?? null;
+    const clashes =
+      baseKey !== null &&
+      spec.componentCode !== null &&
+      (componentsByTitle.get(baseKey)?.size ?? 0) > 1;
+    const codeDiffers =
+      clashes && spec.componentCode!.trim().toLowerCase() !== baseKey;
+    return {
+      ...spec,
+      displayTitle: codeDiffers ? `${spec.baseTitle} (${spec.componentCode})` : spec.baseTitle,
+    };
+  });
+}
+
 export function buildStudentReportCardModel(params: {
   course: Course;
   row: ResolvedStudentRow;
@@ -437,217 +550,134 @@ export function buildStudentReportCardModel(params: {
     };
   };
 
-  const groups: ReportCardGroup[] = [];
   const courseComponents = course.assessmentComponents ?? [];
 
-  if (isStudent && isRpsWeighted && courseComponents.length > 0) {
-    // Student RPS-weighted report card: one clean section per configured RPS component (using plain titles),
-    // followed by any remaining unmapped or bonus columns grouped by kind.
-    const denom = effectiveTotalWeight > 0 ? effectiveTotalWeight : 100;
-    const assignedColIds = new Set<string>();
+  // One grouping path for both audiences. The audience only filters the data above
+  // (applicableColumns, buildReportItem, and published-only subtotals for students).
+  const colsByGroup = new Map<ColumnKindGroupKey, ResolvedGradebookColumn[]>();
+  for (const col of applicableColumns) {
+    const groupKey = resolveColumnKindGroup(col);
+    const list = colsByGroup.get(groupKey);
+    if (list) list.push(col);
+    else colsByGroup.set(groupKey, [col]);
+  }
+  const rpsTitleByCode = new Map<string, string>();
+  for (const comp of courseComponents) {
+    if (comp.code && comp.title) rpsTitleByCode.set(comp.code, comp.title);
+  }
+  const sectionSpecs = buildReportCardSections(course, colsByGroup, rpsTitleByCode);
 
-    for (const comp of courseComponents) {
-      const compCols = applicableColumns.filter(
-        (col) => col.componentCode === comp.code && col.kind !== 'bonus'
+  // Regular columns per RPS component: a component split across sections shares its weight.
+  const totalColsPerCompCode = new Map<string, number>();
+  if (isRpsWeighted) {
+    for (const col of includedRegularCols) {
+      if (!col.componentCode) continue;
+      totalColsPerCompCode.set(
+        col.componentCode,
+        (totalColsPerCompCode.get(col.componentCode) ?? 0) + 1
       );
-      if (compCols.length === 0) continue;
-
-      const primaryGroupKey = resolveColumnKindGroup(compCols[0]);
-      const items = compCols.map((col) => {
-        assignedColIds.add(col.id);
-        return buildReportItem(col, primaryGroupKey, false);
-      });
-      const scoredCount = items.filter((i) => i.status === 'graded').length;
-      const subtotalPct = computePublishedGroupSubtotalPct(row, compCols);
-      const compWeight =
-        typeof comp.weight === 'number' && comp.weight > 0 ? round1(comp.weight) : null;
-      const contributionPts =
-        subtotalPct !== null && compWeight !== null && denom > 0
-          ? round1((subtotalPct * compWeight) / denom)
-          : null;
-      const plainTitle = comp.title?.trim() || comp.code;
-
-      groups.push({
-        groupKey: primaryGroupKey,
-        sectionKey: `comp:${comp.code}`,
-        componentTitle: plainTitle,
-        items,
-        weightPct: compWeight,
-        subtotalPct,
-        contributionPts,
-        isBonus: false,
-        scoredCount,
-        totalCount: items.length,
-      });
     }
+  }
+  const denom = effectiveTotalWeight > 0 ? effectiveTotalWeight : 100;
 
-    // Remaining applicable published columns (e.g., bonus or unmapped items)
-    const remainingByGroup = new Map<ColumnKindGroupKey, ResolvedGradebookColumn[]>();
-    for (const col of applicableColumns) {
-      if (assignedColIds.has(col.id)) continue;
-      const gKey = resolveColumnKindGroup(col);
-      const list = remainingByGroup.get(gKey);
-      if (list) list.push(col);
-      else remainingByGroup.set(gKey, [col]);
-    }
+  const groups: ReportCardGroup[] = [];
+  for (const spec of sectionSpecs) {
+    const { groupKey, cols: sectionCols } = spec;
+    const isBonus = groupKey === 'bonus';
+    const items: ReportCardItem[] = sectionCols.map((col) =>
+      buildReportItem(col, groupKey, isBonus)
+    );
+    const scoredCount = items.filter((i) => i.status === 'graded').length;
+    // Students get published-only subtotals; lecturers get subtotals over all entered scores.
+    const subtotalPct = isBonus
+      ? null
+      : isStudent
+      ? computePublishedGroupSubtotalPct(row, sectionCols)
+      : computeGroupSubtotalPct(row, sectionCols);
 
-    for (const groupKey of KIND_GROUP_ORDER) {
-      const groupCols = remainingByGroup.get(groupKey);
-      if (!groupCols || groupCols.length === 0) continue;
-      const isBonus = groupKey === 'bonus';
-      const items = groupCols.map((col) => buildReportItem(col, groupKey, isBonus));
-      const scoredCount = items.filter((i) => i.status === 'graded').length;
-      const subtotalPct = isBonus ? null : computePublishedGroupSubtotalPct(row, groupCols);
+    let weightPct: number | null = null;
+    let contributionPts: number | null = null;
 
-      let contributionPts: number | null = null;
-      if (isBonus) {
-        let bonusEarned = 0;
-        let anyScoredBonus = false;
-        for (const item of items) {
-          if (!item.column.includeInTotal || item.score === null) continue;
-          const cap = item.bonusCap ?? item.maxPoints;
-          bonusEarned += Math.max(0, Math.min(item.score, cap));
-          anyScoredBonus = true;
-        }
-        contributionPts = anyScoredBonus ? round1(bonusEarned) : null;
+    if (isBonus) {
+      let bonusEarned = 0;
+      let anyScoredBonus = false;
+      for (const item of items) {
+        if (!item.column.includeInTotal || item.score === null) continue;
+        const cap = item.bonusCap ?? item.maxPoints;
+        bonusEarned += Math.max(0, Math.min(item.score, cap));
+        anyScoredBonus = true;
       }
-
-      groups.push({
-        groupKey,
-        sectionKey: `group:${groupKey}`,
-        componentTitle: null,
-        items,
-        weightPct: null,
-        subtotalPct,
-        contributionPts,
-        isBonus,
-        scoredCount,
-        totalCount: items.length,
-      });
-    }
-  } else {
-    // Count applicable regular columns per RPS componentCode (to split weight fairly if a component spans groups)
-    const totalColsPerCompCode = new Map<string, number>();
-    if (isRpsWeighted) {
-      for (const col of includedRegularCols) {
-        if (!col.componentCode) continue;
-        totalColsPerCompCode.set(
-          col.componentCode,
-          (totalColsPerCompCode.get(col.componentCode) ?? 0) + 1
-        );
-      }
-    }
-
-    // Group applicable columns in canonical KIND_GROUP_ORDER
-    const colsByGroup = new Map<ColumnKindGroupKey, ResolvedGradebookColumn[]>();
-    for (const col of applicableColumns) {
-      const groupKey = resolveColumnKindGroup(col);
-      const list = colsByGroup.get(groupKey);
-      if (list) list.push(col);
-      else colsByGroup.set(groupKey, [col]);
-    }
-
-    for (const groupKey of KIND_GROUP_ORDER) {
-      const groupCols = colsByGroup.get(groupKey);
-      if (!groupCols || groupCols.length === 0) continue;
-
-      const isBonus = groupKey === 'bonus';
-      const items: ReportCardItem[] = groupCols.map((col) =>
-        buildReportItem(col, groupKey, isBonus)
-      );
-
-      const scoredCount = items.filter((i) => i.status === 'graded').length;
-      const subtotalPct = isBonus
-        ? null
-        : isStudent
-        ? computePublishedGroupSubtotalPct(row, groupCols)
-        : computeGroupSubtotalPct(row, groupCols);
-
-      let weightPct: number | null = null;
-      let contributionPts: number | null = null;
-
-      if (isBonus) {
-        let bonusEarned = 0;
-        let anyScoredBonus = false;
-        for (const item of items) {
-          if (!item.column.includeInTotal || item.score === null) continue;
-          const cap = item.bonusCap ?? item.maxPoints;
-          bonusEarned += Math.max(0, Math.min(item.score, cap));
-          anyScoredBonus = true;
-        }
-        contributionPts = anyScoredBonus ? round1(bonusEarned) : null;
-      } else if (isRpsWeighted) {
-        const groupRegularCols = groupCols.filter((c) => c.includeInTotal && c.kind !== 'bonus');
-        const countByComp = new Map<string, number>();
-        for (const col of groupRegularCols) {
-          if (!col.componentCode) continue;
-          countByComp.set(col.componentCode, (countByComp.get(col.componentCode) ?? 0) + 1);
-        }
-        let grpWeight = 0;
-        let grpContribution = 0;
-        let hasScoredContribution = false;
-        const denom = effectiveTotalWeight > 0 ? effectiveTotalWeight : 100;
-
-        for (const [compCode, countInGroup] of countByComp.entries()) {
-          const sub = row.componentSubtotals[compCode];
-          const totalInComp = totalColsPerCompCode.get(compCode) ?? countInGroup;
-          const share = totalInComp > 0 ? countInGroup / totalInComp : 1;
-          const compWeight = sub ? sub.weight : 0;
-          const attributedWeight = compWeight * share;
-          grpWeight += attributedWeight;
-
-          if (sub && sub.percentage !== null && attributedWeight > 0) {
-            const compGroupCols = groupRegularCols.filter((c) => c.componentCode === compCode);
-            const pctToUse =
-              share < 1
-                ? isStudent
-                  ? computePublishedGroupSubtotalPct(row, compGroupCols)
-                  : computeGroupSubtotalPct(row, compGroupCols)
-                : sub.percentage;
-            if (pctToUse !== null) {
-              grpContribution += (pctToUse * attributedWeight) / denom;
-              hasScoredContribution = true;
-            }
+      contributionPts = anyScoredBonus ? round1(bonusEarned) : null;
+    } else if (isRpsWeighted) {
+      const regularCols = sectionCols.filter((c) => c.includeInTotal && c.kind !== 'bonus');
+      const code = spec.componentCode;
+      if (code !== null && regularCols.length > 0) {
+        const sub = row.componentSubtotals[code];
+        const totalInComp = totalColsPerCompCode.get(code) ?? regularCols.length;
+        const share = totalInComp > 0 ? regularCols.length / totalInComp : 1;
+        const attributedWeight = (sub ? sub.weight : 0) * share;
+        if (attributedWeight > 0) {
+          weightPct = round1(attributedWeight);
+          const pctToUse = isStudent
+            ? computePublishedGroupSubtotalPct(row, regularCols)
+            : share < 1
+            ? computeGroupSubtotalPct(row, regularCols)
+            : sub?.percentage ?? null;
+          if (pctToUse !== null) {
+            contributionPts = round1((pctToUse * attributedWeight) / denom);
           }
         }
-
-        weightPct = grpWeight > 0 ? round1(grpWeight) : null;
-        contributionPts = hasScoredContribution ? round1(grpContribution) : null;
-      } else if (explicitColumnWeightSum > 0) {
-        const groupWeightedCols = groupCols.filter(
-          (c) =>
-            c.includeInTotal &&
-            c.kind !== 'bonus' &&
-            typeof c.weight === 'number' &&
-            c.weight > 0
-        );
-        const grpWeight = groupWeightedCols.reduce((sum, c) => sum + Number(c.weight ?? 0), 0);
-        weightPct = grpWeight > 0 ? round1(grpWeight) : null;
-
-        let grpContribution = 0;
-        let hasScoredContribution = false;
-        for (const item of items) {
-          if (item.normalizedPct !== null && item.itemWeightPct !== null) {
-            grpContribution += (item.normalizedPct * item.itemWeightPct) / explicitColumnWeightSum;
-            hasScoredContribution = true;
-          }
-        }
-        contributionPts = hasScoredContribution ? round1(grpContribution) : null;
       }
+    } else if (explicitColumnWeightSum > 0) {
+      const weightedCols = sectionCols.filter(
+        (c) =>
+          c.includeInTotal &&
+          c.kind !== 'bonus' &&
+          typeof c.weight === 'number' &&
+          c.weight > 0
+      );
+      const grpWeight = weightedCols.reduce((sum, c) => sum + Number(c.weight ?? 0), 0);
+      weightPct = grpWeight > 0 ? round1(grpWeight) : null;
 
-      groups.push({
-        groupKey,
-        sectionKey: `group:${groupKey}`,
-        componentTitle: null,
-        items,
-        weightPct,
-        subtotalPct,
-        contributionPts,
-        isBonus,
-        scoredCount,
-        totalCount: items.length,
-      });
+      let grpContribution = 0;
+      let hasScoredContribution = false;
+      for (const item of items) {
+        if (item.normalizedPct !== null && item.itemWeightPct !== null) {
+          grpContribution += (item.normalizedPct * item.itemWeightPct) / explicitColumnWeightSum;
+          hasScoredContribution = true;
+        }
+      }
+      contributionPts = hasScoredContribution ? round1(grpContribution) : null;
     }
+
+    const weightSharedEqually =
+      !isBonus &&
+      weightPct !== null &&
+      spec.displayTitle !== null &&
+      sectionCols.length >= 2 &&
+      sectionCols.every((c) => !(typeof c.weight === 'number' && c.weight > 0)) &&
+      new Set(sectionCols.map((c) => c.maxPoints)).size === 1;
+
+    const compactItem =
+      !isBonus &&
+      items.length === 1 &&
+      spec.baseTitle !== null &&
+      sectionCols[0].title.trim().toLowerCase() === spec.baseTitle.trim().toLowerCase();
+
+    groups.push({
+      groupKey,
+      sectionKey: spec.sectionKey,
+      componentTitle: spec.displayTitle,
+      compactItem,
+      weightSharedEqually,
+      items,
+      weightPct,
+      subtotalPct,
+      contributionPts,
+      isBonus,
+      scoredCount,
+      totalCount: items.length,
+    });
   }
 
   // Covered weight / item progress bar
@@ -690,6 +720,20 @@ export function buildStudentReportCardModel(params: {
 
   const allItems = groups.flatMap((g) => g.items);
 
+  // Lecturer publication summary: one banner for unpublished graded scores, and a marker only on
+  // the minority publication state among graded rows (ties mark the unpublished rows).
+  const unpublishedCount = allItems.filter((item) => item.isUnpublished).length;
+  const unpublishedGraded = allItems.filter(
+    (item) => item.status === 'graded' && item.isUnpublished
+  ).length;
+  const publishedGraded = allItems.filter(
+    (item) => item.status === 'graded' && !item.isUnpublished
+  ).length;
+  let minorityPublication: StudentReportCardModel['minorityPublication'] = null;
+  if (unpublishedGraded > 0 && publishedGraded > 0) {
+    minorityPublication = unpublishedGraded <= publishedGraded ? 'unpublished' : 'published';
+  }
+
   // Provisional & Pass/Not pass gating
   let hasUnpublishedNotice = false;
   let provisional = false;
@@ -727,10 +771,16 @@ export function buildStudentReportCardModel(params: {
         ? effective.finalPercentage >= PASS_LINE_PCT
         : null;
   } else {
+    // Same rule as the student card: no pass verdict until the final result is complete
+    // (status complete/published and covered weight 100%). A lecturer override is final.
+    const isFinalStatus = status === 'complete' || status === 'published';
+    const coverageIncomplete = coverage.total > 0 && coverage.covered < coverage.total - 0.01;
     provisional =
-      status === 'incomplete' || status === 'ungraded' || effective.finalPercentage === null;
+      effective.finalPercentage !== null &&
+      !effective.isOverridden &&
+      (!isFinalStatus || coverageIncomplete);
     passed =
-      effective.finalPercentage !== null
+      effective.finalPercentage !== null && !provisional
         ? effective.finalPercentage >= PASS_LINE_PCT
         : null;
   }
@@ -755,18 +805,9 @@ export function buildStudentReportCardModel(params: {
       });
     }
 
-    // 2) Unpublished graded scores
-    const unpublishedItems = allItems.filter((item) => item.isUnpublished);
-    if (unpublishedItems.length > 0) {
-      attentionFlags.push({
-        kind: 'unpublished_scores',
-        count: unpublishedItems.length,
-        targetColumnId: unpublishedItems[0].column.id,
-        targetGroupKey: unpublishedItems[0].groupKey,
-      });
-    }
+    // Unpublished scores are shown once as a banner, not as an attention flag.
 
-    // 3) Course weights not totaling 100%
+    // 2) Course weights not totaling 100%
     if (effectiveTotalWeight > 0 && Math.abs(effectiveTotalWeight - 100) >= 0.01) {
       attentionFlags.push({
         kind: 'weight_unbalanced',
@@ -794,6 +835,8 @@ export function buildStudentReportCardModel(params: {
     alternateEmptyMode,
     coverage,
     groups,
+    unpublishedCount,
+    minorityPublication,
     attentionFlags: attentionFlags.slice(0, 3),
     cpmkRows,
     applicableItemCount: applicableColumns.length,
