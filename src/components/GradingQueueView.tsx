@@ -129,6 +129,8 @@ interface GradingQueueViewProps {
   initialSubmissionId?: string;
   allAssignmentsCount?: number;
   needsGradingCount?: number;
+  returnToLabel?: string;
+  onReturnTo?: () => void;
   onSelectAllAssignments?: () => void;
 }
 
@@ -153,6 +155,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   initialAssignmentId,
   initialSubmissionId,
   allAssignmentsCount,
+  returnToLabel,
+  onReturnTo,
   onSelectAllAssignments,
 }) => {
   const {
@@ -206,6 +210,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     resolvedInitialAssignmentId
   );
 
+  const appliedInitialSubmissionIdRef = useRef<string | undefined>(
+    initialSubObj?.studentId ? initialSubmissionId : undefined
+  );
+
   // Sync route-level initial filters when navigating directly to a course/assignment/submission
   useEffect(() => {
     if (initialCourseId !== undefined) {
@@ -214,11 +222,25 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     if (initialAssignmentId) {
       setSelectedAssignmentId(initialAssignmentId);
     }
-    if (initialSubObj?.studentId) {
+    if (initialSubmissionId && initialSubObj?.studentId) {
+      appliedInitialSubmissionIdRef.current = initialSubmissionId;
       setSelectedStudentId(initialSubObj.studentId);
+    } else if (!initialSubmissionId) {
+      appliedInitialSubmissionIdRef.current = undefined;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCourseId, initialAssignmentId, initialSubmissionId]);
+
+  // If submissions arrive after mount (e.g. direct deep link / new tab), select the target student once.
+  useEffect(() => {
+    if (!initialSubmissionId) return;
+    if (appliedInitialSubmissionIdRef.current === initialSubmissionId) return;
+    const match = submissions.find((s) => s.id === initialSubmissionId);
+    if (match?.studentId) {
+      appliedInitialSubmissionIdRef.current = initialSubmissionId;
+      setSelectedStudentId(match.studentId);
+    }
+  }, [initialSubmissionId, submissions]);
 
   // Unified 3-pane workspace state (persisted desktop inline + mobile drawers)
   const leftPanel = useWorkspacePanelState({
@@ -1477,6 +1499,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           label: t('gradingStudio.menu.groupTools'),
           items: [
             {
+              id: 'return-to',
+              label: returnToLabel ?? '',
+              icon: <ArrowLeft aria-hidden="true" />,
+              hidden: !(compactStudio && onReturnTo && returnToLabel),
+              onSelect: () => guardUnsaved(() => onReturnTo?.()),
+            },
+            {
               id: 'all-assignments',
               label: t('gradingStudio.menu.allAssignments'),
               icon: <List aria-hidden="true" />,
@@ -1974,7 +2003,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               </>
             }
             center={
-              onSelectAllAssignments && !compactStudio ? (
+              onReturnTo && returnToLabel && !compactStudio ? (
+                <ToolbarSecondaryButton
+                  onClick={() => guardUnsaved(() => onReturnTo())}
+                  icon={<ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                >
+                  {returnToLabel}
+                </ToolbarSecondaryButton>
+              ) : onSelectAllAssignments && !compactStudio ? (
                 <ToolbarSecondaryButton
                   onClick={() => guardUnsaved(() => onSelectAllAssignments())}
                   icon={<ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}

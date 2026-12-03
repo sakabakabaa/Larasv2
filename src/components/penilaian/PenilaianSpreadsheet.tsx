@@ -10,6 +10,7 @@ import React, {
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   BookOpen,
   Check,
   ChevronDown,
@@ -50,6 +51,7 @@ import {
   computeGroupSubtotalPct,
   computeRowWindow,
   isEmptyCountedCell,
+  isSubmissionCellLinkable,
   GROUP_SUMMARY_COL_WIDTH,
   loadLayoutPrefs,
   RESULT_FINAL_WIDTH,
@@ -71,6 +73,7 @@ import {
   type OrderedGridDisplayColumn,
 } from '../../shared/penilaianComponents';
 import { useT } from '../../i18n';
+import { routeToPath } from '../../shared/navigationHistory';
 import {
   compareRowsByColumn,
   matchesColumnFilter,
@@ -113,6 +116,8 @@ export interface PenilaianSpreadsheetProps {
   onRequestClearColumn: (col: ResolvedGradebookColumn) => void;
   onRequestDeleteColumn: (col: ResolvedGradebookColumn) => void;
   onOpenAssignment: (assignmentId: string) => void;
+  onOpenSubmission: (assignmentId: string, submissionId: string) => void;
+  getSubmissionHref?: (assignmentId: string, submissionId: string) => string;
   /** Class scope shared with the ClassScopeControl (one source of truth in the workspace). */
   sectionSelection: SectionSelection;
   onSectionChange: (next: SectionSelection) => void;
@@ -170,6 +175,8 @@ export const PenilaianSpreadsheet = forwardRef<
     onRequestClearColumn,
     onRequestDeleteColumn,
     onOpenAssignment,
+    onOpenSubmission,
+    getSubmissionHref,
     sectionSelection,
     onSectionChange,
     sectionCounts,
@@ -894,6 +901,13 @@ export const PenilaianSpreadsheet = forwardRef<
         ensureCellVisible(nextR, colIdx);
       } else if (e.key === 'Enter' || e.key === 'F2') {
         e.preventDefault();
+        if (e.key === 'Enter' && !dc.isGroupSummary && dc.column) {
+          const cell = processedRows[rowIdx]?.row.cellsByColumnId[dc.column.id];
+          if (isSubmissionCellLinkable(dc.column, cell) && dc.column.sourceId && cell?.submissionId) {
+            onOpenSubmission(dc.column.sourceId, cell.submissionId);
+            return;
+          }
+        }
         beginCellEdit(rowIdx, colIdx);
       } else if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (!dc.isGroupSummary && dc.column?.sourceType === 'manual') {
@@ -906,9 +920,10 @@ export const PenilaianSpreadsheet = forwardRef<
       prefs.widths,
       updatePrefs,
       displayColumns.length,
-      processedRows.length,
+      processedRows,
       ensureCellVisible,
       beginCellEdit,
+      onOpenSubmission,
     ]
   );
 
@@ -2668,10 +2683,28 @@ export const PenilaianSpreadsheet = forwardRef<
                             col.sourceType === 'live_session' &&
                             cell?.score !== null &&
                             (!cell?.published || !col.published);
+                          const isLinkableSubmission = isSubmissionCellLinkable(col, cell);
+                          const openSubmissionTooltip = isLinkableSubmission
+                            ? t('penilaian.grid.tooltipOpenSubmission', {
+                                student: row.student.name,
+                              })
+                            : undefined;
+                          const submissionHref =
+                            isLinkableSubmission && col.sourceId && cell?.submissionId
+                              ? getSubmissionHref
+                                ? getSubmissionHref(col.sourceId, cell.submissionId)
+                                : routeToPath({
+                                    view: 'tugas',
+                                    tab: 'perlu_dinilai',
+                                    courseId: course.id,
+                                    assignmentId: col.sourceId,
+                                    submissionId: cell.submissionId,
+                                  })
+                              : undefined;
 
                           const readOnlyTooltip =
                             col.sourceType === 'assignment'
-                              ? t('penilaian.grid.tooltipAssignment')
+                              ? openSubmissionTooltip ?? t('penilaian.grid.tooltipAssignment')
                               : col.sourceType === 'live_session'
                               ? isUnreleasedLive
                                 ? t('penilaian.grid.tooltipLiveUnreleased')
@@ -2708,7 +2741,11 @@ export const PenilaianSpreadsheet = forwardRef<
                               }}
                               onDoubleClick={() => {
                                 if (!isNotApplicable && col.sourceType === 'assignment' && col.sourceId) {
-                                  onOpenAssignment(col.sourceId);
+                                  if (isLinkableSubmission && cell?.submissionId) {
+                                    onOpenSubmission(col.sourceId, cell.submissionId);
+                                  } else {
+                                    onOpenAssignment(col.sourceId);
+                                  }
                                 }
                               }}
                               onKeyDown={(e) => {
@@ -2797,9 +2834,69 @@ export const PenilaianSpreadsheet = forwardRef<
                                       Excused
                                     </span>
                                   ) : cell && cell.score !== null && cell.score !== undefined ? (
-                                    <span className="text-xs font-mono tabular-nums font-medium text-[var(--text-ink)]">
-                                      {cell.score}
-                                    </span>
+                                    isLinkableSubmission && submissionHref && col.sourceId && cell.submissionId ? (
+                                      <a
+                                        href={submissionHref}
+                                        tabIndex={-1}
+                                        title={openSubmissionTooltip}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (
+                                            e.metaKey ||
+                                            e.ctrlKey ||
+                                            e.shiftKey ||
+                                            e.altKey ||
+                                            e.button !== 0
+                                          ) {
+                                            return;
+                                          }
+                                          e.preventDefault();
+                                          onOpenSubmission(col.sourceId!, cell.submissionId!);
+                                        }}
+                                        className="group/sub inline-flex items-center gap-0.5 text-xs font-mono tabular-nums font-medium text-[var(--text-ink)] underline decoration-[var(--border-strong)]/70 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors"
+                                      >
+                                        <span>{cell.score}</span>
+                                        <ArrowUpRight
+                                          className="w-3 h-3 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
+                                          aria-hidden="true"
+                                        />
+                                      </a>
+                                    ) : (
+                                      <span className="text-xs font-mono tabular-nums font-medium text-[var(--text-ink)]">
+                                        {cell.score}
+                                      </span>
+                                    )
+                                  ) : cell?.needsGrading &&
+                                    isLinkableSubmission &&
+                                    submissionHref &&
+                                    col.sourceId &&
+                                    cell.submissionId ? (
+                                    <a
+                                      href={submissionHref}
+                                      tabIndex={-1}
+                                      title={openSubmissionTooltip}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (
+                                          e.metaKey ||
+                                          e.ctrlKey ||
+                                          e.shiftKey ||
+                                          e.altKey ||
+                                          e.button !== 0
+                                        ) {
+                                          return;
+                                        }
+                                        e.preventDefault();
+                                        onOpenSubmission(col.sourceId!, cell.submissionId!);
+                                      }}
+                                      className="group/sub inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--semantic-warning)] underline decoration-[var(--semantic-warning)]/50 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors truncate"
+                                    >
+                                      <span className="truncate">{t('courseGrades.needsGrade')}</span>
+                                      <ArrowUpRight
+                                        className="w-3 h-3 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
+                                        aria-hidden="true"
+                                      />
+                                    </a>
                                   ) : showEmptyRed ? (
                                     <span className="text-xs font-mono tabular-nums font-semibold text-[var(--semantic-danger)]">
                                       {emptyCellMode === 'zero' ? '0' : '-'}

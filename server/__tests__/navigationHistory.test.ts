@@ -119,6 +119,24 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
     'dosen',
     'tugas full grading deep params'
   );
+  assertRoundTrip(
+    {
+      view: 'tugas',
+      tab: 'perlu_dinilai',
+      courseId: 'crs-1',
+      assignmentId: 'asg-9',
+      submissionId: 'sub-77',
+      returnTo: '/penilaian?course=crs-1&class=sec-a',
+    },
+    'dosen',
+    'tugas full grading deep params with penilaian returnTo'
+  );
+  const unsafeReturnParsed = parseRoutePath(
+    '/tugas/crs-1?tab=perlu_dinilai&assignmentId=asg-9&submissionId=sub-77&returnTo=//evil.example/steal',
+    'dosen'
+  );
+  assert.ok(unsafeReturnParsed && unsafeReturnParsed.route.view === 'tugas');
+  assert.equal(unsafeReturnParsed.route.returnTo, undefined);
 
   // Assignment detail
   assertRoundTrip(

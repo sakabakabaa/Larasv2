@@ -48,6 +48,7 @@ export type ActiveRoute =
       assignmentId?: string;
       submissionId?: string;
       action?: 'create';
+      returnTo?: string;
     }
   | {
       view: 'penilaian';
@@ -980,6 +981,11 @@ export function resolvePathDeepLink(
     const assignmentId = params.get('assignmentId') ?? undefined;
     const submissionId = params.get('submissionId') ?? undefined;
     const action = params.get('action') === 'create' ? 'create' : undefined;
+    const rawReturnTo = params.get('returnTo');
+    const returnTo =
+      rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')
+        ? rawReturnTo
+        : undefined;
     return resolveRouteRedirect(
       {
         view: 'tugas',
@@ -988,6 +994,7 @@ export function resolvePathDeepLink(
         ...(assignmentId ? { assignmentId } : {}),
         ...(submissionId ? { submissionId } : {}),
         ...(action ? { action } : {}),
+        ...(returnTo ? { returnTo } : {}),
       },
       role
     );

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
   BookOpen,
   CheckCircle2,
   ExternalLink,
@@ -20,9 +21,11 @@ import type {
 import {
   classifyStudentGradeStatus,
   computeEffectiveFinalGrade,
+  isSubmissionCellLinkable,
   type FinalGradeOverrideRecord,
   type StudentGradeStatus,
 } from '../../shared/penilaianWorkspace';
+import { routeToPath } from '../../shared/navigationHistory';
 import { useT } from '../../i18n';
 import { AnimatedDrawer } from '../motion';
 
@@ -36,6 +39,8 @@ export interface StudentDetailDrawerProps {
   savingOverride: boolean;
   onClose: () => void;
   onOpenAssignment: (assignmentId: string) => void;
+  onOpenSubmission: (assignmentId: string, submissionId: string) => void;
+  getSubmissionHref?: (assignmentId: string, submissionId: string) => string;
   onSaveOverride: (studentId: string, score: number, note: string) => Promise<void>;
   onClearOverride: (studentId: string) => Promise<void>;
 }
@@ -61,6 +66,8 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   savingOverride,
   onClose,
   onOpenAssignment,
+  onOpenSubmission,
+  getSubmissionHref,
   onSaveOverride,
   onClearOverride,
 }) => {
@@ -259,6 +266,33 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                 {columns.map((col) => {
                   const cell = row.cellsByColumnId[col.id];
                   const hasScore = cell && cell.score !== null && cell.score !== undefined;
+                  const isLinkableSubmission = isSubmissionCellLinkable(col, cell);
+                  const openSubmissionTooltip = isLinkableSubmission
+                    ? t('penilaian.grid.tooltipOpenSubmission', {
+                        student: row.student.name,
+                      })
+                    : undefined;
+                  const submissionHref =
+                    isLinkableSubmission && col.sourceId && cell?.submissionId
+                      ? getSubmissionHref
+                        ? getSubmissionHref(col.sourceId, cell.submissionId)
+                        : routeToPath({
+                            view: 'tugas',
+                            tab: 'perlu_dinilai',
+                            courseId: course.id,
+                            assignmentId: col.sourceId,
+                            submissionId: cell.submissionId,
+                          })
+                      : undefined;
+                  const handleSubmissionClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                      return;
+                    }
+                    e.preventDefault();
+                    if (col.sourceId && cell?.submissionId) {
+                      onOpenSubmission(col.sourceId, cell.submissionId);
+                    }
+                  };
                   const normPct =
                     hasScore && col.maxPoints > 0
                       ? Math.round((Math.max(0, Math.min(cell.score!, col.maxPoints)) / col.maxPoints) * 1000) / 10
@@ -298,14 +332,26 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                           )}
                         </div>
                         {col.sourceType === 'assignment' && col.sourceId && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenAssignment(col.sourceId!)}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline pt-0.5"
-                          >
-                            {t('penilaian.drawer.openEvaluation')}
-                            <ExternalLink className="w-3 h-3" />
-                          </button>
+                          isLinkableSubmission && submissionHref ? (
+                            <a
+                              href={submissionHref}
+                              title={openSubmissionTooltip}
+                              onClick={handleSubmissionClick}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline pt-0.5 cursor-pointer"
+                            >
+                              {t('penilaian.drawer.openSubmission')}
+                              <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenAssignment(col.sourceId!)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline pt-0.5"
+                            >
+                              {t('penilaian.drawer.openEvaluation')}
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          )
                         )}
                       </div>
 
@@ -316,12 +362,32 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                           </span>
                         ) : hasScore ? (
                           <div>
-                            <p className="text-sm font-semibold font-mono tabular-nums text-[var(--text-ink)]">
-                              {t('penilaian.drawer.scoreOf', {
-                                score: cell.score!,
-                                max: col.maxPoints,
-                              })}
-                            </p>
+                            {isLinkableSubmission && submissionHref ? (
+                              <a
+                                href={submissionHref}
+                                title={openSubmissionTooltip}
+                                onClick={handleSubmissionClick}
+                                className="group/sub inline-flex items-center justify-end gap-0.5 text-sm font-semibold font-mono tabular-nums text-[var(--text-ink)] underline decoration-[var(--border-strong)]/70 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors"
+                              >
+                                <span>
+                                  {t('penilaian.drawer.scoreOf', {
+                                    score: cell.score!,
+                                    max: col.maxPoints,
+                                  })}
+                                </span>
+                                <ArrowUpRight
+                                  className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
+                                  aria-hidden="true"
+                                />
+                              </a>
+                            ) : (
+                              <p className="text-sm font-semibold font-mono tabular-nums text-[var(--text-ink)]">
+                                {t('penilaian.drawer.scoreOf', {
+                                  score: cell.score!,
+                                  max: col.maxPoints,
+                                })}
+                              </p>
+                            )}
                             {normPct !== null && (
                               <p className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
                                 {t('penilaian.drawer.normalizedPct', { pct: normPct })}
@@ -333,6 +399,19 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                               </p>
                             )}
                           </div>
+                        ) : cell?.needsGrading && isLinkableSubmission && submissionHref ? (
+                          <a
+                            href={submissionHref}
+                            title={openSubmissionTooltip}
+                            onClick={handleSubmissionClick}
+                            className="group/sub inline-flex items-center justify-end gap-0.5 text-xs font-medium text-[var(--semantic-warning)] underline decoration-[var(--semantic-warning)]/50 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors"
+                          >
+                            <span>{t('courseGrades.needsGrade')}</span>
+                            <ArrowUpRight
+                              className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
+                              aria-hidden="true"
+                            />
+                          </a>
                         ) : (
                           <span className="text-xs text-[var(--text-ink-3)]">
                             {t('penilaian.drawer.notGradedYet')}

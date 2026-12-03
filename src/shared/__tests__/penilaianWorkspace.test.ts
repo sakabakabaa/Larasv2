@@ -11,6 +11,7 @@ import {
   computePenilaianKpis,
   computeRowWindow,
   expandedPrefStorageKey,
+  isSubmissionCellLinkable,
   loadExpandedPref,
   parseExpandedQueryParam,
   PASS_LINE_PCT,
@@ -365,6 +366,124 @@ describe('Penilaian navigation & role visibility', () => {
     });
     assert.equal(expandedWin.startIndex, 0);
     assert.ok(expandedWin.endIndex >= 20, `expected >= 20 rows, got ${expandedWin.endIndex}`);
+  });
+});
+
+describe('isSubmissionCellLinkable', () => {
+  const assignmentCol = makeCol({
+    id: 'col-asg',
+    sourceType: 'assignment',
+    sourceId: 'asg-1',
+    kind: 'assignment',
+  });
+  const baseCell = {
+    submissionId: 'sub-42',
+    notApplicable: false,
+    status: 'normal' as const,
+    score: 88,
+    needsGrading: false,
+  };
+
+  it('returns true for scored assignment cells with submissionId (including score 0)', () => {
+    assert.equal(isSubmissionCellLinkable(assignmentCol, baseCell), true);
+    assert.equal(isSubmissionCellLinkable(assignmentCol, { ...baseCell, score: 0 }), true);
+  });
+
+  it('returns true for needs-grading assignment cells with submissionId', () => {
+    assert.equal(
+      isSubmissionCellLinkable(assignmentCol, {
+        ...baseCell,
+        score: null,
+        needsGrading: true,
+      }),
+      true
+    );
+  });
+
+  it('returns false when submissionId is missing, empty, or cell is empty without needsGrading', () => {
+    assert.equal(isSubmissionCellLinkable(assignmentCol, { ...baseCell, submissionId: null }), false);
+    assert.equal(isSubmissionCellLinkable(assignmentCol, { ...baseCell, submissionId: '   ' }), false);
+    assert.equal(
+      isSubmissionCellLinkable(assignmentCol, {
+        ...baseCell,
+        score: null,
+        needsGrading: false,
+      }),
+      false
+    );
+    assert.equal(isSubmissionCellLinkable(assignmentCol, null), false);
+  });
+
+  it('returns false for excused or notApplicable assignment cells even with submissionId', () => {
+    assert.equal(
+      isSubmissionCellLinkable(assignmentCol, { ...baseCell, status: 'excused', score: null }),
+      false
+    );
+    assert.equal(
+      isSubmissionCellLinkable(assignmentCol, { ...baseCell, notApplicable: true }),
+      false
+    );
+  });
+
+  it('returns false for non-assignment columns (manual, quiz manual, live_session, attendance) or missing sourceId', () => {
+    assert.equal(
+      isSubmissionCellLinkable(
+        makeCol({ id: 'c-manual', sourceType: 'manual', kind: 'manual' }),
+        baseCell
+      ),
+      false
+    );
+    assert.equal(
+      isSubmissionCellLinkable(
+        makeCol({ id: 'c-quiz', sourceType: 'manual', kind: 'quiz' }),
+        baseCell
+      ),
+      false
+    );
+    assert.equal(
+      isSubmissionCellLinkable(
+        makeCol({ id: 'c-live', sourceType: 'live_session', sourceId: 'live-1' }),
+        baseCell
+      ),
+      false
+    );
+    assert.equal(
+      isSubmissionCellLinkable(
+        makeCol({ id: 'c-att', sourceType: 'attendance', kind: 'attendance' }),
+        baseCell
+      ),
+      false
+    );
+    assert.equal(
+      isSubmissionCellLinkable(
+        makeCol({ id: 'c-no-src', sourceType: 'assignment', sourceId: null }),
+        baseCell
+      ),
+      false
+    );
+  });
+
+  it('round-trips tugas submission link with returnTo back to penilaian filters', () => {
+    const returnTo = routeToPath({
+      view: 'penilaian',
+      courseId: 'crs-1',
+      sectionId: 'sec-b',
+      expanded: true,
+    });
+    const gradingRoute = {
+      view: 'tugas' as const,
+      tab: 'perlu_dinilai' as const,
+      courseId: 'crs-1',
+      assignmentId: 'asg-1',
+      submissionId: 'sub-42',
+      returnTo,
+    };
+    const href = routeToPath(gradingRoute);
+    const [pathname, query = ''] = href.split('?');
+    const parsed = resolvePathDeepLink(pathname, query ? `?${query}` : '', 'dosen');
+    assert.ok(parsed);
+    assert.equal(isSameRoute(parsed.route, gradingRoute), true);
+    assert.equal(parsed.route.view === 'tugas' ? parsed.route.returnTo : undefined, returnTo);
   });
 });
 

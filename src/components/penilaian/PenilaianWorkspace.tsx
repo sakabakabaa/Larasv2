@@ -29,6 +29,8 @@ import { getApi } from '../../data/api';
 import { getActiveMockMode } from '../../data/api/config';
 import { useI18n, useT, type TKey } from '../../i18n';
 import { formatIsoTimestamp } from '../../utils/formatters';
+import type { ActiveRoute } from '../../shared/navigation';
+import { routeToPath } from '../../shared/navigationHistory';
 import { LogoLoader } from '../states';
 import {
   buildCourseGradebook,
@@ -1439,6 +1441,46 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   );
   const effectiveExpanded = isExpanded && canShowSpreadsheet;
 
+  const currentPenilaianReturnTo = useMemo(() => {
+    if (!activeCourse) return undefined;
+    if (isEmbedded) {
+      return routeToPath({ view: 'course', courseId: activeCourse.id, tab: 'nilai' });
+    }
+    return routeToPath({
+      view: 'penilaian',
+      courseId: activeCourse.id,
+      ...(selectedSection !== 'all' ? { sectionId: selectedSection } : {}),
+      tab: activeTab,
+      ...(activeTab === 'nilai' && effectiveExpanded ? { expanded: true } : {}),
+    });
+  }, [activeCourse, isEmbedded, selectedSection, activeTab, effectiveExpanded]);
+
+  const buildSubmissionRoute = useCallback(
+    (assignmentId: string, submissionId: string): ActiveRoute => ({
+      view: 'tugas',
+      tab: 'perlu_dinilai',
+      ...(activeCourse ? { courseId: activeCourse.id } : {}),
+      assignmentId,
+      submissionId,
+      ...(currentPenilaianReturnTo ? { returnTo: currentPenilaianReturnTo } : {}),
+    }),
+    [activeCourse, currentPenilaianReturnTo]
+  );
+
+  const getSubmissionHref = useCallback(
+    (assignmentId: string, submissionId: string): string =>
+      routeToPath(buildSubmissionRoute(assignmentId, submissionId)),
+    [buildSubmissionRoute]
+  );
+
+  const handleOpenSubmission = useCallback(
+    (assignmentId: string, submissionId: string) => {
+      if (activeCourse) saveLastPenilaianCourseId(activeCourse.id);
+      navigate(buildSubmissionRoute(assignmentId, submissionId));
+    },
+    [activeCourse, buildSubmissionRoute, navigate]
+  );
+
   // Smooth 150ms fade/scale entry (respects prefers-reduced-motion via Tailwind motion-reduce)
   const [focusSettled, setFocusSettled] = useState<boolean>(effectiveExpanded);
   useEffect(() => {
@@ -2208,6 +2250,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               onOpenAssignment={(assignmentId) =>
                 navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId })
               }
+              onOpenSubmission={handleOpenSubmission}
+              getSubmissionHref={getSubmissionHref}
               onReorderMainItems={handleReorderMainItems}
               onReorderGroupSubItems={handleReorderGroupSubItems}
             />
@@ -2308,6 +2352,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           setDrawerStudentId(null);
           navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId });
         }}
+        onOpenSubmission={(assignmentId, submissionId) => {
+          setDrawerStudentId(null);
+          handleOpenSubmission(assignmentId, submissionId);
+        }}
+        getSubmissionHref={getSubmissionHref}
         onSaveOverride={handleSaveOverride}
         onClearOverride={handleClearOverride}
       />

@@ -204,6 +204,31 @@ export function computeEffectiveFinalGrade(
 }
 
 /**
+ * True when a Penilaian grid or drawer cell represents a student assignment submission
+ * that can link directly to that student's submission in the grading studio.
+ *
+ * Rules:
+ * - Assignment columns only (`sourceType === 'assignment'` with a non-empty `sourceId`).
+ * - Cell must have a non-empty `submissionId` and must not be `notApplicable` or `excused`.
+ * - Scored cells (including 0) and needs-grading cells with a `submissionId` are linkable;
+ *   empty/red cells without a score or needs-grading submission are not.
+ */
+export function isSubmissionCellLinkable(
+  col: Pick<ResolvedGradebookColumn, 'sourceType' | 'sourceId'> | null | undefined,
+  cell:
+    | Pick<ResolvedGradebookCell, 'submissionId' | 'notApplicable' | 'status' | 'score' | 'needsGrading'>
+    | null
+    | undefined
+): boolean {
+  if (!col || col.sourceType !== 'assignment' || !col.sourceId) return false;
+  if (!cell) return false;
+  if (cell.notApplicable) return false;
+  if (cell.status === 'excused') return false;
+  if (typeof cell.submissionId !== 'string' || cell.submissionId.trim().length === 0) return false;
+  return (cell.score !== null && cell.score !== undefined) || Boolean(cell.needsGrading);
+}
+
+/**
  * True when a grid cell is an empty score that counts in the final grade (the zero-fill rule of the
  * resolver): the cell exists, has no score, is not excused, is not waiting for grading, and its
  * column is one of the zero-fill columns of the ledger.

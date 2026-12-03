@@ -510,6 +510,7 @@ const AppShell: React.FC = () => {
                 initialAssignmentId={route.assignmentId}
                 initialSubmissionId={route.submissionId}
                 initialAction={route.action}
+                returnTo={route.returnTo}
               />
             ))}
           {route.view === 'penilaian' &&

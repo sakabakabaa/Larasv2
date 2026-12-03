@@ -91,6 +91,18 @@ export function describeRouteForBack(
     case 'grading':
       return t('nav.item.perluDinilai');
 
+    case 'penilaian': {
+      const base = t('nav.item.penilaian');
+      if (route.courseId) {
+        const course = getCourseById(route.courseId);
+        const coursePrefix = course?.code?.trim() || course?.title?.trim();
+        if (coursePrefix) {
+          return `${coursePrefix} · ${base}`;
+        }
+      }
+      return base;
+    }
+
     case 'grades':
       return t('nav.courseTab.nilai');
 

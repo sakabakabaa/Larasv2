@@ -91,6 +91,7 @@ export function routeToPath(route: ActiveRoute): string {
         assignmentId: route.assignmentId,
         submissionId: route.submissionId,
         action: route.action,
+        returnTo: route.returnTo,
       });
     }
 
@@ -233,7 +234,8 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.courseId ?? undefined) === (other.courseId ?? undefined) &&
         (a.assignmentId ?? undefined) === (other.assignmentId ?? undefined) &&
         (a.submissionId ?? undefined) === (other.submissionId ?? undefined) &&
-        (a.action ?? undefined) === (other.action ?? undefined)
+        (a.action ?? undefined) === (other.action ?? undefined) &&
+        (a.returnTo ?? undefined) === (other.returnTo ?? undefined)
       );
     }
     case 'penilaian': {

@@ -23,6 +23,7 @@ import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
+import { parseRoutePath } from '../shared/navigationHistory';
 import { GlobalGradesView } from './GlobalGradesView';
 import {
   ErrorState,
@@ -41,6 +42,7 @@ interface TugasViewProps {
   initialAssignmentId?: string;
   initialSubmissionId?: string;
   initialAction?: 'create';
+  returnTo?: string;
 }
 
 export const TugasView: React.FC<TugasViewProps> = ({
@@ -49,6 +51,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
   initialAssignmentId,
   initialSubmissionId,
   initialAction,
+  returnTo,
 }) => {
   const {
     role,
@@ -298,6 +301,15 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
   const isGradingStudio = activeTab === 'perlu_dinilai' && role === 'dosen';
 
+  const resolvedReturnRoute = useMemo(() => {
+    if (!returnTo) return null;
+    const parsed = parseRoutePath(returnTo, role);
+    if (!parsed) return null;
+    if (parsed.route.view === 'penilaian') return parsed.route;
+    if (parsed.route.view === 'course' && parsed.route.tab === 'nilai') return parsed.route;
+    return null;
+  }, [returnTo, role]);
+
   return (
     <div
       className={
@@ -449,6 +461,8 @@ export const TugasView: React.FC<TugasViewProps> = ({
             initialSubmissionId={initialSubmissionId}
             allAssignmentsCount={listItems.length}
             needsGradingCount={queueTotal}
+            returnToLabel={resolvedReturnRoute ? t('tugas.backToPenilaian') : undefined}
+            onReturnTo={resolvedReturnRoute ? () => navigate(resolvedReturnRoute) : undefined}
             onSelectAllAssignments={() =>
               navigate({
                 view: 'tugas',
