@@ -617,6 +617,74 @@ function isStandaloneClosedTokenLine(line: string): boolean {
   );
 }
 
+/** Leading ordinal such as "1. " in a floor code like "1. Stock". */
+const ORDINAL_PREFIX_RE = /^\d{1,2}\.\s+/;
+const SENTENCE_PUNCTUATION_RE = /[.!?;:]/;
+
+/**
+ * Short non-standard token under an item, e.g. floor codes `EG`, `UG`, `1. Stock`.
+ * At most 2 words and 14 characters, no sentence punctuation (the ordinal dot is allowed),
+ * and no long lowercase words, which mark prose.
+ */
+function isShortNonStandardTokenLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length > 14) return false;
+  if (SENTENCE_PUNCTUATION_RE.test(trimmed.replace(ORDINAL_PREFIX_RE, ''))) return false;
+  const words = trimmed.split(/\s+/);
+  if (words.length > 2 || !/\p{L}/u.test(trimmed)) return false;
+  return !words.some((word) => /^\p{Ll}/u.test(word) && word.length > 12);
+}
+
+/** Token key that treats ordinal variants of one code as the same value ("1. Stock" ~ "2. Stock"). */
+function shortTokenKey(line: string): string {
+  return normalizeClosedToken(line).replace(/^\d{1,2}\.\s*/, '');
+}
+
+/**
+ * Whole-answer gate for short non-standard token lines. Requires at least 3 numbered items,
+ * at least 90% of them with a short token line, and few distinct codes (real lists repeat them).
+ */
+function shortTokenPatternHolds(entries: string[]): boolean {
+  let itemCount = 0;
+  let shortCount = 0;
+  const distinct = new Set<string>();
+  for (let i = 0; i < entries.length; i++) {
+    const match = NUMBERED_ITEM_LINE_RE.exec(entries[i].trim());
+    if (!match) continue;
+    itemCount += 1;
+    const next = entries[i + 1];
+    if (next === undefined) continue;
+    const trimmed = next.trim();
+    const nextNumber = NUMBERED_ITEM_LINE_RE.exec(trimmed);
+    if (nextNumber && Number(nextNumber[1]) === Number(match[1]) + 1) continue;
+    if (!isStandaloneClosedTokenLine(trimmed) && !isShortNonStandardTokenLine(trimmed)) continue;
+    shortCount += 1;
+    distinct.add(shortTokenKey(trimmed));
+    i += 1; // the token line is consumed, not a new item
+  }
+  if (itemCount < 3 || shortCount * 10 < itemCount * 9) return false;
+  return distinct.size <= Math.max(4, itemCount / 2);
+}
+
+/**
+ * Token line directly under an item. A numbered line counts only when it cannot be the next item
+ * (e.g. `4. die Tasse` followed by `1. Stock`) and the whole-answer short-token gate holds.
+ */
+function tokenLineForItem(next: string | undefined, index: number, allowShort: boolean): string | null {
+  if (next === undefined) return null;
+  const trimmed = next.trim();
+  const nextNumber = NUMBERED_ITEM_LINE_RE.exec(trimmed);
+  if (!nextNumber) {
+    return isStandaloneClosedTokenLine(trimmed) || (allowShort && isShortNonStandardTokenLine(trimmed))
+      ? trimmed
+      : null;
+  }
+  if (allowShort && Number(nextNumber[1]) !== index + 1 && isShortNonStandardTokenLine(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 function cleanClosedListItemText(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/\s*[:–—-]\s*$/, '').trim();
 }
@@ -661,6 +729,7 @@ function splitTrailingClosedToken(body: string): { item: string; token: string }
 function parseItemTokenClosedList(entries: string[]): StudentClosedListRow[] | null {
   const rows: StudentClosedListRow[] = [];
   let answered = 0;
+  const allowShort = shortTokenPatternHolds(entries);
 
   for (let i = 0; i < entries.length; i++) {
     const line = entries[i].trim();
@@ -669,17 +738,18 @@ function parseItemTokenClosedList(entries: string[]): StudentClosedListRow[] | n
     const index = Number(match[1]);
     const body = match[2].trim();
     const next = entries[i + 1];
+    const tokenLine = tokenLineForItem(next, index, allowShort);
 
-    if (next !== undefined && !NUMBERED_ITEM_LINE_RE.test(next.trim())) {
+    if (tokenLine !== null) {
       // Item line followed by its token line.
-      if (!isStandaloneClosedTokenLine(next)) return null;
       const item = cleanClosedListItemText(body);
       if (!item || isProseClosedListItem(item)) return null;
-      rows.push({ index, item, answer: cleanClosedListTokenText(next) });
+      rows.push({ index, item, answer: cleanClosedListTokenText(tokenLine) });
       answered += 1;
       i += 1;
       continue;
     }
+    if (next !== undefined && !NUMBERED_ITEM_LINE_RE.test(next.trim())) return null;
 
     // Single-line item, or an unanswered item.
     const parsed = parseClosedLine(line);
