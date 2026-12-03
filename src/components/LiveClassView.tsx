@@ -51,6 +51,7 @@ import {
 import { useI18n } from '../i18n';
 import { useStudentClasses } from './course/useStudentClasses';
 import { studentsInSection } from '../shared/liveSessionAudience';
+import { isSameRoute, resolvePenilaianReturnRoute } from '../shared/navigationHistory';
 import type { ActivityElement } from '../types/lms';
 
 interface LiveClassViewProps {
@@ -81,6 +82,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
 
   const {
     role,
+    route,
+    previousRoute,
     liveSessions,
     lessons,
     students,
@@ -523,11 +526,27 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     const linkedAttendance = attendance.find(
       (att) => att.courseId === session.courseId && att.date === session.scheduledDate
     );
+    const liveRoute = route.view === 'live_class' ? route : undefined;
+    const returnRoute = resolvePenilaianReturnRoute(liveRoute?.returnTo, role);
+    const handleReturnToPenilaian = returnRoute ? () => {
+      if (previousRoute && isSameRoute(previousRoute, returnRoute)) goBack(returnRoute);
+      else navigate(returnRoute, { replace: true });
+    } : undefined;
 
     return (
       <LecturerLiveMonitor
+        key={session.id}
         course={course}
         session={session}
+        tab={liveRoute?.tab}
+        studentId={liveRoute?.studentId}
+        onNavigateTab={(tab, studentId) =>
+          navigate(
+            { view: 'live_class', courseId, sessionId, tab, studentId, returnTo: liveRoute?.returnTo },
+            { replace: true, preserveScroll: true }
+          )
+        }
+        onReturnToPenilaian={handleReturnToPenilaian}
         students={studentsInSection(students, session.sectionId, studentClasses)}
         linkedAttendance={linkedAttendance}
         onEditInBuilder={() =>

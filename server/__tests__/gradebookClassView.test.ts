@@ -300,3 +300,27 @@ test('sanitizeLiveSessionForStudent preserves activeSectionIds while stripping s
   assert.equal(sanitized.attempts.s1.score, undefined);
   assert.equal(sanitized.attempts.s1.feedback, undefined);
 });
+
+test('lecturer live gradebook cells expose check-in and attendance participation without a score', () => {
+  const date = '2026-03-10';
+  const checkedInAt = `${date}T09:00:00Z`;
+  const liveSession: LiveClassSession = {
+    id: 'live-1', courseId: course.id, title: 'Live', scheduledDate: date,
+    startTime: '09:00', joinWindowLabel: '', joinWindowOpen: false, status: 'completed',
+    elements: [], versions: [],
+    attempts: { s4: { studentId: 's4', checkedInAt, lastSavedAt: checkedInAt, answers: {} } },
+  };
+  const gradebook = buildCourseGradebook({
+    course, students, liveSessions: [liveSession],
+    assignments: [], submissions: [], persistedColumns: [], persistedEntries: [],
+    attendance: [{ id: 'live-1', courseId: course.id, title: liveSession.title, date, records: { s2: 'late' } }],
+    viewerRole: 'dosen',
+  });
+  const colId = makeVirtualColumnId('live_session', liveSession.id);
+  const cellFor = (studentId: string) => gradebook.rows.find((row) => row.student.id === studentId)?.cellsByColumnId[colId];
+  assert.equal(cellFor('s4')?.participated, true);
+  assert.equal(cellFor('s4')?.score, null);
+  assert.equal(cellFor('s4')?.needsGrading, false);
+  assert.equal(cellFor('s2')?.participated, true);
+  assert.equal(cellFor('s1')?.participated, undefined);
+});

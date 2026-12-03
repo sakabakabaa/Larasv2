@@ -23,7 +23,8 @@ import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
-import { parseRoutePath } from '../shared/navigationHistory';
+import { resolvePenilaianReturnRoute } from '../shared/navigationHistory';
+import { LiveGradingQueue } from './live/LiveGradingQueue';
 import { GlobalGradesView } from './GlobalGradesView';
 import {
   ErrorState,
@@ -291,6 +292,9 @@ export const TugasView: React.FC<TugasViewProps> = ({
     void createDraftAndOpenBuilder(targetCourseId);
   };
 
+  const isGradingStudio = activeTab === 'perlu_dinilai' && role === 'dosen';
+  const resolvedReturnRoute = resolvePenilaianReturnRoute(returnTo, role);
+
   if (role === 'admin') {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
@@ -298,17 +302,6 @@ export const TugasView: React.FC<TugasViewProps> = ({
       </div>
     );
   }
-
-  const isGradingStudio = activeTab === 'perlu_dinilai' && role === 'dosen';
-
-  const resolvedReturnRoute = useMemo(() => {
-    if (!returnTo) return null;
-    const parsed = parseRoutePath(returnTo, role);
-    if (!parsed) return null;
-    if (parsed.route.view === 'penilaian') return parsed.route;
-    if (parsed.route.view === 'course' && parsed.route.tab === 'nilai') return parsed.route;
-    return null;
-  }, [returnTo, role]);
 
   return (
     <div
@@ -455,22 +448,25 @@ export const TugasView: React.FC<TugasViewProps> = ({
             />
           )
         ) : (
-          <GradingQueueView
-            initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
-            initialAssignmentId={initialAssignmentId}
-            initialSubmissionId={initialSubmissionId}
-            allAssignmentsCount={listItems.length}
-            needsGradingCount={queueTotal}
-            returnToLabel={resolvedReturnRoute ? t('tugas.backToPenilaian') : undefined}
-            onReturnTo={resolvedReturnRoute ? () => navigate(resolvedReturnRoute) : undefined}
-            onSelectAllAssignments={() =>
-              navigate({
-                view: 'tugas',
-                tab: 'semua',
-                ...(courseFilter !== 'all' ? { courseId: courseFilter } : {}),
-              })
-            }
-          />
+          <>
+            <LiveGradingQueue courseId={courseFilter === 'all' ? undefined : courseFilter} />
+            <GradingQueueView
+              initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
+              initialAssignmentId={initialAssignmentId}
+              initialSubmissionId={initialSubmissionId}
+              allAssignmentsCount={listItems.length}
+              needsGradingCount={queueTotal}
+              returnToLabel={resolvedReturnRoute ? t('tugas.backToPenilaian') : undefined}
+              onReturnTo={resolvedReturnRoute ? () => navigate(resolvedReturnRoute) : undefined}
+              onSelectAllAssignments={() =>
+                navigate({
+                  view: 'tugas',
+                  tab: 'semua',
+                  ...(courseFilter !== 'all' ? { courseId: courseFilter } : {}),
+                })
+              }
+            />
+          </>
         )
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />

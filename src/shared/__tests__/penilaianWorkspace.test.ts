@@ -15,6 +15,7 @@ import {
   DEFAULT_PINNED_WIDTHS,
   expandedPrefStorageKey,
   isSubmissionCellLinkable,
+  isLiveAttemptCellLinkable,
   KELAS_COL_DEFAULT_WIDTH,
   layoutPrefsStorageKey,
   loadExpandedPref,
@@ -380,6 +381,29 @@ describe('Penilaian navigation & role visibility', () => {
     });
     assert.equal(expandedWin.startIndex, 0);
     assert.ok(expandedWin.endIndex >= 20, `expected >= 20 rows, got ${expandedWin.endIndex}`);
+  });
+});
+
+describe('isLiveAttemptCellLinkable', () => {
+  const liveCol = makeCol({ id: 'col-live', sourceType: 'live_session', sourceId: 'live-1' });
+  const emptyCell = { status: 'normal' as const, score: null, needsGrading: false };
+
+  it('links scored, submitted-ungraded, and participating live cells', () => {
+    assert.equal(isLiveAttemptCellLinkable(liveCol, { ...emptyCell, score: 85 }), true);
+    assert.equal(isLiveAttemptCellLinkable(liveCol, { ...emptyCell, score: 0 }), true);
+    assert.equal(isLiveAttemptCellLinkable(liveCol, { ...emptyCell, needsGrading: true }), true);
+    assert.equal(isLiveAttemptCellLinkable(liveCol, { ...emptyCell, participated: true }), true);
+  });
+
+  it('does not link empty, inapplicable, excused, or unrelated cells', () => {
+    const participating = { ...emptyCell, participated: true };
+    assert.equal(isLiveAttemptCellLinkable(liveCol, emptyCell), false);
+    assert.equal(isLiveAttemptCellLinkable(liveCol, null), false);
+    assert.equal(isLiveAttemptCellLinkable(liveCol, { ...participating, notApplicable: true }), false);
+    assert.equal(isLiveAttemptCellLinkable(liveCol, { ...participating, status: 'excused' }), false);
+    assert.equal(isLiveAttemptCellLinkable({ ...liveCol, sourceId: null }, participating), false);
+    assert.equal(isLiveAttemptCellLinkable({ ...liveCol, sourceId: ' ' }, participating), false);
+    assert.equal(isLiveAttemptCellLinkable({ ...liveCol, sourceType: 'assignment' }, participating), false);
   });
 });
 

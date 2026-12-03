@@ -103,6 +103,7 @@ export interface ResolvedGradebookCell {
   isOverridden: boolean;
   /** True when a submission exists waiting to be graded. */
   needsGrading: boolean;
+  participated?: boolean;
   /** True when this cell is visible to students. */
   published: boolean;
   /** True when the column does not apply to this student's class (explicit other class or live session held only by other classes). */
@@ -790,27 +791,16 @@ export function buildCourseGradebook(
         missingCount += 1;
       }
 
-      const studentSectionId = student.sectionId ?? null;
-      if (studentSectionId) {
-        let participated = (score !== null && status !== 'excused') || needsGrading;
-        if (!participated && col.sourceType === 'live_session' && col.sourceId) {
-          const session = liveById.get(col.sourceId);
-          if (session?.attempts[student.id]) {
-            participated = true;
-          } else {
-            const linkedAtts = linkedAttendanceByLiveId.get(col.sourceId) ?? [];
-            for (const att of linkedAtts) {
-              const rec = att.records[student.id];
-              if (rec === 'present' || rec === 'late') {
-                participated = true;
-                break;
-              }
-            }
-          }
-        }
-        if (participated) {
-          markSectionParticipating(col.id, studentSectionId);
-        }
+      const liveSourceId = col.sourceType === 'live_session' ? col.sourceId : null;
+      const participated = Boolean(liveSourceId && (
+        liveById.get(liveSourceId)?.attempts[student.id] ||
+        linkedAttendanceByLiveId.get(liveSourceId)?.some(({ records }) =>
+          records[student.id] === 'present' || records[student.id] === 'late'
+        )
+      ));
+      const studentSectionId = student.sectionId;
+      if (studentSectionId && ((score !== null && status !== 'excused') || needsGrading || participated)) {
+        markSectionParticipating(col.id, studentSectionId);
       }
 
       cellsByColumnId[col.id] = {
@@ -822,6 +812,7 @@ export function buildCourseGradebook(
         status,
         isOverridden,
         needsGrading,
+        ...(!isStudentView && participated ? { participated } : {}),
         published: cellPublished,
         note: isStudentView ? null : note,
         submissionId,

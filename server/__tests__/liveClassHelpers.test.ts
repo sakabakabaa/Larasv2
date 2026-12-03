@@ -6,6 +6,7 @@ import {
   computeOpenEndedElementScores,
   computePerActivityStats,
   countActivityProgress,
+  defaultLecturerLiveTab,
   evaluateSingleElement,
   formatJakartaDateShort,
   formatJakartaTime24,
@@ -16,6 +17,7 @@ import {
   isElementRequired,
   isLiveResultsReleased,
   isOpenEndedElement,
+  liveAttemptNeedsGrading,
   parseScheduledStartJakarta,
   splitBilingualOption,
 } from '../../src/shared/liveClassHelpers.ts';
@@ -23,6 +25,34 @@ import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { INITIAL_LIVE_SESSIONS, STUDENTS } from '../../src/data/seedData.ts';
 import { en } from '../../src/i18n/locales/en.ts';
 import { id } from '../../src/i18n/locales/id.ts';
+
+test('live grading counts only submitted attempts without a score', () => {
+  const attempt = {
+    studentId: 'student-1',
+    checkedInAt: '2026-11-25T03:00:00.000Z',
+    lastSavedAt: '2026-11-25T03:20:00.000Z',
+    answers: {},
+  };
+  const submitted = { ...attempt, submittedAt: attempt.lastSavedAt };
+  assert.equal(liveAttemptNeedsGrading(), false);
+  assert.equal(liveAttemptNeedsGrading(attempt), false);
+  assert.equal(liveAttemptNeedsGrading(submitted), true);
+  assert.equal(liveAttemptNeedsGrading({ ...submitted, score: 0 }), false);
+});
+
+test('lecturer live default tabs follow the session phase', () => {
+  const session = { scheduledDate: '2026-11-25', startTime: '10:00 AM', joinWindowOpen: false, status: 'live' as const };
+  const preStart = new Date('2026-11-25T02:50:00Z');
+  const during = new Date('2026-11-25T03:20:00Z');
+  const after = new Date('2026-11-25T04:45:00Z');
+  assert.equal(defaultLecturerLiveTab(session, computeLiveSessionWindow(session, preStart), preStart), 'materials');
+  assert.equal(defaultLecturerLiveTab(session, computeLiveSessionWindow(session, during), during), 'overview');
+  assert.equal(defaultLecturerLiveTab(session, computeLiveSessionWindow(session, after), after), 'work');
+  const draft = { ...session, status: 'draft' as const };
+  assert.equal(defaultLecturerLiveTab(draft, computeLiveSessionWindow(draft, after), after), 'materials');
+  const released = { ...session, status: 'completed' as const, resultsReleasedAt: after.toISOString() };
+  assert.equal(defaultLecturerLiveTab(released, computeLiveSessionWindow(released, after), after), 'work');
+});
 
 test('Asia/Jakarta date and 24-hour time formatting match LARAS spec', () => {
   assert.equal(formatJakartaDateShort('2026-11-25', 'id'), 'Rabu, 25 Nov');

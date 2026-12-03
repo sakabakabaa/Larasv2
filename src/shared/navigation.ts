@@ -28,6 +28,7 @@ export type LegacyCourseTab =
 export type SettingsSection = 'profile' | 'security' | 'sessions' | 'notifications';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
 export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
+export type LiveClassRouteTab = 'overview' | 'work' | 'attendance' | 'materials';
 
 export type ActiveRoute =
   | { view: 'login'; resetToken?: string }
@@ -69,7 +70,14 @@ export type ActiveRoute =
   | { view: 'rps'; courseId: string }
   | { view: 'berkas'; courseId?: string }
   | { view: 'latihan'; courseId?: string }
-  | { view: 'live_class'; courseId: string; sessionId: string }
+  | {
+      view: 'live_class';
+      courseId: string;
+      sessionId: string;
+      tab?: LiveClassRouteTab;
+      studentId?: string;
+      returnTo?: string;
+    }
   | {
       view: 'builder';
       courseId: string;
@@ -788,6 +796,11 @@ export function resolveRouteRedirect(
   }
 }
 
+export function internalReturnPath(value: string | null | undefined): string | undefined {
+  if (!value?.startsWith('/') || value.startsWith('//') || /[\\\t\r\n]/.test(value)) return undefined;
+  return value;
+}
+
 export function resolvePathDeepLink(
   pathname: string,
   search: string,
@@ -992,11 +1005,7 @@ export function resolvePathDeepLink(
     const assignmentId = params.get('assignmentId') ?? undefined;
     const submissionId = params.get('submissionId') ?? undefined;
     const action = params.get('action') === 'create' ? 'create' : undefined;
-    const rawReturnTo = params.get('returnTo');
-    const returnTo =
-      rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')
-        ? rawReturnTo
-        : undefined;
+    const returnTo = internalReturnPath(params.get('returnTo'));
     return resolveRouteRedirect(
       {
         view: 'tugas',
@@ -1032,8 +1041,19 @@ export function resolvePathDeepLink(
     );
   }
   if ((head === 'live-class' || head === 'live_class' || head === 'kelas-terjadwal') && second && third) {
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'overview' || rawTab === 'work' || rawTab === 'attendance' || rawTab === 'materials'
+      ? rawTab
+      : undefined;
+    const studentId = params.get('studentId');
+    const returnTo = internalReturnPath(params.get('returnTo'));
     return resolveRouteRedirect(
-      { view: 'live_class', courseId: second, sessionId: third },
+      {
+        view: 'live_class', courseId: second, sessionId: third,
+        ...(tab ? { tab } : {}),
+        ...(studentId ? { studentId } : {}),
+        ...(returnTo ? { returnTo } : {}),
+      },
       role
     );
   }

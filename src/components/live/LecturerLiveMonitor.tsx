@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3,
+  Check,
   CheckCheck,
   ChevronDown,
   ChevronRight,
   Clock,
+  Circle,
   Download,
   Eye,
   Pencil,
@@ -19,15 +20,18 @@ import type {
   AttendanceStatus,
   Course,
   LiveClassSession,
+  LiveStudentAttempt,
   StudentProfile,
 } from '../../types/lms';
 import {
   buildLiveClassCsv,
   computeLiveSessionWindow,
   computeGroupedPerActivityStats,
+  defaultLecturerLiveTab,
   formatJakartaClockSeconds,
   formatJakartaDateShort,
   formatJakartaTime24,
+  liveAttemptNeedsGrading,
   resolveStudentAttendanceStatus,
   type RosterAttendanceBadge,
 } from '../../shared/liveClassHelpers';
@@ -39,13 +43,18 @@ import { ActivityElementRenderer } from '../ActivityElementRenderer';
 import { SlidingTabIndicator } from '../motion';
 import { ConfirmDialog } from '../states';
 import { BackButton } from '../ui/BackButton';
-import { useI18n } from '../../i18n';
+import { useI18n, type TranslationKey } from '../../i18n';
+import type { LiveClassRouteTab } from '../../shared/navigation';
 import { Select } from '../ui/controls';
 import { AttendanceStatusBadge } from '../attendance/AttendanceStatusMark';
 
 interface LecturerLiveMonitorProps {
   course: Course;
   session: LiveClassSession;
+  tab?: LiveClassRouteTab;
+  studentId?: string;
+  onNavigateTab: (tab: LiveClassRouteTab, studentId?: string) => void;
+  onReturnToPenilaian?: () => void;
   students: StudentProfile[];
   linkedAttendance?: AttendanceSession;
   onEditInBuilder: () => void;
@@ -60,10 +69,25 @@ interface LecturerLiveMonitorProps {
 
 const ATTENDANCE_OPTIONS: AttendanceStatus[] = ['present', 'late', 'excused', 'absent'];
 const MONITOR_POLL_MS = 15_000;
+const SESSION_TABS: Record<LiveClassRouteTab, TranslationKey> = {
+  overview: 'liveClass.lecturer.tabOverview',
+  work: 'liveClass.lecturer.tabWork',
+  attendance: 'liveClass.lecturer.tabAttendance',
+  materials: 'liveClass.lecturer.tabMaterials',
+};
+const ROSTER_FILTERS = {
+  all: 'gradingQueue.filter.all',
+  pending: 'liveClass.lecturer.filterNeedsGrading',
+  graded: 'liveClass.lecturer.filterGraded',
+} as const;
 
 export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   course,
   session,
+  tab,
+  studentId,
+  onNavigateTab,
+  onReturnToPenilaian,
   students,
   linkedAttendance,
   onEditInBuilder,
@@ -81,10 +105,9 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   const [now, setNow] = useState(() => new Date());
   const [lastUpdatedAt, setLastUpdatedAt] = useState(() => new Date());
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'roster' | 'per_activity'>('roster');
-  const [mirrorStudentId, setMirrorStudentId] = useState<string | null>(null);
-  const [feedbackDraft, setFeedbackDraft] = useState('');
-  const [scoreDraft, setScoreDraft] = useState('0');
+  const [rosterFilter, setRosterFilter] = useState<keyof typeof ROSTER_FILTERS>('all');
+  const [feedbackDraft, setFeedbackDraft] = useState<string>();
+  const [scoreDraft, setScoreDraft] = useState<string>();
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [endingClass, setEndingClass] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
@@ -146,15 +169,26 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     };
   }, [shouldPoll, triggerRefresh]);
 
-  useEffect(() => {
-    if (!mirrorStudentId || !session.attempts[mirrorStudentId]) return;
-    void api.liveClass.viewAs(session.id, mirrorStudentId, generateRequestId()).catch(() => undefined);
-  }, [mirrorStudentId, session.id]);
-
   const windowInfo = useMemo(
     () => computeLiveSessionWindow(session, now, localeKey),
     [session, now, localeKey]
   );
+  const activeTab = tab ?? (studentId ? 'work' : defaultLecturerLiveTab(session, windowInfo, now));
+  const isAttendanceTab = activeTab === 'attendance';
+  const mirrorStudent = activeTab === 'work' ? students.find((student) => student.id === studentId) : undefined;
+  const mirrorStudentId = mirrorStudent?.id;
+  const mirrorAttempt = mirrorStudentId ? session.attempts[mirrorStudentId] : undefined;
+  const hasMirrorAttempt = Boolean(mirrorAttempt);
+
+  useEffect(() => {
+    setScoreDraft(undefined);
+    setFeedbackDraft(undefined);
+  }, [mirrorStudentId]);
+
+  useEffect(() => {
+    if (!mirrorStudentId || !hasMirrorAttempt) return;
+    void api.liveClass.viewAs(session.id, mirrorStudentId, generateRequestId()).catch(() => undefined);
+  }, [mirrorStudentId, hasMirrorAttempt, session.id]);
 
   const totalPoints = useMemo(
     () => session.elements.reduce((acc, el) => acc + el.points, 0),
@@ -214,6 +248,15 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   const presentCount = rosterRows.filter(
     (row) => row.badge === 'present' || row.badge === 'late'
   ).length;
+  const pendingCount = useMemo(
+    () => Object.values(session.attempts).filter(liveAttemptNeedsGrading).length,
+    [session.attempts]
+  );
+  const visibleRosterRows = isAttendanceTab || rosterFilter === 'all'
+    ? rosterRows
+    : rosterRows.filter(({ attempt }) =>
+        rosterFilter === 'pending' ? liveAttemptNeedsGrading(attempt) : attempt?.score != null
+      );
 
   const statusPillMeta = (() => {
     switch (windowInfo.displayStatus) {
@@ -345,12 +388,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     onToast(t('liveClass.lecturer.csvToast'), 'success');
   };
 
-  const openStudentMirror = (studentId: string) => {
-    const att = session.attempts[studentId];
-    setMirrorStudentId(studentId);
-    setFeedbackDraft(att?.feedback ?? '');
-    setScoreDraft(String(att?.score ?? Math.round(totalPoints * 0.85)));
-  };
+  const openStudentMirror = (studentId: string) => onNavigateTab('work', studentId);
 
   const isCancelled = session.status === 'cancelled';
   const isCompleted = session.status === 'completed';
@@ -384,23 +422,21 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
 
   const updatedTimeFormatted = formatJakartaClockSeconds(lastUpdatedAt).replace(/\./g, ':');
 
-  // Read-only Student Mirror sub-view
-  if (mirrorStudentId) {
-    const mirrorStudent = students.find((s) => s.id === mirrorStudentId);
-    const activeAttempt = session.attempts[mirrorStudentId];
-
+  const renderStudentMirror = (student: StudentProfile) => {
+    const score = scoreDraft ?? String(mirrorAttempt?.score ?? Math.round(totalPoints * 0.85));
+    const feedback = feedbackDraft ?? mirrorAttempt?.feedback ?? '';
     return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
+      <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <BackButton
             fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
             variant="link"
             label={t('liveClass.lecturer.backToRoster')}
-            onClick={() => setMirrorStudentId(null)}
+            onClick={() => onNavigateTab('work')}
           />
 
           <Select
-            value={mirrorStudentId}
+            value={student.id}
             onChange={(e) => openStudentMirror(e.target.value)}
             className="px-3 py-1.5 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)]"
           >
@@ -418,18 +454,18 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
           <div className="space-y-0.5 min-w-0">
             <p className="text-xs font-semibold text-[var(--semantic-warning)] inline-flex items-center gap-1.5">
               <Eye className="w-4 h-4" />
-              {t('liveClass.lecturer.mirrorLabel')} {mirrorStudent?.name ?? ''} ({mirrorStudent?.nim})
+              {t('liveClass.lecturer.mirrorLabel')} {student.name} ({student.nim})
             </p>
             <p className="text-xs text-[var(--text-ink-2)]">
-              {t('liveClass.lecturer.mirrorHint', { name: mirrorStudent?.name ?? '' })}
+              {t('liveClass.lecturer.mirrorHint', { name: student.name })}
             </p>
           </div>
 
-          {activeAttempt && (
+          {mirrorAttempt ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                onGradeAttempt(mirrorStudentId, Number(scoreDraft) || 0, feedbackDraft);
+                onGradeAttempt(student.id, Number(score) || 0, feedback);
               }}
               className="flex flex-wrap items-center gap-2"
             >
@@ -437,13 +473,13 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                 type="number"
                 min={0}
                 max={totalPoints}
-                value={scoreDraft}
+                value={score}
                 onChange={(e) => setScoreDraft(e.target.value)}
                 className="w-20 px-2.5 py-1.5 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-[var(--text-ink)]"
               />
               <input
                 type="text"
-                value={feedbackDraft}
+                value={feedback}
                 onChange={(e) => setFeedbackDraft(e.target.value)}
                 placeholder={t('liveClass.lecturer.feedbackPlaceholder')}
                 className="w-56 max-w-full px-2.5 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-[var(--text-ink)]"
@@ -455,55 +491,65 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                 {t('liveClass.lecturer.saveFeedback')}
               </button>
             </form>
+          ) : (
+            <p className="text-xs text-[var(--text-ink-2)]">{t('liveClass.lecturer.stateNotStarted')}</p>
           )}
         </div>
 
-        <div className="space-y-5">
-          {groups.map((group) => {
-            const multi = group.elements.length > 1;
-            const rows = groupElementsIntoRows(group.elements).map((row) => (
-              <div
-                key={row.id}
-                className={
-                  row.isTwoCol
-                    ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
-                    : 'grid grid-cols-1 gap-4'
-                }
-              >
-                {row.items.map(({ element: el }) => (
-                  <ActivityElementRenderer
-                    key={el.id}
-                    element={el}
-                    index={session.elements.findIndex((candidate) => candidate.id === el.id)}
-                    value={activeAttempt?.answers[el.id]}
-                    readOnly
-                    showResults={session.status === 'completed'}
-                    activityShowIndonesianSubtitle={showSubtitles}
-                    showPlannedTime={showPlannedTime}
-                  />
-                ))}
-              </div>
-            ));
-            if (!multi) return <React.Fragment key={group.id}>{rows}</React.Fragment>;
-            return (
-              <section
-                key={group.id}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4"
-              >
-                <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-                  <span className="font-mono-tabular text-[var(--text-ink-3)] mr-2">
-                    {String(group.index + 1).padStart(2, '0')}
-                  </span>
-                  {group.title}
-                </h3>
-                <div className="space-y-4">{rows}</div>
-              </section>
-            );
-          })}
-        </div>
-      </div>
+        {renderActivities(mirrorAttempt)}
+      </section>
     );
-  }
+  };
+
+  const renderActivities = (attempt?: LiveStudentAttempt) => groups.length === 0 ? (
+    <p className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-ink-3)]">
+      {t('liveClass.lecturer.activitiesEmpty')}
+    </p>
+  ) : (
+    <div className="space-y-5">
+      {groups.map((group) => {
+        const multi = group.elements.length > 1;
+        const rows = groupElementsIntoRows(group.elements).map((row) => (
+          <div
+            key={row.id}
+            className={
+              row.isTwoCol
+                ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
+                : 'grid grid-cols-1 gap-4'
+            }
+          >
+            {row.items.map(({ element }) => (
+              <ActivityElementRenderer
+                key={element.id}
+                element={element}
+                index={session.elements.findIndex((candidate) => candidate.id === element.id)}
+                value={attempt?.answers[element.id]}
+                readOnly
+                showResults={session.status === 'completed'}
+                activityShowIndonesianSubtitle={showSubtitles}
+                showPlannedTime={showPlannedTime}
+              />
+            ))}
+          </div>
+        ));
+        if (!multi) return <React.Fragment key={group.id}>{rows}</React.Fragment>;
+        return (
+          <section
+            key={group.id}
+            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4"
+          >
+            <h3 className="text-sm font-semibold text-[var(--text-ink)]">
+              <span className="font-mono-tabular text-[var(--text-ink-3)] mr-2">
+                {String(group.index + 1).padStart(2, '0')}
+              </span>
+              {group.title}
+            </h3>
+            <div className="space-y-4">{rows}</div>
+          </section>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
@@ -512,6 +558,8 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         <BackButton
           fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
           variant="link"
+          label={onReturnToPenilaian ? t('tugas.backToPenilaian') : undefined}
+          onClick={onReturnToPenilaian}
         />
 
         <div className="flex flex-wrap items-center gap-2">
@@ -604,29 +652,6 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
 
         {/* Toolbar (every disabled button has a one-line reason right next to it) */}
         <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-start gap-3">
-          {/* Tandai semua hadir */}
-          <div className="inline-flex flex-col gap-1">
-            <button
-              type="button"
-              disabled={!canMarkAllPresent}
-              onClick={() => void handleMarkAllPresent()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
-            >
-              <CheckCheck className="w-3.5 h-3.5" />
-              {t('liveClass.lecturer.markAllPresent')}
-            </button>
-            {students.length === 0 && (
-              <span className="text-[11px] text-[var(--text-ink-3)]">
-                {t('liveClass.lecturer.rosterEmpty')}
-              </span>
-            )}
-            {isCancelled && students.length > 0 && (
-              <span className="text-[11px] text-[var(--text-ink-3)]">
-                {t('liveClass.lecturer.cancelClassAlreadyReason')}
-              </span>
-            )}
-          </div>
-
           {/* Akhiri kelas */}
           <div className="inline-flex flex-col gap-1">
             <button
@@ -701,56 +726,120 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         </div>
       </header>
 
-      {/* Tabs: Peserta | Per kegiatan */}
-      <div className="inline-flex items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl">
-        <button
-          type="button"
-          onClick={() => setActiveTab('roster')}
-          className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors ${
-            activeTab === 'roster'
-              ? 'text-[var(--on-control-dark)]'
-              : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-          }`}
-        >
-          {activeTab === 'roster' && (
-            <SlidingTabIndicator
-              layoutId="live-lecturer-monitor-tab"
-              className="rounded-lg bg-[var(--control-dark)]"
-            />
-          )}
-          <span className="relative z-10 inline-flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" />
-            {t('liveClass.lecturer.tabRoster', { count: students.length })}
-          </span>
-        </button>
+      <nav aria-label={t('liveClass.lecturer.sessionSections')} className="flex w-fit max-w-full flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl">
+        {(Object.keys(SESSION_TABS) as LiveClassRouteTab[]).map((item) => (
+          <button
+            key={item}
+            type="button"
+            aria-current={activeTab === item ? 'page' : undefined}
+            onClick={() => {
+              if (activeTab !== item) onNavigateTab(item, studentId);
+            }}
+            className={`relative px-3.5 py-2 text-xs font-medium rounded-lg transition-colors ${
+              activeTab === item
+                ? 'text-[var(--on-control-dark)]'
+                : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            {activeTab === item && (
+              <SlidingTabIndicator
+                layoutId="live-lecturer-monitor-tab"
+                className="rounded-lg bg-[var(--control-dark)]"
+              />
+            )}
+            <span className="relative z-10">{t(SESSION_TABS[item])}</span>
+          </button>
+        ))}
+      </nav>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('per_activity')}
-          className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors ${
-            activeTab === 'per_activity'
-              ? 'text-[var(--on-control-dark)]'
-              : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-          }`}
-        >
-          {activeTab === 'per_activity' && (
-            <SlidingTabIndicator
-              layoutId="live-lecturer-monitor-tab"
-              className="rounded-lg bg-[var(--control-dark)]"
-            />
-          )}
-          <span className="relative z-10 inline-flex items-center gap-1.5">
-            <BarChart3 className="w-3.5 h-3.5" />
+      {activeTab === 'materials' && renderActivities()}
+
+      {activeTab === 'overview' && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <p className="text-sm font-semibold text-[var(--text-ink)]">
+              {t('liveClass.lecturer.pendingAnswers', { count: pendingCount })}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setRosterFilter(pendingCount > 0 ? 'pending' : 'all');
+                onNavigateTab('work');
+              }}
+              className="rounded-lg bg-[var(--brand-tint)] px-3 py-2 text-xs font-semibold text-[var(--brand-text)] hover:opacity-90"
+            >
+              {t('liveClass.lecturer.tabWork')}
+            </button>
+          </div>
+          <section className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('liveClass.lecturer.finalizeChecklist')}</h2>
+            <ul className="space-y-1.5 text-sm text-[var(--text-ink-2)]">
+              {([
+                ['liveClass.lecturer.checkSessionEnded', isCompleted],
+                ['liveClass.lecturer.checkAllGraded', pendingCount === 0],
+                ['liveClass.lecturer.checkResultsReleased', isReleased],
+              ] as const).map(([label, checked]) => (
+                <li key={label} className="flex items-center gap-2">
+                  {checked ? (
+                    <Check aria-hidden="true" className="w-4 h-4 text-[var(--semantic-success)]" />
+                  ) : (
+                    <Circle aria-hidden="true" className="w-4 h-4 text-[var(--text-ink-3)]" />
+                  )}
+                  <span className="sr-only">{t(checked ? 'common.done' : 'liveClass.lecturer.checkPending')}: </span>
+                  {t(label)}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <h2 className="text-sm font-semibold text-[var(--text-ink)]">
             {t('liveClass.lecturer.tabPerActivity', { count: groups.length })}
-          </span>
-        </button>
-      </div>
+          </h2>
+        </>
+      )}
 
-      {/* Tab content */}
-      {activeTab === 'roster' ? (
-        rosterRows.length === 0 ? (
+      {mirrorStudent && renderStudentMirror(mirrorStudent)}
+
+      {isAttendanceTab && students.length > 0 && (
+        <div className="inline-flex flex-col gap-1">
+          <button
+            type="button"
+            disabled={!canMarkAllPresent}
+            onClick={() => void handleMarkAllPresent()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+          >
+            <CheckCheck className="w-3.5 h-3.5" />
+            {t('liveClass.lecturer.markAllPresent')}
+          </button>
+          {isCancelled && (
+            <span className="text-[11px] text-[var(--text-ink-3)]">
+              {t('liveClass.lecturer.cancelClassAlreadyReason')}
+            </span>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'work' && !mirrorStudent && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(['all', 'pending', 'graded'] as const).map((filter) => (
+            <button
+              key={filter}
+              type="button"
+              aria-pressed={rosterFilter === filter}
+              onClick={() => setRosterFilter(filter)}
+              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${rosterFilter === filter
+                ? 'border-transparent bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                : 'border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'}`}
+            >
+              {t(ROSTER_FILTERS[filter])}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {(isAttendanceTab || (activeTab === 'work' && !mirrorStudent)) && (
+        visibleRosterRows.length === 0 ? (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-10 text-center text-sm text-[var(--text-ink-3)]">
-            {t('liveClass.lecturer.rosterEmpty')}
+            {t(rosterRows.length === 0 ? 'liveClass.lecturer.rosterEmpty' : 'liveClass.lecturer.rosterFilterEmpty')}
           </div>
         ) : (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-x-auto">
@@ -760,17 +849,17 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                   <th className="sticky left-0 z-10 bg-[var(--bg-canvas)] py-3 pl-4 pr-3 min-w-[165px] shadow-[1px_0_0_var(--border-subtle)]">
                     {t('liveClass.lecturer.colStudent')}
                   </th>
-                  <th className="py-3 px-2.5">{t('liveClass.lecturer.colStatus')}</th>
-                  <th className="py-3 px-2.5">{t('liveClass.lecturer.colCheckIn')}</th>
+                  <th hidden={!isAttendanceTab} className="py-3 px-2.5">{t('liveClass.lecturer.colStatus')}</th>
+                  <th hidden={!isAttendanceTab} className="py-3 px-2.5">{t('liveClass.lecturer.colCheckIn')}</th>
                   <th className="py-3 px-2.5">{t('liveClass.lecturer.colLastSeen')}</th>
-                  <th className="py-3 px-2.5">{t('liveClass.lecturer.colProgress')}</th>
-                  <th className="py-3 px-2.5">{t('liveClass.lecturer.colSubmission')}</th>
-                  <th className="py-3 px-2.5">{t('liveClass.lecturer.colScore')}</th>
+                  <th hidden={isAttendanceTab} className="py-3 px-2.5">{t('liveClass.lecturer.colProgress')}</th>
+                  <th hidden={isAttendanceTab} className="py-3 px-2.5">{t('liveClass.lecturer.colSubmission')}</th>
+                  <th hidden={isAttendanceTab} className="py-3 px-2.5">{t('liveClass.lecturer.colScore')}</th>
                   <th className="py-3 pl-2.5 pr-4 text-right">{t('liveClass.lecturer.colActions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-                {rosterRows.map(({ student, attempt, badge, doneCount }) => {
+                {visibleRosterRows.map(({ student, attempt, badge, doneCount }) => {
                   const totalActs = progressGroups.length;
                   const pct = totalActs > 0 ? Math.round((doneCount / totalActs) * 100) : 0;
                   const selectValue =
@@ -798,14 +887,14 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-2.5">
+                      <td hidden={!isAttendanceTab} className="py-3 px-2.5">
                         <AttendanceStatusBadge
                           status={badge === 'not_checked_in' ? null : badge}
                           label={attendanceBadgeLabel[badge]}
                         />
                       </td>
 
-                      <td className="py-3 px-2.5 font-mono-tabular text-[var(--text-ink-2)] whitespace-nowrap">
+                      <td hidden={!isAttendanceTab} className="py-3 px-2.5 font-mono-tabular text-[var(--text-ink-2)] whitespace-nowrap">
                         {attempt ? formatJakartaTime24(attempt.checkedInAt) : '—'}
                       </td>
 
@@ -813,7 +902,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                         {attempt ? formatJakartaTime24(attempt.lastSavedAt) : '—'}
                       </td>
 
-                      <td className="py-3 px-2.5 min-w-[115px]">
+                      <td hidden={isAttendanceTab} className="py-3 px-2.5 min-w-[115px]">
                         <div className="space-y-1">
                           <span className="font-mono-tabular text-[11px] text-[var(--text-ink-2)] whitespace-nowrap">
                             {t('liveClass.lecturer.progressOf', {
@@ -830,7 +919,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-2.5 whitespace-nowrap">
+                      <td hidden={isAttendanceTab} className="py-3 px-2.5 whitespace-nowrap">
                         {!attempt ? (
                           <span className="text-[var(--text-ink-3)]">
                             {t('liveClass.lecturer.stateNotStarted')}
@@ -846,15 +935,15 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3 px-2.5 font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap">
-                        {attempt?.score !== undefined
+                      <td hidden={isAttendanceTab} className="py-3 px-2.5 font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap">
+                        {attempt?.score != null
                           ? `${formatNumber(attempt.score)} / ${formatNumber(totalPoints)}`
                           : '—'}
                       </td>
 
                       <td className="py-3 pl-2.5 pr-4 text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <button
+                          {!isAttendanceTab ? <button
                             type="button"
                             disabled={!attempt}
                             title={!attempt ? t('liveClass.lecturer.attendanceNotCheckedIn') : undefined}
@@ -863,9 +952,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                           >
                             <Eye className="w-3.5 h-3.5" />
                             {t('liveClass.lecturer.viewAnswers')}
-                          </button>
-
-                          <Select
+                          </button> : <Select
                             aria-label={t('liveClass.lecturer.setAttendanceAria', {
                               name: student.name,
                             })}
@@ -885,7 +972,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                                 {attendanceBadgeLabel[opt]}
                               </option>
                             ))}
-                          </Select>
+                          </Select>}
                         </div>
                       </td>
                     </tr>
@@ -895,7 +982,8 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             </table>
           </div>
         )
-      ) : groupedRows.length === 0 ? (
+      )}
+      {activeTab === 'overview' && (groupedRows.length === 0 ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-10 text-center text-sm text-[var(--text-ink-3)]">
           {t('liveClass.lecturer.activitiesEmpty')}
         </div>
@@ -1081,7 +1169,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             </tbody>
           </table>
         </div>
-      )}
+      ))}
 
       {/* Confirm dialog for "Akhiri kelas" */}
       <ConfirmDialog

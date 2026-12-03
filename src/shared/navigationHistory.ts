@@ -1,4 +1,5 @@
 import {
+  internalReturnPath,
   resolvePathDeepLink,
   type ActiveRoute,
   type LegacyRoute,
@@ -92,7 +93,7 @@ export function routeToPath(route: ActiveRoute): string {
         assignmentId: route.assignmentId,
         submissionId: route.submissionId,
         action: route.action,
-        returnTo: route.returnTo,
+        returnTo: internalReturnPath(route.returnTo),
       });
     }
 
@@ -126,7 +127,10 @@ export function routeToPath(route: ActiveRoute): string {
         : '/latihan';
 
     case 'live_class':
-      return `/live-class/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.sessionId)}`;
+      return appendQuery(
+        `/live-class/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.sessionId)}`,
+        { tab: route.tab, studentId: route.studentId, returnTo: internalReturnPath(route.returnTo) }
+      );
 
     case 'builder': {
       const base = `/builder/${encodeURIComponent(route.courseId)}`;
@@ -197,6 +201,15 @@ export function parseRoutePath(pathOrUrl: string, role: NavUserRole): RouteResol
   const pathname = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
   const search = queryIdx >= 0 ? withoutHash.slice(queryIdx) : '';
   return resolvePathDeepLink(pathname, search, role, hash);
+}
+
+export function resolvePenilaianReturnRoute(returnTo: string | undefined, role: NavUserRole) {
+  const path = internalReturnPath(returnTo);
+  const route = path ? parseRoutePath(path, role)?.route : undefined;
+  if (route?.view === 'penilaian' || (route?.view === 'course' && route.tab === 'nilai')) {
+    return route;
+  }
+  return null;
 }
 
 export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
@@ -270,7 +283,10 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (a.courseId ?? undefined) === ((b as typeof a).courseId ?? undefined);
     case 'live_class': {
       const other = b as typeof a;
-      return a.courseId === other.courseId && a.sessionId === other.sessionId;
+      return (
+        a.courseId === other.courseId && a.sessionId === other.sessionId &&
+        a.tab === other.tab && a.studentId === other.studentId && a.returnTo === other.returnTo
+      );
     }
     case 'builder': {
       const other = b as typeof a;

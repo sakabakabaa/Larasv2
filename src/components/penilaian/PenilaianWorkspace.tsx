@@ -1481,6 +1481,30 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     [activeCourse, buildSubmissionRoute, navigate]
   );
 
+  const buildLiveAttemptRoute = useCallback(
+    (sessionId: string, studentId: string): Extract<ActiveRoute, { view: 'live_class' }> | undefined => activeCourse ? {
+      view: 'live_class',
+      courseId: activeCourse.id,
+      sessionId,
+      tab: 'work',
+      studentId,
+      returnTo: currentPenilaianReturnTo,
+    } : undefined,
+    [activeCourse, currentPenilaianReturnTo]
+  );
+
+  const getLiveAttemptHref = useCallback((sessionId: string, studentId: string) => {
+    const target = buildLiveAttemptRoute(sessionId, studentId);
+    return target ? routeToPath(target) : undefined;
+  }, [buildLiveAttemptRoute]);
+
+  const handleOpenLiveAttempt = useCallback((sessionId: string, studentId: string) => {
+    const target = buildLiveAttemptRoute(sessionId, studentId);
+    if (!target) return;
+    saveLastPenilaianCourseId(target.courseId);
+    navigate(target);
+  }, [buildLiveAttemptRoute, navigate]);
+
   // Smooth 150ms fade/scale entry (respects prefers-reduced-motion via Tailwind motion-reduce)
   const [focusSettled, setFocusSettled] = useState<boolean>(effectiveExpanded);
   useEffect(() => {
@@ -2252,6 +2276,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               }
               onOpenSubmission={handleOpenSubmission}
               getSubmissionHref={getSubmissionHref}
+              onOpenLiveAttempt={handleOpenLiveAttempt}
+              getLiveAttemptHref={getLiveAttemptHref}
               onReorderMainItems={handleReorderMainItems}
               onReorderGroupSubItems={handleReorderGroupSubItems}
             />
@@ -2357,6 +2383,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           handleOpenSubmission(assignmentId, submissionId);
         }}
         getSubmissionHref={getSubmissionHref}
+        onOpenLiveAttempt={(sessionId, studentId) => {
+          setDrawerStudentId(null);
+          handleOpenLiveAttempt(sessionId, studentId);
+        }}
+        getLiveAttemptHref={getLiveAttemptHref}
         onSaveOverride={handleSaveOverride}
         onClearOverride={handleClearOverride}
       />

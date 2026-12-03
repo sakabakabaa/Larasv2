@@ -19,6 +19,7 @@ import {
 } from './activities';
 import { zonedDateTimeToUtc } from './gradingRules';
 import { scoreLiveAnswers } from './liveScoring';
+import type { LiveClassRouteTab } from './navigation';
 
 export { NON_REQUIRED_ELEMENT_TYPES, isElementAnswered, isElementRequired };
 
@@ -40,6 +41,10 @@ export const READING_FOLD_DEFAULT_OPEN_TYPES: ReadonlySet<ActivityElementType> =
 export type StudentPreClassState = 'dibatalkan' | 'tunggu' | 'checkin' | 'tutup';
 export type LiveSessionDisplayStatus = 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
 
+export function liveAttemptNeedsGrading(attempt?: LiveStudentAttempt): boolean {
+  return Boolean(attempt?.submittedAt && attempt.score == null);
+}
+
 export interface LiveSessionWindowInfo {
   startsAt: Date | null;
   joinOpensAt: Date | null;
@@ -59,6 +64,18 @@ export interface LiveSessionWindowInfo {
   joinRangeText: string;
   classRangeText: string;
   joinWindowLabel: string;
+}
+
+export function defaultLecturerLiveTab(
+  session: Pick<LiveClassSession, 'status' | 'resultsReleasedAt'>,
+  windowInfo: Pick<LiveSessionWindowInfo, 'isCompleted' | 'isBeforeOpen' | 'startsAt'>,
+  now: Date
+): LiveClassRouteTab {
+  if (session.resultsReleasedAt) return 'work';
+  if (session.status === 'draft') return 'materials';
+  if (windowInfo.isCompleted) return 'work';
+  if (windowInfo.isBeforeOpen || (windowInfo.startsAt && now < windowInfo.startsAt)) return 'materials';
+  return 'overview';
 }
 
 /** Parse a local YYYY-MM-DD and 12h/24h time string in Asia/Jakarta into a UTC Date. */

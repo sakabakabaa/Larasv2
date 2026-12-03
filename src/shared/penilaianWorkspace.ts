@@ -391,6 +391,17 @@ export function isSubmissionCellLinkable(
   return (cell.score !== null && cell.score !== undefined) || Boolean(cell.needsGrading);
 }
 
+export function isLiveAttemptCellLinkable(
+  col: Pick<ResolvedGradebookColumn, 'sourceType' | 'sourceId'> | null | undefined,
+  cell: Pick<ResolvedGradebookCell, 'notApplicable' | 'status' | 'score' | 'needsGrading' | 'participated'> | null | undefined
+): boolean {
+  return Boolean(
+    col?.sourceType === 'live_session' && col.sourceId?.trim() && cell &&
+    !cell.notApplicable && cell.status !== 'excused' &&
+    (cell.score != null || cell.needsGrading || cell.participated)
+  );
+}
+
 /**
  * True when a grid cell is an empty score that counts in the final grade (the zero-fill rule of the
  * resolver): the cell exists, has no score, is not excused, is not waiting for grading, and its

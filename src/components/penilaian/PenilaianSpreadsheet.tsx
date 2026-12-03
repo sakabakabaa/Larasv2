@@ -54,6 +54,7 @@ import {
   computeRowWindow,
   isEmptyCountedCell,
   isSubmissionCellLinkable,
+  isLiveAttemptCellLinkable,
   GROUP_SUMMARY_COL_WIDTH,
   KELAS_COL_DEFAULT_WIDTH,
   loadLayoutPrefs,
@@ -134,6 +135,8 @@ export interface PenilaianSpreadsheetProps {
   onOpenAssignment: (assignmentId: string) => void;
   onOpenSubmission: (assignmentId: string, submissionId: string) => void;
   getSubmissionHref?: (assignmentId: string, submissionId: string) => string;
+  onOpenLiveAttempt: (sessionId: string, studentId: string) => void;
+  getLiveAttemptHref: (sessionId: string, studentId: string) => string | undefined;
   /** Class scope shared with the ClassScopeControl (one source of truth in the workspace). */
   sectionSelection: SectionSelection;
   onSectionChange: (next: SectionSelection) => void;
@@ -201,6 +204,8 @@ export const PenilaianSpreadsheet = forwardRef<
     onOpenAssignment,
     onOpenSubmission,
     getSubmissionHref,
+    onOpenLiveAttempt,
+    getLiveAttemptHref,
     sectionSelection,
     onSectionChange,
     sectionCounts,
@@ -1189,7 +1194,12 @@ export const PenilaianSpreadsheet = forwardRef<
       } else if (e.key === 'Enter' || e.key === 'F2') {
         e.preventDefault();
         if (e.key === 'Enter' && !dc.isGroupSummary && dc.column) {
-          const cell = processedRows[rowIdx]?.row.cellsByColumnId[dc.column.id];
+          const row = processedRows[rowIdx]?.row;
+          const cell = row?.cellsByColumnId[dc.column.id];
+          if (row && dc.column.sourceId && isLiveAttemptCellLinkable(dc.column, cell)) {
+            onOpenLiveAttempt(dc.column.sourceId, row.student.id);
+            return;
+          }
           if (isSubmissionCellLinkable(dc.column, cell) && dc.column.sourceId && cell?.submissionId) {
             onOpenSubmission(dc.column.sourceId, cell.submissionId);
             return;
@@ -1211,6 +1221,7 @@ export const PenilaianSpreadsheet = forwardRef<
       ensureCellVisible,
       beginCellEdit,
       onOpenSubmission,
+      onOpenLiveAttempt,
     ]
   );
 
@@ -3227,14 +3238,29 @@ export const PenilaianSpreadsheet = forwardRef<
                                     submissionId: cell.submissionId,
                                   })
                               : undefined;
+                          const liveHref = col.sourceId && isLiveAttemptCellLinkable(col, cell)
+                            ? getLiveAttemptHref(col.sourceId, row.student.id)
+                            : undefined;
+                          const liveTooltip = liveHref
+                            ? t('penilaian.grid.tooltipOpenLiveAttempt', { student: row.student.name })
+                            : undefined;
+                          const scoreHref = liveHref ?? submissionHref;
+                          const scoreTooltip = liveTooltip ?? openSubmissionTooltip;
+                          const openScoreLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
+                            event.stopPropagation();
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0 || !col.sourceId) return;
+                            event.preventDefault();
+                            if (liveHref) onOpenLiveAttempt(col.sourceId, row.student.id);
+                            else if (cell?.submissionId) onOpenSubmission(col.sourceId, cell.submissionId);
+                          };
 
                           const readOnlyTooltip =
                             col.sourceType === 'assignment'
                               ? openSubmissionTooltip ?? t('penilaian.grid.tooltipAssignment')
                               : col.sourceType === 'live_session'
-                              ? isUnreleasedLive
+                              ? liveTooltip ?? (isUnreleasedLive
                                 ? t('penilaian.grid.tooltipLiveUnreleased')
-                                : t('penilaian.grid.tooltipLive')
+                                : t('penilaian.grid.tooltipLive'))
                               : col.sourceType === 'attendance'
                               ? t('penilaian.grid.tooltipAttendance')
                               : undefined;
@@ -3249,7 +3275,7 @@ export const PenilaianSpreadsheet = forwardRef<
                               title={
                                 isNotApplicable
                                   ? t('gradebook.cell.notHeldForClass')
-                                  : showEmptyRed
+                                  : showEmptyRed && !liveHref
                                   ? t(
                                       emptyCellMode === 'zero'
                                         ? 'penilaian.emptyMode.cellEmptyZeroTitle'
@@ -3360,25 +3386,12 @@ export const PenilaianSpreadsheet = forwardRef<
                                       Excused
                                     </span>
                                   ) : cell && cell.score !== null && cell.score !== undefined ? (
-                                    isLinkableSubmission && submissionHref && col.sourceId && cell.submissionId ? (
+                                    scoreHref ? (
                                       <a
-                                        href={submissionHref}
+                                        href={scoreHref}
                                         tabIndex={-1}
-                                        title={openSubmissionTooltip}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          if (
-                                            e.metaKey ||
-                                            e.ctrlKey ||
-                                            e.shiftKey ||
-                                            e.altKey ||
-                                            e.button !== 0
-                                          ) {
-                                            return;
-                                          }
-                                          e.preventDefault();
-                                          onOpenSubmission(col.sourceId!, cell.submissionId!);
-                                        }}
+                                        title={scoreTooltip}
+                                        onClick={openScoreLink}
                                         className="group/sub inline-flex items-center gap-0.5 text-xs font-mono tabular-nums font-medium text-[var(--text-ink)] underline decoration-[var(--border-strong)]/70 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors"
                                       >
                                         <span>{cell.score}</span>
@@ -3392,32 +3405,16 @@ export const PenilaianSpreadsheet = forwardRef<
                                         {cell.score}
                                       </span>
                                     )
-                                  ) : cell?.needsGrading &&
-                                    isLinkableSubmission &&
-                                    submissionHref &&
-                                    col.sourceId &&
-                                    cell.submissionId ? (
+                                  ) : scoreHref ? (
                                     <a
-                                      href={submissionHref}
+                                      href={scoreHref}
                                       tabIndex={-1}
-                                      title={openSubmissionTooltip}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (
-                                          e.metaKey ||
-                                          e.ctrlKey ||
-                                          e.shiftKey ||
-                                          e.altKey ||
-                                          e.button !== 0
-                                        ) {
-                                          return;
-                                        }
-                                        e.preventDefault();
-                                        onOpenSubmission(col.sourceId!, cell.submissionId!);
-                                      }}
+                                      title={scoreTooltip}
+                                      aria-label={liveTooltip}
+                                      onClick={openScoreLink}
                                       className="group/sub inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--semantic-warning)] underline decoration-[var(--semantic-warning)]/50 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors truncate"
                                     >
-                                      <span className="truncate">{t('courseGrades.needsGrade')}</span>
+                                      <span className="truncate">{cell?.needsGrading ? t('courseGrades.needsGrade') : showEmptyRed && emptyCellMode === 'zero' ? '0' : '-'}</span>
                                       <ArrowUpRight
                                         className="w-3 h-3 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
                                         aria-hidden="true"

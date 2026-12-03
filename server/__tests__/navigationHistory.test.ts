@@ -23,6 +23,7 @@ import {
   resetHistory,
   resolveBack,
   resolvePopTarget,
+  resolvePenilaianReturnRoute,
   routeToPath,
   shouldReplace,
   syncHistoryToPop,
@@ -40,6 +41,43 @@ function assertRoundTrip(route: ActiveRoute, role: NavUserRole, label?: string) 
     `round-trip mismatch for ${label ?? route.view} (${path}): got ${JSON.stringify(parsed.route)}, expected ${JSON.stringify(expected)}`
   );
 }
+
+test('live class grading links round-trip the tab, student, and Penilaian filters', () => {
+  const penilaian = { view: 'penilaian', courseId: 'course/1', sectionId: 'section A', tab: 'nilai', expanded: true } as const;
+  const target = {
+    view: 'live_class',
+    courseId: penilaian.courseId,
+    sessionId: 'live/1',
+    tab: 'work',
+    studentId: 'student + 1',
+    returnTo: routeToPath(penilaian),
+  } as const;
+  const parsed = parseRoutePath(routeToPath(target), 'dosen');
+  assert.deepEqual(parsed?.route, target);
+  const returnRoute = resolvePenilaianReturnRoute(target.returnTo, 'dosen');
+  assert.ok(returnRoute && isSameRoute(returnRoute, penilaian));
+  const courseGrades = { view: 'course', courseId: 'course/1', tab: 'nilai' } as const;
+  const courseReturnRoute = resolvePenilaianReturnRoute(routeToPath(courseGrades), 'dosen');
+  assert.ok(courseReturnRoute && isSameRoute(courseReturnRoute, courseGrades));
+
+  for (const tab of ['overview', 'attendance', 'materials'] as const) {
+    assertRoundTrip({ ...target, tab }, 'dosen');
+    assert.equal(isSameRoute(target, { ...target, tab }), false);
+  }
+  assert.equal(isSameRoute(target, { ...target, studentId: 'student-2' }), false);
+  assert.equal(isSameRoute(target, { ...target, returnTo: undefined }), false);
+});
+
+test('live class links ignore invalid tabs and reject unsafe return destinations', () => {
+  for (const returnTo of ['https://example.com', '//example.com', '/\\example.com', '/\t/example.com']) {
+    const query = new URLSearchParams({ tab: 'unknown', studentId: '', returnTo });
+    const parsed = parseRoutePath(`/live-class/course-1/live-1?${query}`, 'dosen');
+    assert.deepEqual(parsed?.route, { view: 'live_class', courseId: 'course-1', sessionId: 'live-1' });
+    assert.equal(resolvePenilaianReturnRoute(returnTo, 'dosen'), null);
+  }
+  assert.equal(resolvePenilaianReturnRoute('/course/course-1?tab=materi', 'dosen'), null);
+  assert.equal(resolvePenilaianReturnRoute('/penilaian?course=course-1', 'mahasiswa'), null);
+});
 
 test('routeToPath round-trips every ActiveRoute view for matching roles', () => {
   // Auth / login
