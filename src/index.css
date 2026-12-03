@@ -1557,7 +1557,7 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 14mm 15mm;
+    margin: 12mm;
   }
 
   body[data-report-card-open="true"] {
@@ -1588,17 +1588,20 @@
   }
 
   .report-card-print-group-header {
+    break-inside: avoid;
+    page-break-inside: avoid;
     break-after: avoid;
     page-break-after: avoid;
   }
 
   .report-card-print-row,
-  .report-card-print-avoid-break {
+  .report-card-print-avoid-break,
+  .report-card-print-footer {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
-  /* Footer and signature flow after the content and stay with the content before them. */
+  /* Footer and signature flow naturally after the table without pulling the preceding section. */
   html:has(body[data-report-card-open="true"]),
   body[data-report-card-open="true"] {
     height: auto !important;
@@ -1609,11 +1612,6 @@
     height: auto !important;
     min-height: 0 !important;
     flex: none !important;
-  }
-
-  .report-card-print-footer {
-    break-before: avoid;
-    page-break-before: avoid;
   }
 }
 

@@ -377,24 +377,28 @@ function buildReportCardSections(
     }
   }
 
-  // Two different components with the same name would look identical: append the code to both.
+  // Two different components with the same name would look identical: append the code only when
+  // it differs from the display name (ignoring case).
   const componentsByTitle = new Map<string, Set<string>>();
   for (const spec of specs) {
     if (!spec.baseTitle || !spec.componentCode) continue;
-    const key = spec.baseTitle.toLowerCase();
+    const key = spec.baseTitle.trim().toLowerCase();
     const set = componentsByTitle.get(key) ?? new Set<string>();
     set.add(spec.componentCode);
     componentsByTitle.set(key, set);
   }
 
   return specs.map((spec) => {
+    const baseKey = spec.baseTitle?.trim().toLowerCase() ?? null;
     const clashes =
-      spec.baseTitle !== null &&
+      baseKey !== null &&
       spec.componentCode !== null &&
-      (componentsByTitle.get(spec.baseTitle.toLowerCase())?.size ?? 0) > 1;
+      (componentsByTitle.get(baseKey)?.size ?? 0) > 1;
+    const codeDiffers =
+      clashes && spec.componentCode!.trim().toLowerCase() !== baseKey;
     return {
       ...spec,
-      displayTitle: clashes ? `${spec.baseTitle} (${spec.componentCode})` : spec.baseTitle,
+      displayTitle: codeDiffers ? `${spec.baseTitle} (${spec.componentCode})` : spec.baseTitle,
     };
   });
 }
