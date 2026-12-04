@@ -147,6 +147,11 @@ export function routeToPath(route: ActiveRoute): string {
       });
     }
 
+    case 'asisten':
+      return route.courseId
+        ? `/asisten/${encodeURIComponent(route.courseId)}`
+        : '/asisten';
+
     case 'wawasan':
       return appendQuery('/wawasan', {
         tab: route.tab && route.tab !== 'analitik' ? route.tab : undefined,
@@ -312,6 +317,8 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.targetId ?? undefined) === (other.targetId ?? undefined)
       );
     }
+    case 'asisten':
+      return (a.courseId ?? undefined) === ((b as typeof a).courseId ?? undefined);
     case 'wawasan':
       return (a.tab ?? 'analitik') === ((b as typeof a).tab ?? 'analitik');
     case 'dukungan':

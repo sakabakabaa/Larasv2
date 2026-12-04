@@ -155,6 +155,7 @@ export function describeRouteForBack(
     case 'research':
       return t('nav.item.riset');
 
+    case 'asisten':
     case 'ai_hub':
       return t('nav.item.asisten');
 

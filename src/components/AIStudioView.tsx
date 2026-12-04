@@ -1,868 +1,785 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Bot,
   CheckCircle2,
-  Play,
-  RotateCcw,
-  Send,
+  PanelLeft,
+  PanelRight,
   Sparkles,
-  Wrench,
+  X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
-import { useMotionPreference } from '../context/MotionContext';
 import {
   api,
   generateRequestId,
   unwrapResult,
-  type AISourceRef,
   type RedactedAiStatus,
 } from '../data/api';
 import { ForbiddenState } from './states';
-import { useT, type TKey } from '../i18n';
-import {
-  ChatBubbleMotion,
-  ChatJumpToLatestPill,
-  ChatTypingWave,
-  IMESSAGE_MICRO_SPRING,
-  SlidingTabIndicator,
-} from './motion';
-import {
-  computeUnseenDelta,
-  isNearScrollBottom,
-  shouldAnimateAppendedMessage,
-} from '../shared/chatMotionHelpers';
-import { Select } from './ui/controls';
-import { SimpleMarkdown } from './ai/SimpleMarkdown';
-import { LecturerActionCard, type ProposalUiStatus } from './ai/LecturerActionCard';
+import { useT } from '../i18n';
+import { AnimatedDrawer } from './motion';
+import { formatCourseTerm } from '../shared/courseOverview';
 import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
-  LecturerActionProposal,
   LecturerActivePageContext,
+  LecturerAssistantToolAction,
   LecturerChatHistoryItem,
 } from '../shared/lecturerAssistant';
+import {
+  createEmptyStudioThread,
+  deriveThreadTitleFromPrompt,
+  loadStudioThreads,
+  saveStudioThreads,
+} from './ai-studio/studioThreadStore';
+import type { ProposalTurnItem, StudioChatTurn, StudioThread } from './ai-studio/studioTypes';
+import { StudioThreadSidebar } from './ai-studio/StudioThreadSidebar';
+import { StudioChatCanvas } from './ai-studio/StudioChatCanvas';
+import {
+  StudioInspectorPanel,
+  type InspectorTab,
+} from './ai-studio/StudioInspectorPanel';
 
-const TASK_STATUS_KEY: Record<string, TKey> = {
-  running: 'aiStudio.taskStatus.running',
-  awaiting_approval: 'aiStudio.taskStatus.awaiting_approval',
-  approved: 'aiStudio.taskStatus.approved',
-  discarded: 'aiStudio.taskStatus.discarded',
-};
-
-const REC_KIND_KEY: Record<string, TKey> = {
-  student_support: 'aiStudio.recKind.student_support',
-  topic_revision: 'aiStudio.recKind.topic_revision',
-  grading_alert: 'aiStudio.recKind.grading_alert',
-};
-
-const REC_STATUS_KEY: Record<string, TKey> = {
-  pending: 'aiStudio.recStatus.pending',
-  approved: 'aiStudio.recStatus.approved',
-  dismissed: 'aiStudio.recStatus.dismissed',
-};
-
-const TOOL_LABEL_MAP: Record<string, string> = {
-  get_course_overview: 'Ringkasan kelas & RPS',
-  list_assignments: 'Daftar tugas',
-  list_live_sessions: 'Sesi live',
-  get_attendance_summary: 'Presensi',
-  get_course_students: 'Daftar mahasiswa',
-  search_course_files: 'Berkas kelas',
-  propose_create_assignment: 'Usulan draf tugas',
-  propose_create_live_session: 'Usulan draf live',
-  propose_create_announcement: 'Usulan pengumuman',
-  propose_create_exam: 'Usulan jadwal ujian',
-  propose_create_attendance_session: 'Usulan sesi presensi',
-  propose_update_attendance_cells: 'Usulan update presensi',
-  propose_update_rps_week: 'Usulan perubahan RPS',
-};
-
-interface ProposalTurnItem {
-  proposal: LecturerActionProposal;
-  status: ProposalUiStatus;
-  executedResult?: ExecutedLecturerActionResult;
-  errorMessage?: string;
+interface AIStudioViewProps {
+  initialCourseId?: string;
 }
 
-interface ChatTurn {
-  id: string;
-  role: 'dosen' | 'ai';
-  toolAction?: string;
-  text: string;
-  modelUsed?: string;
-  sources?: AISourceRef[];
-  toolsUsed?: string[];
-  proposals?: ProposalTurnItem[];
-  isError?: boolean;
-}
-
-function getStorageKey(userId: string | undefined, courseId: string): string {
-  return `laras:ai-chat:v1:${userId ?? 'anon'}:${courseId}`;
-}
-
-function loadSavedTurns(storageKey: string, introText: string): ChatTurn[] {
-  const defaultTurn: ChatTurn = {
-    id: 'init-1',
-    role: 'ai',
-    text: introText,
-  };
-  if (typeof window === 'undefined') return [defaultTurn];
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) return [defaultTurn];
-    const parsed = JSON.parse(raw) as ChatTurn[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return [defaultTurn];
-    return parsed.slice(-40).map((turn) => ({
-      ...turn,
-      proposals: turn.proposals?.map((p) => ({
-        ...p,
-        status: p.status === 'executing' ? 'pending' : p.status,
-      })),
-    }));
-  } catch {
-    return [defaultTurn];
-  }
-}
-
-const QUICK_PROMPTS: Array<{
-  label: string;
-  prompt: string;
-  toolAction: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
-}> = [
-  {
-    label: 'Ringkas progres kelas',
-    prompt: 'Ringkas progres tugas, sesi live, dan presensi kelas ini beserta 2 saran tindak lanjut.',
-    toolAction: 'summarize_results',
-  },
-  {
-    label: 'Buat draf tugas',
-    prompt: 'Buatkan draf tugas baru untuk kelas ini lengkap dengan instruksi dan rubrik penilaian.',
-    toolAction: 'draft_assignment',
-  },
-  {
-    label: 'Jadwalkan sesi live',
-    prompt: 'Buatkan draf sesi kelas live berdurasi 60 menit untuk pertemuan berikutnya dengan 2 aktivitas pemanasan.',
-    toolAction: 'chat',
-  },
-  {
-    label: 'Buat pengumuman',
-    prompt: 'Buatkan draf pengumuman pengingat tenggat tugas terdekat untuk mahasiswa di kelas ini.',
-    toolAction: 'chat',
-  },
-  {
-    label: 'Update presensi',
-    prompt: 'Cek sesi presensi terbaru kelas ini dan siapkan pembaruan kehadiran (tandai semua hadir).',
-    toolAction: 'chat',
-  },
-  {
-    label: 'Perbarui RPS',
-    prompt: 'Tinjau RPS kelas ini dan usulkan pembaruan topik serta aktivitas untuk minggu berikutnya.',
-    toolAction: 'draft_rps',
-  },
-];
-
-export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
+export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) => {
   const {
-    authUser,
     role,
+    authUser,
     route,
-    navigate,
-    setAssistantOpen,
-    refreshWorkspace,
     courses,
+    academicTerms,
+    files,
+    submissions,
+    liveSessions,
     recommendations,
     agentTasks,
     updateRecommendationStatus,
-    launchAgentTask,
     updateAgentTaskStatus,
+    launchAgentTask,
     pushToast,
+    navigate,
+    refreshWorkspace,
   } = useLMS();
   const t = useT();
-  const { reducedMotion } = useMotionPreference();
 
-  const routeCourseId = useMemo(() => {
-    if ('courseId' in route && typeof route.courseId === 'string' && route.courseId) {
-      return route.courseId;
-    }
-    return null;
-  }, [route]);
-
-  const [activeTab, setActiveTab] = useState<'assistant' | 'agents'>('assistant');
-  const [selectedCourseId, setSelectedCourseId] = useState(
-    () => routeCourseId ?? courses[0]?.id ?? 'crs-data'
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(
+    () => initialCourseId || courses[0]?.id || ''
   );
-  const [toolAction, setToolAction] = useState<
-    'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results'
-  >('chat');
-  const [prompt, setPrompt] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [threads, setThreads] = useState<StudioThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>('');
+  const [toolAction, setToolAction] = useState<LecturerAssistantToolAction>('chat');
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<RedactedAiStatus | null>(null);
 
-  const storageKey = getStorageKey(authUser?.id, selectedCourseId);
-  const introText = t('aiStudio.intro');
+  // Desktop pane visibility + Mobile drawers
+  const [leftOpenDesktop, setLeftOpenDesktop] = useState(true);
+  const [rightOpenDesktop, setRightOpenDesktop] = useState(true);
+  const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
+  const [mobileRightOpen, setMobileRightOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('context');
 
-  const [turns, setTurns] = useState<ChatTurn[]>(() => loadSavedTurns(storageKey, introText));
-  const [agentTitle, setAgentTitle] = useState('');
-  const [isAtBottom, setIsAtBottom] = useState(true);
-  const [unseenCount, setUnseenCount] = useState(0);
-
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const hydratedIdsRef = useRef<Set<string>>(new Set(turns.map((turn) => turn.id)));
-  const prevTurnCountRef = useRef<number>(turns.length);
-  const isAtBottomRef = useRef<boolean>(true);
-
-  // Auto-sync selected course when navigating into a course/assignment/live session
+  // Keep selectedCourseId valid
   useEffect(() => {
-    if (routeCourseId && courses.some((c) => c.id === routeCourseId)) {
-      setSelectedCourseId(routeCourseId);
-    } else if (!courses.some((c) => c.id === selectedCourseId) && courses[0]?.id) {
+    if (initialCourseId && courses.some((c) => c.id === initialCourseId)) {
+      setSelectedCourseId(initialCourseId);
+      return;
+    }
+    if (!selectedCourseId && courses.length > 0) {
+      setSelectedCourseId(courses[0].id);
+    } else if (selectedCourseId && courses.length > 0 && !courses.some((c) => c.id === selectedCourseId)) {
       setSelectedCourseId(courses[0].id);
     }
-  }, [routeCourseId, courses, selectedCourseId]);
+  }, [initialCourseId, courses, selectedCourseId]);
 
-  // Reload persisted conversation whenever selected course or user changes
-  useEffect(() => {
-    const loaded = loadSavedTurns(storageKey, introText);
-    hydratedIdsRef.current = new Set(loaded.map((turn) => turn.id));
-    prevTurnCountRef.current = loaded.length;
-    setTurns(loaded);
-  }, [storageKey, introText]);
-
-  // Persist conversation to localStorage
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(turns.slice(-40)));
-    } catch {
-      // ignore quota errors
-    }
-  }, [storageKey, turns]);
-
-  const scrollToBottom = useCallback(
-    (behavior: ScrollBehavior = 'smooth') => {
-      const effectiveBehavior: ScrollBehavior = reducedMotion ? 'auto' : behavior;
-      messagesEndRef.current?.scrollIntoView({ behavior: effectiveBehavior, block: 'end' });
-      isAtBottomRef.current = true;
-      setIsAtBottom(true);
-      setUnseenCount(0);
-    },
-    [reducedMotion]
-  );
-
-  const handleStreamScroll = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const nearBottom = isNearScrollBottom({
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    });
-    isAtBottomRef.current = nearBottom;
-    setIsAtBottom(nearBottom);
-    if (nearBottom) {
-      setUnseenCount(0);
-    }
-  }, []);
-
-  useEffect(() => {
-    const prevCount = prevTurnCountRef.current;
-    const nextCount = turns.length;
-    prevTurnCountRef.current = nextCount;
-    const latest = nextCount > 0 ? turns[nextCount - 1] : null;
-    const isOwnLatest = Boolean(latest && latest.role === 'dosen');
-
-    if (nextCount > prevCount) {
-      if (isAtBottomRef.current || isOwnLatest) {
-        scrollToBottom('smooth');
-      } else {
-        const delta = computeUnseenDelta(prevCount, nextCount, false, false);
-        if (delta > 0) setUnseenCount((prev) => prev + delta);
-      }
-    } else if (busy && isAtBottomRef.current) {
-      scrollToBottom('smooth');
-    }
-  }, [turns, busy, scrollToBottom]);
-
+  // Fetch AI provider status
   useEffect(() => {
     if (role !== 'dosen') return;
     let active = true;
-    void api.ai
-      .status()
-      .then((res) => {
-        if (!active) return;
-        setAiStatus(unwrapResult(res));
-      })
-      .catch(() => {
-        if (!active) return;
-        setAiStatus(null);
-      });
+    void api.ai.status().then((res) => {
+      if (active && res.ok) setAiStatus(res.data);
+    });
     return () => {
       active = false;
     };
   }, [role]);
 
-  if (role !== 'dosen') {
-    return <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />;
-  }
+  // Load multi-thread history when course or user changes
+  useEffect(() => {
+    if (!selectedCourseId) return;
+    const loaded = loadStudioThreads(authUser?.id, selectedCourseId);
+    if (loaded.length > 0) {
+      setThreads(loaded);
+      setActiveThreadId(loaded[0].id);
+    } else {
+      const fresh = createEmptyStudioThread(selectedCourseId);
+      setThreads([fresh]);
+      setActiveThreadId(fresh.id);
+    }
+  }, [authUser?.id, selectedCourseId]);
 
-  const sendMessage = async (
-    rawMessage: string,
-    overrideTool?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results'
-  ) => {
-    const msg = rawMessage.trim();
-    if (!msg || busy) return;
-    const effectiveTool = overrideTool ?? toolAction;
-    if (overrideTool) setToolAction(overrideTool);
+  // Persist threads on change
+  useEffect(() => {
+    if (!selectedCourseId || threads.length === 0) return;
+    saveStudioThreads(authUser?.id, selectedCourseId, threads);
+  }, [authUser?.id, selectedCourseId, threads]);
 
-    const history: LecturerChatHistoryItem[] = turns
-      .filter((turn) => turn.id !== 'init-1' && !turn.isError && turn.text.trim().length > 0)
-      .slice(-14)
-      .map((turn) => ({
-        role: turn.role === 'dosen' ? 'user' : 'assistant',
-        text: turn.text,
-      }));
+  const selectedCourse = useMemo(
+    () => courses.find((c) => c.id === selectedCourseId) ?? null,
+    [courses, selectedCourseId]
+  );
 
-    const activeContext: LecturerActivePageContext = {
-      view: route.view,
-      courseId: selectedCourseId,
-      ...('assignmentId' in route && typeof route.assignmentId === 'string'
-        ? { assignmentId: route.assignmentId }
-        : {}),
-      ...('sessionId' in route && typeof route.sessionId === 'string'
-        ? { sessionId: route.sessionId }
-        : {}),
-    };
+  const termLabel = useMemo(
+    () => (selectedCourse ? formatCourseTerm(selectedCourse, academicTerms) : ''),
+    [selectedCourse, academicTerms]
+  );
 
-    setPrompt('');
-    setTurns((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: 'dosen', toolAction: effectiveTool, text: msg },
-    ]);
-    setBusy(true);
+  const activeThread = useMemo(
+    () => threads.find((th) => th.id === activeThreadId) ?? threads[0] ?? null,
+    [threads, activeThreadId]
+  );
 
-    try {
-      const data = unwrapResult(
-        await api.ai.lecturerAssistant(
-          {
-            message: msg,
-            toolAction: effectiveTool,
-            courseId: selectedCourseId,
-            history,
-            agentMode: true,
-            activeContext,
-          },
-          generateRequestId()
-        )
+  const courseFiles = useMemo(
+    () => files.filter((f) => f.courseId === selectedCourseId && !f.trashed),
+    [files, selectedCourseId]
+  );
+
+  const pinnedFiles = useMemo(() => {
+    const ids = new Set(activeThread?.pinnedFileIds ?? []);
+    return courseFiles.filter((f) => ids.has(f.id));
+  }, [courseFiles, activeThread?.pinnedFileIds]);
+
+  const pinnedRpsWeeks = activeThread?.pinnedRpsWeeks ?? [];
+
+  const ungradedCount = useMemo(
+    () =>
+      submissions.filter((s) => s.courseId === selectedCourseId && s.status === 'submitted').length,
+    [submissions, selectedCourseId]
+  );
+
+  const courseLiveSessions = useMemo(
+    () => liveSessions.filter((ls) => ls.courseId === selectedCourseId && ls.status !== 'cancelled'),
+    [liveSessions, selectedCourseId]
+  );
+
+  const upcomingLiveTitle = useMemo(() => {
+    const upcoming = courseLiveSessions.find((ls) => ls.status === 'scheduled' || ls.status === 'live');
+    return upcoming?.title ?? null;
+  }, [courseLiveSessions]);
+
+  const courseRecommendations = useMemo(
+    () => recommendations.filter((r) => !selectedCourseId || r.courseId === selectedCourseId),
+    [recommendations, selectedCourseId]
+  );
+
+  const courseAgentTasks = useMemo(
+    () => agentTasks.filter((task) => !selectedCourseId || task.courseId === selectedCourseId),
+    [agentTasks, selectedCourseId]
+  );
+
+  const sessionProposals = useMemo(() => {
+    const list: Array<{ turnId: string; item: ProposalTurnItem }> = [];
+    for (const turn of activeThread?.turns ?? []) {
+      for (const item of turn.proposals ?? []) {
+        list.push({ turnId: turn.id, item });
+      }
+    }
+    return list;
+  }, [activeThread?.turns]);
+
+  const pendingQueueCount = useMemo(() => {
+    const pendingProps = sessionProposals.filter((p) => p.item.status === 'pending').length;
+    const pendingRecs = courseRecommendations.filter((r) => r.status === 'pending').length;
+    const pendingTasks = courseAgentTasks.filter(
+      (tk) => tk.status === 'awaiting_approval' || tk.status === 'running'
+    ).length;
+    return pendingProps + pendingRecs + pendingTasks;
+  }, [sessionProposals, courseRecommendations, courseAgentTasks]);
+
+  const activePageContext = useMemo<LecturerActivePageContext>(() => {
+    const ctx: LecturerActivePageContext = { view: route.view };
+    if ('courseId' in route && route.courseId) ctx.courseId = route.courseId;
+    if ('assignmentId' in route && route.assignmentId) ctx.assignmentId = route.assignmentId;
+    if ('sessionId' in route && route.sessionId) ctx.sessionId = route.sessionId;
+    return ctx;
+  }, [route]);
+
+  const updateActiveThread = useCallback(
+    (updater: (thread: StudioThread) => StudioThread) => {
+      setThreads((prev) => {
+        const targetId = activeThreadId || prev[0]?.id;
+        return prev
+          .map((th) => (th.id === targetId ? updater(th) : th))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      });
+    },
+    [activeThreadId]
+  );
+
+  const handleNewThread = useCallback(() => {
+    if (!selectedCourseId) return;
+    // Reuse current thread if it's already empty
+    if (activeThread && activeThread.turns.length === 0) {
+      setMobileLeftOpen(false);
+      return;
+    }
+    const fresh = createEmptyStudioThread(selectedCourseId);
+    setThreads((prev) => [fresh, ...prev]);
+    setActiveThreadId(fresh.id);
+    setToolAction('chat');
+    setInput('');
+    setMobileLeftOpen(false);
+  }, [selectedCourseId, activeThread]);
+
+  const handleRenameThread = useCallback((threadId: string, title: string) => {
+    setThreads((prev) =>
+      prev.map((th) => (th.id === threadId ? { ...th, title } : th))
+    );
+  }, []);
+
+  const handleDeleteThread = useCallback(
+    (threadId: string) => {
+      setThreads((prev) => {
+        const remaining = prev.filter((th) => th.id !== threadId);
+        if (remaining.length === 0) {
+          const fresh = createEmptyStudioThread(selectedCourseId);
+          setActiveThreadId(fresh.id);
+          return [fresh];
+        }
+        if (activeThreadId === threadId) {
+          setActiveThreadId(remaining[0].id);
+        }
+        return remaining;
+      });
+    },
+    [activeThreadId, selectedCourseId]
+  );
+
+  const handleTogglePinFile = useCallback(
+    (fileId: string) => {
+      updateActiveThread((th) => {
+        const exists = th.pinnedFileIds.includes(fileId);
+        const next = exists
+          ? th.pinnedFileIds.filter((id) => id !== fileId)
+          : [...th.pinnedFileIds, fileId].slice(0, 8);
+        return { ...th, pinnedFileIds: next };
+      });
+    },
+    [updateActiveThread]
+  );
+
+  const handleTogglePinWeek = useCallback(
+    (week: number) => {
+      updateActiveThread((th) => {
+        const exists = th.pinnedRpsWeeks.includes(week);
+        const next = exists
+          ? th.pinnedRpsWeeks.filter((w) => w !== week)
+          : [...th.pinnedRpsWeeks, week].sort((a, b) => a - b).slice(0, 8);
+        return { ...th, pinnedRpsWeeks: next };
+      });
+    },
+    [updateActiveThread]
+  );
+
+  const handleSend = useCallback(
+    async (overrideText?: string, overrideMode?: LecturerAssistantToolAction) => {
+      const prompt = (overrideText ?? input).trim();
+      const mode = overrideMode ?? toolAction;
+      if (!prompt || loading || !selectedCourseId || !activeThread) return;
+
+      const now = new Date().toISOString();
+      const userTurn: StudioChatTurn = {
+        id: `u-${Date.now()}`,
+        role: 'dosen',
+        toolAction: mode,
+        text: prompt,
+        createdAt: now,
+      };
+
+      const historyPayload: LecturerChatHistoryItem[] = activeThread.turns
+        .filter((turn) => !turn.isError)
+        .slice(-14)
+        .map((turn) => ({
+          role: turn.role === 'dosen' ? 'user' : 'assistant',
+          text: turn.text,
+        }));
+
+      const targetThreadId = activeThread.id;
+      const shouldAutoTitle = activeThread.turns.length === 0;
+      const nextTitle = shouldAutoTitle
+        ? deriveThreadTitleFromPrompt(prompt)
+        : activeThread.title;
+
+      setThreads((prev) =>
+        prev
+          .map((th) =>
+            th.id === targetThreadId
+              ? {
+                  ...th,
+                  title: nextTitle,
+                  updatedAt: now,
+                  turns: [...th.turns, userTurn],
+                }
+              : th
+          )
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       );
-      const proposals: ProposalTurnItem[] | undefined =
-        Array.isArray(data.proposedActions) && data.proposedActions.length > 0
-          ? data.proposedActions.map((proposal) => ({
-              proposal,
-              status: 'pending',
-            }))
-          : undefined;
 
-      setTurns((prev) => [
-        ...prev,
-        {
+      if (!overrideText) setInput('');
+      if (overrideMode) setToolAction(overrideMode);
+      setLoading(true);
+      setMobileLeftOpen(false);
+
+      try {
+        const data = unwrapResult(
+          await api.ai.lecturerAssistant(
+            {
+              message: prompt,
+              toolAction: mode,
+              courseId: selectedCourseId,
+              history: historyPayload,
+              agentMode: true,
+              activeContext: activePageContext,
+              ...(activeThread.pinnedFileIds.length > 0
+                ? { pinnedFileIds: activeThread.pinnedFileIds }
+                : {}),
+              ...(activeThread.pinnedRpsWeeks.length > 0
+                ? { pinnedRpsWeeks: activeThread.pinnedRpsWeeks }
+                : {}),
+            },
+            generateRequestId()
+          )
+        );
+
+        const proposals: ProposalTurnItem[] | undefined =
+          data.proposedActions && data.proposedActions.length > 0
+            ? data.proposedActions.map((proposal) => ({
+                proposal,
+                status: 'pending' as const,
+              }))
+            : undefined;
+
+        const aiTurn: StudioChatTurn = {
           id: `a-${Date.now()}`,
           role: 'ai',
           toolAction: data.toolAction,
           text: data.output,
+          createdAt: new Date().toISOString(),
           modelUsed: data.modelUsed,
           sources: data.sources,
           toolsUsed: data.toolsUsed,
           proposals,
-        },
-      ]);
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : t('aiStudio.requestFailed');
-      setTurns((prev) => [
-        ...prev,
-        {
+        };
+
+        setThreads((prev) =>
+          prev.map((th) =>
+            th.id === targetThreadId
+              ? {
+                  ...th,
+                  updatedAt: aiTurn.createdAt ?? new Date().toISOString(),
+                  turns: [...th.turns, aiTurn],
+                }
+              : th
+          )
+        );
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Gagal menghubungi asisten AI.';
+        const errTurn: StudioChatTurn = {
           id: `e-${Date.now()}`,
           role: 'ai',
-          text: t('aiStudio.errorTurn', { message: errMsg }),
+          text: errMsg,
+          createdAt: new Date().toISOString(),
           isError: true,
-        },
-      ]);
-      pushToast(errMsg, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSendAssistant = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await sendMessage(prompt);
-  };
-
-  const handleResetChat = () => {
-    const fresh: ChatTurn[] = [{ id: 'init-1', role: 'ai', text: introText }];
-    hydratedIdsRef.current = new Set(['init-1']);
-    prevTurnCountRef.current = 1;
-    setTurns(fresh);
-  };
-
-  const updateProposalInTurns = (
-    turnId: string,
-    proposalId: string,
-    updater: (item: ProposalTurnItem) => ProposalTurnItem
-  ) => {
-    setTurns((prev) =>
-      prev.map((turn) => {
-        if (turn.id !== turnId || !turn.proposals) return turn;
-        return {
-          ...turn,
-          proposals: turn.proposals.map((item) =>
-            item.proposal.id === proposalId ? updater(item) : item
-          ),
         };
-      })
+        setThreads((prev) =>
+          prev.map((th) =>
+            th.id === targetThreadId ? { ...th, turns: [...th.turns, errTurn] } : th
+          )
+        );
+        pushToast(errMsg, 'error');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      input,
+      toolAction,
+      loading,
+      selectedCourseId,
+      activeThread,
+      activePageContext,
+      pushToast,
+      t,
+    ]
+  );
+
+  const updateProposalInTurn = useCallback(
+    (
+      turnId: string,
+      proposalId: string,
+      updater: (item: ProposalTurnItem) => ProposalTurnItem
+    ) => {
+      updateActiveThread((th) => ({
+        ...th,
+        turns: th.turns.map((turn) => {
+          if (turn.id !== turnId || !turn.proposals) return turn;
+          return {
+            ...turn,
+            proposals: turn.proposals.map((item) =>
+              item.proposal.id === proposalId ? updater(item) : item
+            ),
+          };
+        }),
+      }));
+    },
+    [updateActiveThread]
+  );
+
+  const handleConfirmProposal = useCallback(
+    async (
+      turnId: string,
+      proposalId: string,
+      editedPayload: LecturerActionPayload
+    ) => {
+      const turn = activeThread?.turns.find((tr) => tr.id === turnId);
+      const item = turn?.proposals?.find((p) => p.proposal.id === proposalId);
+      if (!item) return;
+
+      updateProposalInTurn(turnId, proposalId, (prev) => ({
+        ...prev,
+        status: 'executing',
+        errorMessage: undefined,
+      }));
+
+      try {
+        const result = unwrapResult(
+          await api.ai.executeLecturerAction(
+            {
+              courseId: item.proposal.courseId,
+              actionType: item.proposal.actionType,
+              payload: editedPayload,
+            },
+            generateRequestId()
+          )
+        );
+        updateProposalInTurn(turnId, proposalId, (prev) => ({
+          ...prev,
+          status: 'executed',
+          executedResult: result,
+        }));
+        pushToast(`Berhasil: ${result.title}`, 'success');
+        await refreshWorkspace();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal menjalankan aksi.';
+        updateProposalInTurn(turnId, proposalId, (prev) => ({
+          ...prev,
+          status: 'pending',
+          errorMessage: msg,
+        }));
+        pushToast(msg, 'error');
+      }
+    },
+    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace]
+  );
+
+  const handleCancelProposal = useCallback(
+    (turnId: string, proposalId: string) => {
+      updateProposalInTurn(turnId, proposalId, (prev) => ({
+        ...prev,
+        status: 'discarded',
+      }));
+    },
+    [updateProposalInTurn]
+  );
+
+  const handleOpenExecutedEntity = useCallback(
+    (result: ExecutedLecturerActionResult) => {
+      if (result.entityKind === 'assignment') {
+        navigate({
+          view: 'assignment',
+          courseId: result.courseId,
+          assignmentId: result.createdId,
+        });
+      } else if (result.entityKind === 'live_session') {
+        navigate({
+          view: 'live_class',
+          courseId: result.courseId,
+          sessionId: result.createdId,
+        });
+      } else if (result.entityKind === 'rps') {
+        navigate({ view: 'rps', courseId: result.courseId });
+      } else if (result.entityKind === 'attendance') {
+        navigate({
+          view: 'course',
+          courseId: result.courseId,
+          tab: 'mahasiswa',
+          rosterSubTab: 'attendance',
+        });
+      } else {
+        navigate({ view: 'course', courseId: result.courseId, tab: 'materi' });
+      }
+    },
+    [navigate]
+  );
+
+  const handleRunWorkflow = useCallback(
+    (prompt: string, mode: LecturerAssistantToolAction) => {
+      void handleSend(prompt, mode);
+    },
+    [handleSend]
+  );
+
+  const handleRunAgentTaskFromInspector = useCallback(
+    (title: string, summary: string) => {
+      if (!selectedCourseId) return;
+      void launchAgentTask(selectedCourseId, title, summary);
+      void handleSend(`${title}: ${summary}`, 'summarize_results');
+    },
+    [selectedCourseId, launchAgentTask, handleSend]
+  );
+
+  if (role !== 'dosen') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
     );
-  };
+  }
 
-  const handleConfirmProposal = async (
-    turnId: string,
-    proposal: LecturerActionProposal,
-    editedPayload: LecturerActionPayload
-  ) => {
-    updateProposalInTurns(turnId, proposal.id, (item) => ({
-      ...item,
-      status: 'executing',
-      errorMessage: undefined,
-    }));
+  const sidebarNode = (
+    <StudioThreadSidebar
+      courses={courses}
+      selectedCourseId={selectedCourseId}
+      onSelectCourse={(cid) => {
+        setSelectedCourseId(cid);
+        setMobileLeftOpen(false);
+      }}
+      threads={threads}
+      activeThreadId={activeThread?.id ?? ''}
+      onSelectThread={(tid) => {
+        setActiveThreadId(tid);
+        setMobileLeftOpen(false);
+      }}
+      onNewThread={handleNewThread}
+      onRenameThread={handleRenameThread}
+      onDeleteThread={handleDeleteThread}
+      onRunWorkflow={handleRunWorkflow}
+    />
+  );
 
-    try {
-      const res = unwrapResult(
-        await api.ai.executeLecturerAction(
-          {
-            courseId: proposal.courseId,
-            actionType: proposal.actionType,
-            payload: editedPayload,
-          },
-          generateRequestId()
-        )
-      );
-
-      updateProposalInTurns(turnId, proposal.id, (item) => ({
-        ...item,
-        proposal: { ...item.proposal, payload: editedPayload },
-        status: 'executed',
-        executedResult: res,
-      }));
-      pushToast(`Berhasil dibuat: ${res.title}`, 'success');
-      void refreshWorkspace();
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Gagal menjalankan tindakan.';
-      updateProposalInTurns(turnId, proposal.id, (item) => ({
-        ...item,
-        status: 'pending',
-        errorMessage: errMsg,
-      }));
-      pushToast(errMsg, 'error');
-    }
-  };
-
-  const handleDiscardProposal = (turnId: string, proposalId: string) => {
-    updateProposalInTurns(turnId, proposalId, (item) => ({
-      ...item,
-      status: 'discarded',
-    }));
-  };
-
-  const handleOpenCreated = (result: ExecutedLecturerActionResult) => {
-    if (result.entityKind === 'assignment') {
-      navigate({ view: 'assignment', courseId: result.courseId, assignmentId: result.createdId });
-    } else if (result.entityKind === 'live_session') {
-      navigate({ view: 'live_class', courseId: result.courseId, sessionId: result.createdId });
-    } else if (result.entityKind === 'announcement') {
-      navigate({ view: 'course', courseId: result.courseId, tab: 'overview' });
-    } else if (result.entityKind === 'exam') {
-      navigate({ view: 'calendar' });
-    } else if (result.entityKind === 'attendance') {
-      navigate({ view: 'course', courseId: result.courseId, tab: 'roster' });
-    } else if (result.entityKind === 'rps') {
-      navigate({ view: 'course', courseId: result.courseId, tab: 'overview' });
-    }
-    if (embedded) {
-      setAssistantOpen(false);
-    }
-  };
-
-  const handleLaunchAgent = (e: React.FormEvent) => {
-    e.preventDefault();
-    const taskPrompt = agentTitle.trim();
-    if (!taskPrompt) return;
-    setAgentTitle('');
-    setActiveTab('assistant');
-    void sendMessage(taskPrompt, 'chat');
-  };
+  const inspectorNode = (
+    <StudioInspectorPanel
+      activeTab={inspectorTab}
+      onChangeTab={setInspectorTab}
+      course={selectedCourse}
+      termLabel={termLabel}
+      studentCount={selectedCourse?.enrolledCount ?? 0}
+      ungradedCount={ungradedCount}
+      liveSessionCount={courseLiveSessions.length}
+      courseFiles={courseFiles}
+      pinnedFileIds={activeThread?.pinnedFileIds ?? []}
+      onTogglePinFile={handleTogglePinFile}
+      pinnedRpsWeeks={pinnedRpsWeeks}
+      onTogglePinWeek={handleTogglePinWeek}
+      sessionProposals={sessionProposals}
+      onOpenExecutedEntity={handleOpenExecutedEntity}
+      recommendations={courseRecommendations}
+      onUpdateRecommendation={(recId, status) => void updateRecommendationStatus(recId, status)}
+      agentTasks={courseAgentTasks}
+      onUpdateAgentTask={(taskId, status) => void updateAgentTaskStatus(taskId, status)}
+      onRunAgentTask={handleRunAgentTaskFromInspector}
+    />
+  );
 
   return (
-    <div className={embedded ? 'p-5 space-y-5' : 'max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6'}>
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1.5">
-          {!embedded && (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-                {t('aiStudio.eyebrow')}
-              </p>
-              <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-                {t('aiStudio.heading')}
-              </h1>
-            </div>
-          )}
+    <div className="flex flex-col h-[calc(100dvh-4rem-var(--impersonation-bar-h))] min-h-[540px] w-full overflow-hidden bg-[var(--bg-canvas)]">
+      {/* Slim Studio Sub-Header */}
+      <div className="h-12 px-3 sm:px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {/* Desktop Left Rail Toggle */}
+          <button
+            type="button"
+            onClick={() => setLeftOpenDesktop((v) => !v)}
+            aria-label="Toggle riwayat obrolan"
+            className="hidden lg:inline-flex w-8 h-8 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+          >
+            <PanelLeft className="w-4 h-4" />
+          </button>
+          {/* Mobile Left Drawer Trigger */}
+          <button
+            type="button"
+            onClick={() => setMobileLeftOpen(true)}
+            aria-label="Buka riwayat obrolan"
+            className="lg:hidden inline-flex w-8 h-8 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+          >
+            <PanelLeft className="w-4 h-4" />
+          </button>
+
+          <span className="w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] inline-flex items-center justify-center shrink-0">
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
+
+          <div className="min-w-0 flex items-center gap-2">
+            <h1 className="text-xs sm:text-sm font-bold text-[var(--text-ink)] truncate">
+              {activeThread?.title || t('aiStudio.heading')}
+            </h1>
+            {selectedCourse && (
+              <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[10px] font-mono-tabular font-semibold text-[var(--text-ink-2)] shrink-0">
+                {selectedCourse.code}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
           {aiStatus && (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]">
+            <div className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-ink-2)]">
               <CheckCircle2
-                className={`w-3.5 h-3.5 ${
-                  aiStatus.configured ? 'text-[var(--semantic-success)]' : 'text-[var(--semantic-warning)]'
+                className={`w-3 h-3 ${
+                  aiStatus.configured
+                    ? 'text-[var(--semantic-success)]'
+                    : 'text-[var(--semantic-warning)]'
                 }`}
                 aria-hidden="true"
               />
-              <span>
+              <span className="truncate max-w-[200px]">
                 {aiStatus.configured
-                  ? t('aiStudio.aiActive', { provider: aiStatus.defaultProviderName, model: aiStatus.defaultModel })
+                  ? aiStatus.defaultModel || aiStatus.defaultProviderName
                   : t('aiStudio.aiInactive')}
               </span>
             </div>
           )}
-        </div>
 
-        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
-          {(
-            [
-              { id: 'assistant', labelKey: 'aiStudio.tabAssistant', icon: Sparkles },
-              { id: 'agents', labelKey: 'aiStudio.tabAgents', icon: Bot },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'text-white'
-                    : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {active && (
-                  <SlidingTabIndicator
-                    layoutId={embedded ? 'ai-studio-tab-embedded' : 'ai-studio-tab-full'}
-                    className="rounded-md bg-[var(--brand-action)]"
-                  />
-                )}
-                <span className="relative z-10 inline-flex items-center gap-1.5">
-                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                  {t(tab.labelKey)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* TAB 1: LECTURER ASSISTANT */}
-      {activeTab === 'assistant' && (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex flex-col">
-          <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-surface-2)]/70">
-            <div className="flex flex-wrap items-center gap-2">
-              <Select
-                value={selectedCourseId}
-                onChange={(e) => setSelectedCourseId(e.target.value)}
-                className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
-              >
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {t('aiStudio.contextOption', { code: c.code, title: c.title })}
-                  </option>
-                ))}
-              </Select>
-
-              {(
-                [
-                  { id: 'chat', labelKey: 'aiStudio.toolChat' },
-                  { id: 'draft_rps', labelKey: 'aiStudio.toolRps' },
-                  { id: 'draft_assignment', labelKey: 'aiStudio.toolAssignment' },
-                  { id: 'summarize_results', labelKey: 'aiStudio.toolSummary' },
-                ] as const
-              ).map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => setToolAction(tool.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                    toolAction === tool.id
-                      ? 'bg-[var(--brand-action)] text-white'
-                      : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-                  }`}
-                >
-                  {t(tool.labelKey)}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              {turns.length > 1 && (
-                <button
-                  type="button"
-                  onClick={handleResetChat}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                  Obrolan baru
-                </button>
-              )}
-              <span className="text-[11px] text-[var(--text-ink-3)]">
-                {t('aiStudio.loggedNote')}
+          {/* Desktop Right Inspector Toggle */}
+          <button
+            type="button"
+            onClick={() => setRightOpenDesktop((v) => !v)}
+            aria-label="Toggle panel konteks dan antrean"
+            className={`hidden xl:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+              rightOpenDesktop
+                ? 'border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            <span>Konteks</span>
+            {pendingQueueCount > 0 && (
+              <span className="px-1.5 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-mono-tabular">
+                {pendingQueueCount}
               </span>
-            </div>
-          </div>
+            )}
+          </button>
 
-          <div className="relative">
-            <div
-              ref={scrollContainerRef}
-              onScroll={handleStreamScroll}
-              className="p-5 space-y-4 max-h-[55vh] overflow-y-auto"
-            >
-              {turns.map((turn) => {
-                const isOwn = turn.role === 'dosen';
-                const animateIn = shouldAnimateAppendedMessage(turn.id, hydratedIdsRef.current);
-                return (
-                  <ChatBubbleMotion
-                    key={turn.id}
-                    origin={isOwn ? 'own' : 'incoming'}
-                    animateOnMount={animateIn}
-                    className={`p-4 rounded-xl text-sm ${
-                      isOwn
-                        ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 ml-8'
-                        : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-8'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)] mb-1.5">
-                      <span className="font-semibold text-[var(--text-ink-2)]">
-                        {isOwn ? t('aiStudio.roleLecturer') : t('aiStudio.roleAi')}
-                      </span>
-                      <span className="font-mono">
-                        {turn.toolAction ? `${turn.toolAction} · ` : ''}
-                        {turn.modelUsed ?? ''}
-                      </span>
-                    </div>
-
-                    {!isOwn && turn.toolsUsed && turn.toolsUsed.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                        <Wrench className="w-3 h-3 text-[var(--text-ink-3)]" aria-hidden="true" />
-                        {turn.toolsUsed.map((toolName) => (
-                          <span
-                            key={toolName}
-                            className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-ink-3)]"
-                          >
-                            {TOOL_LABEL_MAP[toolName] ?? toolName}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {isOwn ? (
-                      <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
-                        {turn.text}
-                      </p>
-                    ) : (
-                      <SimpleMarkdown content={turn.text} />
-                    )}
-
-                    {turn.proposals && turn.proposals.length > 0 && (
-                      <div className="space-y-2.5">
-                        {turn.proposals.map((item) => (
-                          <LecturerActionCard
-                            key={item.proposal.id}
-                            proposal={item.proposal}
-                            status={item.status}
-                            executedResult={item.executedResult}
-                            errorMessage={item.errorMessage}
-                            onConfirm={(edited) =>
-                              handleConfirmProposal(turn.id, item.proposal, edited)
-                            }
-                            onDiscard={() => handleDiscardProposal(turn.id, item.proposal.id)}
-                            onOpenCreated={handleOpenCreated}
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    {turn.sources && turn.sources.length > 0 && (
-                      <p className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
-                        {t('aiStudio.sources', { files: turn.sources.map((s) => s.fileName).join(', ') })}
-                      </p>
-                    )}
-                  </ChatBubbleMotion>
-                );
-              })}
-
-              {turns.length <= 1 && !busy && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {QUICK_PROMPTS.map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() => void sendMessage(item.prompt, item.toolAction)}
-                      className="px-3 py-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] hover:border-[var(--brand-action)]/40 text-xs font-medium text-[var(--text-ink-2)] transition-colors"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <ChatTypingWave open={busy} label={t('chat.aiThinking')} className="mr-8" />
-              <div ref={messagesEndRef} />
-            </div>
-
-            <ChatJumpToLatestPill
-              visible={!isAtBottom && turns.length > 1}
-              unseenCount={unseenCount}
-              label={t('chat.jumpToLatest')}
-              unseenLabel={t('chat.jumpToLatestCount', { count: unseenCount })}
-              onClick={() => scrollToBottom('smooth')}
-            />
-          </div>
-
-          <form onSubmit={handleSendAssistant} className="p-4 border-t border-[var(--border-subtle)] flex gap-2">
-            <input
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder={t('aiStudio.promptPlaceholder', { tool: toolAction.replace('_', ' ') })}
-              className="flex-1 px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
-            />
-            <motion.button
-              type="submit"
-              whileTap={reducedMotion ? undefined : { scale: 0.94 }}
-              transition={IMESSAGE_MICRO_SPRING}
-              disabled={busy || !prompt.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
-            >
-              <Send className="w-4 h-4" aria-hidden="true" />
-              {busy ? t('aiStudio.composing') : t('aiStudio.send')}
-            </motion.button>
-          </form>
+          {/* Mobile/Tablet Right Drawer Trigger */}
+          <button
+            type="button"
+            onClick={() => setMobileRightOpen(true)}
+            aria-label="Buka panel konteks dan antrean"
+            className="xl:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            {pendingQueueCount > 0 && (
+              <span className="px-1.5 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-mono-tabular">
+                {pendingQueueCount}
+              </span>
+            )}
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* TAB 2: LONG-RUNNING AGENT TASKS & RECOMMENDATIONS */}
-      {activeTab === 'agents' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('aiStudio.agentsTitle')}</h2>
-              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                {t('aiStudio.agentsDesc')}
-              </p>
-            </div>
+      {/* 3-Pane Studio Body */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Rail (Desktop) */}
+        {leftOpenDesktop && (
+          <div className="hidden lg:block w-[264px] shrink-0 h-full overflow-hidden">
+            {sidebarNode}
+          </div>
+        )}
 
-            <form onSubmit={handleLaunchAgent} className="flex gap-2">
-              <input
-                value={agentTitle}
-                onChange={(e) => setAgentTitle(e.target.value)}
-                placeholder={t('aiStudio.agentPlaceholder')}
-                className="flex-1 px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
-              >
-                <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('aiStudio.startTask')}
-              </button>
-            </form>
+        {/* Center Chat Canvas */}
+        <StudioChatCanvas
+          course={selectedCourse}
+          termLabel={termLabel}
+          turns={activeThread?.turns ?? []}
+          loading={loading}
+          toolAction={toolAction}
+          onChangeToolAction={setToolAction}
+          input={input}
+          onChangeInput={setInput}
+          onSend={(text, mode) => void handleSend(text, mode)}
+          onConfirmProposal={handleConfirmProposal}
+          onCancelProposal={handleCancelProposal}
+          onOpenExecutedEntity={handleOpenExecutedEntity}
+          pinnedFiles={pinnedFiles}
+          pinnedRpsWeeks={pinnedRpsWeeks}
+          onUnpinFile={handleTogglePinFile}
+          onUnpinWeek={handleTogglePinWeek}
+          onOpenContextPicker={() => {
+            setInspectorTab('context');
+            if (window.innerWidth >= 1280) {
+              setRightOpenDesktop(true);
+            } else {
+              setMobileRightOpen(true);
+            }
+          }}
+          ungradedCount={ungradedCount}
+          upcomingLiveTitle={upcomingLiveTitle}
+        />
 
-            <div className="space-y-3">
-              {agentTasks.map((task) => (
-                <div key={task.id} className="p-4 rounded-xl border border-[var(--border-subtle)] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium text-[var(--text-ink)]">{task.title}</p>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${
-                        task.status === 'approved'
-                          ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                          : task.status === 'discarded'
-                          ? 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]'
-                          : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      }`}
-                    >
-                      {t(TASK_STATUS_KEY[task.status])}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[var(--text-ink-2)]">{task.summary}</p>
-                  {task.status === 'awaiting_approval' && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => updateAgentTaskStatus(task.id, 'approved')}
-                        className="px-3 py-1 rounded-md text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
-                      >
-                        {t('aiStudio.approveDraft')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateAgentTaskStatus(task.id, 'discarded')}
-                        className="px-3 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                      >
-                        {t('aiStudio.discard')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
+        {/* Right Inspector (Desktop XL+) */}
+        {rightOpenDesktop && (
+          <div className="hidden xl:block w-[320px] shrink-0 h-full overflow-hidden">
+            {inspectorNode}
+          </div>
+        )}
+      </div>
 
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('aiStudio.recommendationsTitle')}</h2>
-              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                {t('aiStudio.recommendationsDesc')}
-              </p>
-            </div>
-            <div className="space-y-3">
-              {recommendations.map((rec) => (
-                <div key={rec.id} className="p-4 rounded-xl border border-[var(--border-subtle)] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[11px] font-medium">
-                      {t(REC_KIND_KEY[rec.kind])}
-                    </span>
-                    <span className="text-xs text-[var(--text-ink-3)] capitalize">{t(REC_STATUS_KEY[rec.status])}</span>
-                  </div>
-                  <p className="text-sm font-medium text-[var(--text-ink)]">{rec.title}</p>
-                  <p className="text-xs text-[var(--text-ink-2)]">{rec.detail}</p>
-                  {rec.status === 'pending' && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => updateRecommendationStatus(rec.id, 'approved')}
-                        className="px-3 py-1 rounded-md text-xs font-medium bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)]"
-                      >
-                        {t('aiStudio.approveApply')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateRecommendationStatus(rec.id, 'dismissed')}
-                        className="px-3 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                      >
-                        {t('aiStudio.dismiss')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
+      {/* Mobile Left Drawer */}
+      <AnimatedDrawer
+        open={mobileLeftOpen}
+        side="left"
+        onClose={() => setMobileLeftOpen(false)}
+        ariaLabel="Riwayat obrolan AI Studio"
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs lg:hidden"
+        panelClassName="w-[290px] max-w-[85vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden lg:hidden"
+      >
+        <div className="h-12 px-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+          <span className="text-xs font-bold text-[var(--text-ink)]">Obrolan AI Studio</span>
+          <button
+            type="button"
+            onClick={() => setMobileLeftOpen(false)}
+            aria-label="Tutup"
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-      )}
+        <div className="flex-1 min-h-0 overflow-hidden">{sidebarNode}</div>
+      </AnimatedDrawer>
+
+      {/* Mobile/Tablet Right Inspector Drawer */}
+      <AnimatedDrawer
+        open={mobileRightOpen}
+        side="right"
+        onClose={() => setMobileRightOpen(false)}
+        ariaLabel="Konteks dan antrean AI Studio"
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs xl:hidden"
+        panelClassName="w-[340px] max-w-[90vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden xl:hidden"
+      >
+        <div className="h-12 px-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+          <span className="text-xs font-bold text-[var(--text-ink)]">Konteks & Antrean</span>
+          <button
+            type="button"
+            onClick={() => setMobileRightOpen(false)}
+            aria-label="Tutup"
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-hidden">{inspectorNode}</div>
+      </AnimatedDrawer>
     </div>
   );
 };

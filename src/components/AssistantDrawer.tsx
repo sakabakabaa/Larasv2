@@ -2,10 +2,13 @@ import React, { useEffect, useMemo } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
-import { AIStudioView } from './AIStudioView';
 import { StudentPracticeView } from './StudentPracticeView';
 import { AnimatedDrawer } from './motion';
 
+/**
+ * Student-only quick assistant drawer.
+ * Lecturers now use the dedicated full-page AI Studio (`/asisten`).
+ */
 export const AssistantDrawer: React.FC = () => {
   const { role, courses, assistantOpen, setAssistantOpen } = useLMS();
   const t = useT();
@@ -20,9 +23,7 @@ export const AssistantDrawer: React.FC = () => {
     [courses]
   );
 
-  const canShow =
-    role !== 'admin' && (role === 'dosen' || (role === 'mahasiswa' && studentAssistantEnabled));
-  const isOpen = assistantOpen && canShow;
+  const isOpen = assistantOpen && role === 'mahasiswa' && studentAssistantEnabled;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -40,7 +41,7 @@ export const AssistantDrawer: React.FC = () => {
       open={isOpen}
       side="right"
       onClose={() => setAssistantOpen(false)}
-      ariaLabel={role === 'dosen' ? t('assistant.drawer.lecturerLabel') : t('assistant.drawer.studentLabel')}
+      ariaLabel={t('assistant.drawer.studentLabel')}
       scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
       panelClassName="w-full max-w-2xl h-full bg-[var(--bg-canvas)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
     >
@@ -52,9 +53,7 @@ export const AssistantDrawer: React.FC = () => {
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">{t('assistant.drawer.title')}</h2>
             <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-              {role === 'dosen'
-                ? t('assistant.drawer.lecturerHint')
-                : t('assistant.drawer.studentHint')}
+              {t('assistant.drawer.studentHint')}
             </p>
           </div>
         </div>
@@ -69,11 +68,7 @@ export const AssistantDrawer: React.FC = () => {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {role === 'dosen' ? (
-          <AIStudioView embedded />
-        ) : role === 'mahasiswa' ? (
-          <StudentPracticeView embedded />
-        ) : null}
+        {role === 'mahasiswa' ? <StudentPracticeView embedded /> : null}
       </div>
     </AnimatedDrawer>
   );

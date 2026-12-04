@@ -450,6 +450,8 @@ export async function runLecturerAssistantAgent(params: {
   toolAction: LecturerAssistantToolAction;
   history?: LecturerChatHistoryItem[];
   activeContext?: LecturerActivePageContext;
+  pinnedFileIds?: string[];
+  pinnedRpsWeeks?: number[];
   signal?: AbortSignal;
 }): Promise<{
   output: string;
@@ -459,20 +461,53 @@ export async function runLecturerAssistantAgent(params: {
   toolsUsed: string[];
   proposedActions: LecturerActionProposal[];
 }> {
-  const { lecturer, courseId, message, toolAction, history, activeContext, signal } = params;
+  const {
+    lecturer,
+    courseId,
+    message,
+    toolAction,
+    history,
+    activeContext,
+    pinnedFileIds,
+    pinnedRpsWeeks,
+    signal,
+  } = params;
 
-  const [courseRow, contextFiles] = await Promise.all([
+  const cleanPinnedFileIds = Array.isArray(pinnedFileIds)
+    ? Array.from(new Set(pinnedFileIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))).slice(0, 8)
+    : [];
+  const cleanPinnedWeeks = Array.isArray(pinnedRpsWeeks)
+    ? Array.from(new Set(pinnedRpsWeeks.filter((w): w is number => typeof w === 'number' && Number.isInteger(w) && w >= 1 && w <= 32))).slice(0, 8)
+    : [];
+
+  const [courseRow, contextFiles, allCourseFiles] = await Promise.all([
     coursesRepo.findCourseRowById(courseId),
     filesRepo.listCourseContextFiles(courseId),
+    cleanPinnedFileIds.length > 0 ? filesRepo.listFilesForCourses([courseId]) : Promise.resolve([]),
   ]);
 
-  const sources = contextFiles
-    .filter((file) => file.extractedText.trim())
-    .map((file) => ({
-      fileId: file.id,
-      fileName: file.name,
-      section: file.extractedText.slice(0, 3500),
-    }));
+  const pinnedFileSet = new Set(cleanPinnedFileIds);
+  const pinnedFiles = allCourseFiles.filter((f) => pinnedFileSet.has(f.id) && !f.trashed);
+
+  const sourceMap = new Map<string, { fileId: string; fileName: string; section: string }>();
+  for (const file of [...pinnedFiles, ...contextFiles]) {
+    if (sourceMap.has(file.id)) continue;
+    const text = (file.extractedText ?? '').trim();
+    if (text) {
+      sourceMap.set(file.id, {
+        fileId: file.id,
+        fileName: file.name,
+        section: text.slice(0, 3500),
+      });
+    } else if (pinnedFileSet.has(file.id)) {
+      sourceMap.set(file.id, {
+        fileId: file.id,
+        fileName: file.name,
+        section: `(Pinned file: ${file.name}, kind: ${file.kind}, size: ${file.size} — no extracted text available)`,
+      });
+    }
+  }
+  const sources = Array.from(sourceMap.values());
 
   const proposedActions: LecturerActionProposal[] = [];
 
@@ -486,9 +521,26 @@ export async function runLecturerAssistantAgent(params: {
       ? 'Mode focus: Call `list_assignments`, `list_live_sessions`, and `get_attendance_summary` first to inspect real class performance, then summarize key findings and 2 concrete next steps.'
       : 'Mode focus: General teaching co-pilot. Use read tools whenever answering questions about assignments, live sessions, students, attendance, RPS, or files. Use `propose_*` tools whenever the lecturer asks to create a tugas, live session, announcement, exam, or attendance session.';
 
+  const pinnedWeekText =
+    cleanPinnedWeeks.length > 0 && courseRow
+      ? (() => {
+          const sections = Array.isArray(courseRow.sections)
+            ? (courseRow.sections as CourseSection[])
+            : [];
+          const matched = sections.filter((s) => cleanPinnedWeeks.includes(s.week));
+          if (matched.length === 0) return '';
+          return `\nPinned RPS weeks focused by lecturer:\n${matched
+            .map(
+              (s) =>
+                `- Week ${s.week}${s.date ? ` (${s.date})` : ''}: ${s.title} | Topic: ${s.topic} | Activity: ${s.learningActivity || '-'} | Assessment: ${s.assessmentNote || '-'} | CPMK: ${(s.cpmkCodes ?? []).join(', ') || '-'}`
+            )
+            .join('\n')}`;
+        })()
+      : '';
+
   const fileContextText =
     sources.length > 0
-      ? `\nAttached AI-context course files:\n${sources
+      ? `\nAttached AI-context & pinned course files:\n${sources
           .map((s) => `--- ${s.fileName} ---\n${s.section}`)
           .join('\n\n')}`
       : '';
@@ -511,7 +563,8 @@ export async function runLecturerAssistantAgent(params: {
     '- Reply in the same language the lecturer uses (Indonesian, English, or German).',
     '- Always use the read tools to check real course data before citing counts, scores, dates, or student names.',
     '- When asked to create a tugas (assignment), live session, announcement, exam, or attendance session, ALWAYS call the corresponding `propose_*` tool so the lecturer gets an interactive confirmation card. Never pretend an item was already saved before the lecturer confirms the card.',
-    '- Format replies cleanly with concise Markdown (short paragraphs, bullet lists, bold labels). Do not dump raw JSON.',
+    '- Format replies cleanly with concise Markdown (short paragraphs, bullet lists, tables when comparing items, bold labels). Do not dump raw JSON.',
+    pinnedWeekText,
     fileContextText,
   ]
     .filter(Boolean)

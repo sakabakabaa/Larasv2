@@ -3,6 +3,7 @@ import { BookOpen, ClipboardList, Radio, Search, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT, type TKey } from '../i18n';
 import { AnimatedModal } from './motion';
+import { formatCourseTerm } from '../shared/courseOverview';
 
 type SearchKind = 'navigation' | 'course' | 'liveClass' | 'assignment' | 'lesson' | 'student';
 
@@ -30,6 +31,7 @@ export const CommandPalette: React.FC = () => {
     setSearchOpen,
     setAssistantOpen,
     courses,
+    academicTerms,
     lessons,
     assignments,
     liveSessions,
@@ -89,7 +91,7 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-nilai', label: t('nav.item.perluDinilai'), meta: t('palette.meta.needsGrading'), onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
             { id: 'nav-live-grading', label: t('palette.item.liveClassGrading'), meta: t('palette.meta.liveClassGrading'), onSelect: () => navigate({ view: 'tugas', tab: 'live_class' }) },
             { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
-            { id: 'nav-asisten', label: t('palette.item.assistant'), meta: t('palette.meta.assistant'), onSelect: () => setAssistantOpen(true) },
+            { id: 'nav-asisten', label: t('palette.item.assistant'), meta: t('palette.meta.assistant'), onSelect: () => navigate({ view: 'asisten' }) },
             { id: 'nav-wawasan', label: t('palette.item.insights'), meta: t('palette.meta.insights'), onSelect: () => navigate({ view: 'wawasan' }) },
           ]
         : [
@@ -117,11 +119,12 @@ export const CommandPalette: React.FC = () => {
 
     if (role !== 'admin') {
       for (const c of courses) {
-        if (!q || `${c.code} ${c.title} ${c.semester}`.toLowerCase().includes(q)) {
+        const termLabel = formatCourseTerm(c, academicTerms);
+        if (!q || `${c.code} ${c.title} ${termLabel}`.toLowerCase().includes(q)) {
           out.push({
             id: `c-${c.id}`,
             label: `${c.code} · ${c.title}`,
-            meta: `${c.semester} · ${c.scheduleLabel}`,
+            meta: `${termLabel} · ${c.scheduleLabel}`,
             kind: 'course',
             onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'materi' }),
           });

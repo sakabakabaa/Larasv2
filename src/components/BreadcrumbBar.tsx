@@ -160,6 +160,10 @@ export const BreadcrumbBar: React.FC = () => {
         }
         break;
 
+      case 'asisten':
+        list.push({ label: t('nav.item.asisten') });
+        break;
+
       case 'wawasan':
         list.push({
           label: route.tab === 'riset' ? t('breadcrumb.insightsResearch') : t('nav.lecturer.insights'),

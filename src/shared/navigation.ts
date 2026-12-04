@@ -107,6 +107,7 @@ export type ActiveRoute =
       targetType?: BuilderTargetType;
       targetId?: string;
     }
+  | { view: 'asisten'; courseId?: string }
   | { view: 'wawasan'; tab?: 'analitik' | 'latihan' | 'riset' }
   | { view: 'dukungan'; ticketRef?: string }
   | { view: 'pengguna'; tab?: 'directory' | 'roster' }
@@ -251,7 +252,7 @@ export const ROUTE_REDIRECT_MAP: Record<string, string> = {
   inbox: 'dukungan',
   analytics: 'wawasan',
   research: 'wawasan?tab=riset',
-  ai_hub: 'beranda#asisten',
+  ai_hub: 'asisten',
   practice: 'latihan',
 };
 
@@ -330,7 +331,7 @@ export function getSidebarSections(
         collapsible: true,
         items: [
           { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
-          { id: 'asisten', label: 'Asisten', labelKey: 'nav.item.asisten', action: 'open_assistant_panel' },
+          { id: 'asisten', label: 'Asisten', labelKey: 'nav.item.asisten', route: { view: 'asisten' } },
         ],
       },
       {
@@ -667,6 +668,23 @@ export function resolveRouteRedirect(
         redirectedFrom: 'research',
       };
 
+    case 'asisten':
+      if (role === 'dosen') {
+        return { route: input, openAssistantPanel: false };
+      }
+      if (role === 'admin') {
+        return {
+          route: { view: 'ai_providers' },
+          openAssistantPanel: false,
+          redirectedFrom: 'asisten',
+        };
+      }
+      return {
+        route: { view: 'latihan' },
+        openAssistantPanel: false,
+        redirectedFrom: 'asisten',
+      };
+
     case 'ai_hub':
       if (role === 'admin') {
         return {
@@ -677,8 +695,8 @@ export function resolveRouteRedirect(
       }
       if (role === 'dosen') {
         return {
-          route: { view: 'beranda' },
-          openAssistantPanel: true,
+          route: { view: 'asisten' },
+          openAssistantPanel: false,
           redirectedFrom: 'ai_hub',
         };
       }
@@ -1202,7 +1220,10 @@ export function resolvePathDeepLink(
     return resolveRouteRedirect({ view: 'wawasan', tab }, role);
   }
   if (head === 'ai' || head === 'ai_hub' || head === 'assistant' || head === 'asisten') {
-    return resolveRouteRedirect({ view: 'ai_hub' }, role);
+    return resolveRouteRedirect(
+      second ? { view: 'asisten', courseId: second } : { view: 'asisten' },
+      role
+    );
   }
   if (head === 'latihan') {
     return resolveRouteRedirect(second ? { view: 'latihan', courseId: second } : { view: 'latihan' }, role);

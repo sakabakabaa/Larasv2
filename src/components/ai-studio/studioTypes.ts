@@ -1,0 +1,54 @@
+import type { AISourceRef } from '../../data/api';
+import type { ProposalUiStatus } from '../ai/LecturerActionCard';
+import type {
+  ExecutedLecturerActionResult,
+  LecturerActionProposal,
+  LecturerAssistantToolAction,
+} from '../../shared/lecturerAssistant';
+
+export interface ProposalTurnItem {
+  proposal: LecturerActionProposal;
+  status: ProposalUiStatus;
+  executedResult?: ExecutedLecturerActionResult;
+  errorMessage?: string;
+}
+
+export interface StudioChatTurn {
+  id: string;
+  role: 'dosen' | 'ai';
+  toolAction?: LecturerAssistantToolAction | string;
+  text: string;
+  createdAt?: string;
+  modelUsed?: string;
+  sources?: AISourceRef[];
+  toolsUsed?: string[];
+  proposals?: ProposalTurnItem[];
+  isError?: boolean;
+}
+
+export interface StudioThread {
+  id: string;
+  courseId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  pinnedFileIds: string[];
+  pinnedRpsWeeks: number[];
+  turns: StudioChatTurn[];
+}
+
+export const TOOL_LABEL_MAP: Record<string, string> = {
+  get_course_overview: 'Ringkasan kelas & RPS',
+  list_assignments: 'Daftar tugas',
+  list_live_sessions: 'Sesi live',
+  get_attendance_summary: 'Presensi',
+  get_course_students: 'Daftar mahasiswa',
+  search_course_files: 'Berkas kelas',
+  propose_create_assignment: 'Usulan draf tugas',
+  propose_create_live_session: 'Usulan draf live',
+  propose_create_announcement: 'Usulan pengumuman',
+  propose_create_exam: 'Usulan jadwal ujian',
+  propose_create_attendance_session: 'Usulan sesi presensi',
+  propose_update_attendance_cells: 'Usulan update presensi',
+  propose_update_rps_week: 'Usulan perubahan RPS',
+};

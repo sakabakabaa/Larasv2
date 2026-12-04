@@ -521,7 +521,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                 ? t('homeDash.tile.draftCount', { count: pendingDrafts.length })
                 : t('homeDash.tile.reviewDrafts'),
             icon: Sparkles,
-            onClick: () => setAssistantOpen(true),
+            onClick: () => navigate({ view: 'asisten' }),
           },
           {
             id: 'courses',
@@ -1070,7 +1070,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             onOpenGradeSheet={handleOpenGradeSheet}
             onOpenFullGrader={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
             draftsCount={pendingDrafts.length}
-            onOpenDrafts={() => setAssistantOpen(true)}
+            onOpenDrafts={() => navigate({ view: 'asisten' })}
             todaysClasses={mobileTodaysClasses}
             onOpenClass={openLiveSessionById}
             courses={mobileCourseCards}
@@ -1282,7 +1282,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             <StaggerItem index={3}>
               <button
                 type="button"
-                onClick={() => setAssistantOpen(true)}
+                onClick={() => navigate({ view: 'asisten' })}
                 className="w-full bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
               >
                 <div className="min-w-0">

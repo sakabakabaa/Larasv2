@@ -55,6 +55,7 @@ import { TugasView } from './components/TugasView';
 import { PenilaianWorkspace } from './components/penilaian';
 import { AdminCoursesView } from './components/admin/AdminCoursesView';
 import { CourseFilesView } from './components/CourseFilesView';
+import { AIStudioView } from './components/AIStudioView';
 import { StudentPracticeView } from './components/StudentPracticeView';
 import { AnalyticsResearchView } from './components/AnalyticsResearchView';
 import {
@@ -434,8 +435,8 @@ const AppShell: React.FC = () => {
           </div>
         </header>
 
-        <main className={`flex-1 min-w-0 max-w-full ${route.view === 'jadwal' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
-          <BreadcrumbBar />
+        <main className={`flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
+          {route.view !== 'asisten' && <BreadcrumbBar />}
           {sessionExpired && route.view !== 'live_class' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
               <SessionExpiredBanner
@@ -686,6 +687,14 @@ const AppShell: React.FC = () => {
               >
                 <RpsEditorView courseId={route.courseId} />
               </DesktopOnlyGate>
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'asisten' &&
+            (role === 'dosen' ? (
+              <AIStudioView initialCourseId={route.courseId} />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
