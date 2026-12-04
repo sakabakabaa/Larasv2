@@ -21,6 +21,10 @@ import {
   getElementBilingualCopy,
   splitBilingualOption,
 } from '../shared/liveClassHelpers';
+import {
+  isGenericDefaultWritingMinWords,
+  normalizePromptText,
+} from '../shared/assignmentDetailPrompts';
 import { getPairMatchLayoutMode } from '../shared/responsiveElementLayout';
 import { isElementRequired } from '../utils/answerCompleteness';
 import { downloadTextFile } from '../utils/formatters';
@@ -756,7 +760,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
   const renderMaterialContent = () => (
     <>
-      {element.type === 'text' && (
+      {element.type === 'text' && element.bodyText?.trim() && (
         <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
           {element.bodyText}
         </div>
@@ -1231,9 +1235,11 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 <span>{t('activity.writing.wordCount', { count: wordCount })}</span>
               )}
             </div>
-            {element.type === 'writing' && element.minWords && (
-              <span>{t('activity.writing.suggestedMin', { count: element.minWords })}</span>
-            )}
+            {element.type === 'writing' &&
+              element.minWords &&
+              !isGenericDefaultWritingMinWords(element) && (
+                <span>{t('activity.writing.suggestedMin', { count: element.minWords })}</span>
+              )}
           </div>
         </div>
       )}
@@ -1331,14 +1337,32 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       </div>
 
       {/* Bilingual Instruction: German first (normal size), Indonesian subtitle underneath (smaller, grey) */}
-      <div className="space-y-0.5 min-w-0">
-        {bilingual.german && (
-          <p className="text-sm text-[var(--text-ink)] leading-relaxed break-words">{bilingual.german}</p>
-        )}
-        {bilingual.showSubtitle && (
-          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed break-words">{bilingual.indonesian}</p>
-        )}
-      </div>
+      {(() => {
+        const germanMatchesTitle =
+          Boolean(bilingual.german) &&
+          normalizePromptText(bilingual.german) === normalizePromptText(element.title);
+        const germanMatchesTextBody =
+          element.type === 'text' &&
+          Boolean(bilingual.german) &&
+          normalizePromptText(bilingual.german) === normalizePromptText(element.bodyText);
+        const showGermanInstruction =
+          Boolean(bilingual.german) && !germanMatchesTitle && !germanMatchesTextBody;
+        if (!showGermanInstruction && !bilingual.showSubtitle) return null;
+        return (
+          <div className="space-y-0.5 min-w-0">
+            {showGermanInstruction && (
+              <p className="text-sm text-[var(--text-ink)] leading-relaxed break-words">
+                {bilingual.german}
+              </p>
+            )}
+            {bilingual.showSubtitle && (
+              <p className="text-xs text-[var(--text-ink-3)] leading-relaxed break-words">
+                {bilingual.indonesian}
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {renderInteractiveBody()}
 

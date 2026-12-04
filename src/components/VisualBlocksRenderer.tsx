@@ -19,6 +19,8 @@ interface VisualBlocksRendererProps {
   answers?: Record<string, unknown>;
   onAnswerChange?: (elementId: string, val: unknown) => void;
   questionMetaById?: Record<string, QuestionBlockMeta>;
+  /** When true (lecturer Student preview), shows Question N labels without Answered/Unanswered badges. */
+  previewMode?: boolean;
 }
 
 export const VisualBlocksRenderer: React.FC<VisualBlocksRendererProps> = ({
@@ -28,6 +30,7 @@ export const VisualBlocksRenderer: React.FC<VisualBlocksRendererProps> = ({
   answers,
   onAnswerChange,
   questionMetaById,
+  previewMode = false,
 }) => {
   const t = useT();
   const [localAnswers, setLocalAnswers] = useState<Record<string, unknown>>({});
@@ -71,22 +74,23 @@ export const VisualBlocksRenderer: React.FC<VisualBlocksRendererProps> = ({
                     <span className="text-[11px] font-semibold font-mono-tabular text-[var(--text-ink-3)] uppercase tracking-wide">
                       {t('assignmentDetail.interactive.questionLabel', { number: meta.questionNumber })}
                     </span>
-                    {meta.error ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--semantic-danger)]">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        {t('assignmentDetail.interactive.statusUnanswered')}
-                      </span>
-                    ) : meta.answered ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--semantic-success)]">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        {t('assignmentDetail.interactive.statusAnswered')}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-3)]">
-                        <Circle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        {t('assignmentDetail.interactive.statusUnanswered')}
-                      </span>
-                    )}
+                    {!previewMode &&
+                      (meta.error ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--semantic-danger)]">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          {t('assignmentDetail.interactive.statusUnanswered')}
+                        </span>
+                      ) : meta.answered ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--semantic-success)]">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          {t('assignmentDetail.interactive.statusAnswered')}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-3)]">
+                          <Circle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          {t('assignmentDetail.interactive.statusUnanswered')}
+                        </span>
+                      ))}
                   </div>
                 )}
 

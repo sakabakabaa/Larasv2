@@ -18,7 +18,6 @@ import {
   Paperclip,
   Play,
   RotateCcw,
-  Sparkles,
   Square,
   Trash2,
   Unlock,
@@ -44,6 +43,10 @@ import {
   getRequiredInteractiveElements,
   isInteractiveAssignment,
 } from '../shared/interactiveAssignment';
+import {
+  filterRedundantPromptElements,
+  getVisibleBriefData,
+} from '../shared/assignmentDetailPrompts';
 import { isAiAnnotationAuthor } from '../shared/markedScript';
 import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { isElementAnswered } from '../utils/answerCompleteness';
@@ -104,6 +107,15 @@ const SUBMISSION_MODE_KEY: Record<string, TKey> = {
   paper_scan: 'assignmentDetail.mode.paperScan',
 };
 
+const CATEGORY_KEY: Record<string, TKey> = {
+  Assignments: 'courseAsg.category.assignments',
+  Quizzes: 'courseAsg.category.quizzes',
+  Labs: 'courseAsg.category.labs',
+  Essays: 'courseAsg.category.essays',
+  Midterm: 'courseAsg.category.midterm',
+  Final: 'courseAsg.category.final',
+};
+
 interface AssignmentDetailViewProps {
   courseId: string;
   assignmentId: string;
@@ -125,6 +137,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     submissions,
     getCourseById,
     getStudentSubmission,
+    getNeedsGradingQueue,
     saveAssignmentDraft,
     submitAssignment,
     updateAssignmentElements,
@@ -169,6 +182,18 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Lecturer local preview state (never persisted or submitted)
+  const [previewAnswers, setPreviewAnswers] = useState<Record<string, unknown>>({});
+  const [previewPlainMode, setPreviewPlainMode] = useState<'typed' | 'file' | 'audio'>('typed');
+  const [previewPlainText, setPreviewPlainText] = useState('');
+  const [previewRubricOpen, setPreviewRubricOpen] = useState(false);
+
+  const resetLecturerPreview = useCallback(() => {
+    setPreviewAnswers({});
+    setPreviewPlainMode('typed');
+    setPreviewPlainText('');
+  }, []);
+
   const handlePickAttachmentFile = useCallback(
     (file: File | undefined) => {
       if (!file) return;
@@ -208,7 +233,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [saveState, setSaveState] = useState<SaveStatusKind>('saved');
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(submission?.draftSavedAt ?? null);
   const [batchPreGradeOpen, setBatchPreGradeOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'context_matrix'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'student_preview' | 'context_matrix'>(
     initialTab === 'context_matrix' && role === 'dosen' ? 'context_matrix' : 'overview'
   );
 
@@ -217,8 +242,12 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       setActiveTab('context_matrix');
     } else if (initialTab === 'overview') {
       setActiveTab('overview');
+    } else {
+      setActiveTab('overview');
     }
-  }, [initialTab, role, assignmentId]);
+    resetLecturerPreview();
+    setPreviewRubricOpen(false);
+  }, [initialTab, role, assignmentId, resetLecturerPreview]);
 
   const storageRef = useRef<Storage | null>(
     typeof window !== 'undefined'
@@ -436,6 +465,15 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     );
   }
 
+  const isLecturerView = role === 'dosen' && Boolean(authUser);
+  const assignmentSubmissions = submissions.filter((s) => s.assignmentId === assignment.id);
+  const submissionCount = assignmentSubmissions.length;
+  const queueCount = isLecturerView ? getNeedsGradingQueue(course.id, assignment.id).length : 0;
+  const categoryLabel = CATEGORY_KEY[assignment.category]
+    ? t(CATEGORY_KEY[assignment.category])
+    : assignment.category;
+  const visibleInteractiveElements = filterRedundantPromptElements(assignment.elements, assignment);
+
   const status = getStudentAssignmentStatus(assignment, submission);
   const effScore = getEffectiveScore(submission);
   const isReleased = Boolean(
@@ -461,6 +499,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   );
 
   const questionMetaById: Record<string, QuestionBlockMeta> = {};
+  const previewQuestionMetaById: Record<string, QuestionBlockMeta> = {};
   for (const entry of requiredEntries) {
     const answered = isElementAnswered(entry.element, elementAnswers[entry.element.id]);
     const missingNumber = missingElementIds[entry.element.id];
@@ -473,7 +512,15 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           ? t('assignmentDetail.interactive.questionNotAnswered', { number: missingNumber })
           : undefined,
     };
+    previewQuestionMetaById[entry.element.id] = {
+      questionNumber: entry.questionNumber,
+      required: true,
+      answered: isElementAnswered(entry.element, previewAnswers[entry.element.id]),
+    };
   }
+
+  const hasPreviewInput =
+    Object.keys(previewAnswers).length > 0 || Boolean(previewPlainText.trim());
 
   const handleInteractiveAnswerChange = (elementId: string, val: unknown) => {
     if (!isInteractiveEditable) return;
@@ -873,50 +920,53 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     );
   };
 
-  const renderBriefSection = () => (
-    <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-      <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-        {t('assignmentDetail.briefTitle')}
-      </h2>
-      {assignment.brief && (
-        <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">{assignment.brief}</p>
-      )}
-      {assignment.instructions.length > 0 && (
-        <ol className="list-decimal list-inside space-y-1.5 text-sm text-[var(--text-ink-2)]">
-          {assignment.instructions.map((step, i) => (
-            <li key={i}>{step}</li>
-          ))}
-        </ol>
-      )}
+  const renderBriefSection = (options?: {
+    allowElementFallback?: boolean;
+    showEmptyPlaceholder?: boolean;
+  }) => {
+    const { briefText, instructions } = getVisibleBriefData(assignment, {
+      allowElementFallback: options?.allowElementFallback,
+    });
+    const hasContent =
+      Boolean(briefText) || instructions.length > 0 || assignment.attachments.length > 0;
+    if (!hasContent && !options?.showEmptyPlaceholder) {
+      return null;
+    }
 
-      {assignment.attachments.length > 0 && (
-        <div className="pt-2 space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-            {t('assignmentDetail.referenceFiles')}
-          </p>
-          {assignment.attachments.map((att) => (
-            <div
-              key={att.id}
-              className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  openPreview({
-                    kind: 'inlineText',
-                    fileName: att.name,
-                    content: att.content,
-                    subtitle: att.size,
-                    onDownload: () => downloadTextFile(att.name, att.content),
-                  })
-                }
-                className="inline-flex items-center gap-2 font-medium text-[var(--text-ink)] hover:text-[var(--brand-text)] min-w-0 truncate text-left flex-1"
+    return (
+      <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+          {t('assignmentDetail.briefTitle')}
+        </h2>
+        {!hasContent ? (
+          <p className="text-sm text-[var(--text-ink-3)]">{t('assignmentDetail.lecturer.noBrief')}</p>
+        ) : (
+          <>
+            {briefText && (
+              <p className="text-sm text-[var(--text-ink-2)] leading-relaxed whitespace-pre-line break-words">
+                {briefText}
+              </p>
+            )}
+            {instructions.length > 0 && (
+              <ol className="list-decimal list-inside space-y-1.5 text-sm text-[var(--text-ink-2)] break-words">
+                {instructions.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            )}
+          </>
+        )}
+
+        {assignment.attachments.length > 0 && (
+          <div className="pt-2 space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+              {t('assignmentDetail.referenceFiles')}
+            </p>
+            {assignment.attachments.map((att) => (
+              <div
+                key={att.id}
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 text-xs"
               >
-                <FileText className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
-                <span className="truncate">{att.name}</span>
-              </button>
-              <div className="inline-flex items-center gap-2 shrink-0">
-                <span className="text-[11px] font-mono text-[var(--text-ink-3)]">{att.size}</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -928,27 +978,46 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       onDownload: () => downloadTextFile(att.name, att.content),
                     })
                   }
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold"
+                  className="inline-flex items-center gap-2 font-medium text-[var(--text-ink)] hover:text-[var(--brand-text)] min-w-0 truncate text-left flex-1"
                 >
-                  <Eye className="w-3 h-3" aria-hidden="true" />
-                  {t('preview.action.preview')}
+                  <FileText className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
+                  <span className="truncate">{att.name}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => downloadTextFile(att.name, att.content)}
-                  aria-label={t('preview.action.download')}
-                  title={t('preview.action.download')}
-                  className="p-1 rounded-md text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
+                <div className="inline-flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-mono text-[var(--text-ink-3)]">{att.size}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPreview({
+                        kind: 'inlineText',
+                        fileName: att.name,
+                        content: att.content,
+                        subtitle: att.size,
+                        onDownload: () => downloadTextFile(att.name, att.content),
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold"
+                  >
+                    <Eye className="w-3 h-3" aria-hidden="true" />
+                    {t('preview.action.preview')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadTextFile(att.name, att.content)}
+                    aria-label={t('preview.action.download')}
+                    title={t('preview.action.download')}
+                    className="p-1 rounded-md text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   const renderRubricBody = () => (
     <div className="space-y-3">
@@ -1135,31 +1204,33 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   return (
     <div
       className={`${
-        isInteractive ? 'max-w-4xl' : 'max-w-6xl'
+        isLecturerView || !isInteractive ? 'max-w-6xl' : 'max-w-4xl'
       } mx-auto px-4 sm:px-8 py-6 space-y-6`}
     >
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <BackButton
-          fallback={
-            authUser
-              ? { view: 'course', courseId: course.id, tab: 'tugas' }
-              : { view: 'login' }
-          }
-          variant="link"
-          label={authUser ? undefined : t('assignmentDetail.signInLaras')}
-        />
+      {/* Top Bar (shown for students and unauthenticated token guests; lecturers use BreadcrumbBar above) */}
+      {!isLecturerView && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <BackButton
+            fallback={
+              authUser
+                ? { view: 'course', courseId: course.id, tab: 'tugas' }
+                : { view: 'login' }
+            }
+            variant="link"
+            label={authUser ? undefined : t('assignmentDetail.signInLaras')}
+          />
 
-        {viaToken && (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25">
-            <Link2 className="w-3.5 h-3.5" />
-            {t('assignmentDetail.viaToken')}
-          </span>
-        )}
-      </div>
+          {viaToken && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25">
+              <Link2 className="w-3.5 h-3.5" />
+              {t('assignmentDetail.viaToken')}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Lecturer Draft Banner */}
-      {role === 'dosen' && authUser && !assignment.published && (
+      {isLecturerView && !assignment.published && (
         <section
           role="status"
           className="bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
@@ -1174,21 +1245,6 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                navigate({
-                  view: 'builder',
-                  courseId: course.id,
-                  targetType: 'assignment',
-                  targetId: assignment.id,
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
-            >
-              <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-              {t('assignmentDetail.visualBuilder')}
-            </button>
             <button
               type="button"
               disabled={publishingDraft}
@@ -1239,7 +1295,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               <Play className="w-3.5 h-3.5" aria-hidden="true" />
               {t('builder.assignment.publishBtn')}
             </button>
-            {submissions.filter((s) => s.assignmentId === assignment.id).length === 0 && (
+            {submissionCount === 0 && (
               <button
                 type="button"
                 onClick={() => setConfirmDeleteDraftOpen(true)}
@@ -1254,74 +1310,70 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       )}
 
       {/* Header Card */}
-      <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-mono text-[var(--text-ink-3)] uppercase">
-              {course.code} · {assignment.category}
-            </span>
-            {role === 'dosen' && !assignment.published ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
-                {t('courseAsg.draftBadge')}
+      {isLecturerView ? (
+        <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-mono text-[var(--text-ink-3)] uppercase">
+                {course.code} · {categoryLabel}
               </span>
-            ) : (
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusPillClasses(
-                  status.tone
-                )}`}
-              >
-                {status.label}
-              </span>
-            )}
-          </div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight">
-            {assignment.title}
-          </h1>
-          <p className="text-xs text-[var(--text-ink-3)] tabular-nums flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5" />
-              {t('assignmentDetail.due', {
-                date: formatDueLabel(assignment.dueDate, assignment.dueTime),
-              })}
-            </span>
-            <span>{t('assignmentDetail.points', { points: assignment.points })}</span>
-            <span>
-              {t('assignmentDetail.revisions', {
-                used: revisionsUsed,
-                max: assignment.allowedAttempts,
-              })}
-            </span>
-          </p>
-        </div>
+              {assignment.published ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)]"
+                    aria-hidden="true"
+                  />
+                  {t('assignmentDetail.lecturer.publishedBadge')}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]"
+                    aria-hidden="true"
+                  />
+                  {t('courseAsg.draftBadge')}
+                </span>
+              )}
+              {viaToken && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25">
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                  {t('assignmentDetail.viaToken')}
+                </span>
+              )}
+            </div>
 
-        {role === 'dosen' && authUser && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {supportsBatchPreGrade(assignment) && (
-              <button
-                type="button"
-                onClick={() => setBatchPreGradeOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap transition-colors"
-              >
-                <Sparkles className="w-4 h-4 text-[var(--brand-action)]" />
-                {t('batchPreGrade.action')}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                navigate({
-                  view: 'builder',
-                  courseId: course.id,
-                  targetType: 'assignment',
-                  targetId: assignment.id,
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap transition-colors"
-            >
-              <LayoutGrid className="w-4 h-4" />
-              {t('assignmentDetail.visualBuilder')}
-            </button>
+            <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight break-words">
+              {assignment.title}
+            </h1>
+
+            <div className="text-xs text-[var(--text-ink-3)] tabular-nums flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                {t('assignmentDetail.due', {
+                  date: formatDueLabel(assignment.dueDate, assignment.dueTime),
+                })}
+              </span>
+              <span>{t('assignmentDetail.points', { points: assignment.points })}</span>
+              <span>
+                {t(
+                  assignment.allowedAttempts === 1
+                    ? 'courseAsg.attemptsAllowed_one'
+                    : 'courseAsg.attemptsAllowed_other',
+                  { count: assignment.allowedAttempts }
+                )}
+              </span>
+              <span>
+                {t('assignmentDetail.lecturer.submittedCount', { count: submissionCount })}
+              </span>
+              {queueCount > 0 && (
+                <span className="font-medium text-[var(--brand-text)]">
+                  {t('assignmentDetail.lecturer.toGradeCount', { count: queueCount })}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-3.5 border-t border-[var(--border-subtle)] flex items-center gap-2">
             <button
               type="button"
               onClick={() =>
@@ -1332,33 +1384,105 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   assignmentId: assignment.id,
                 })
               }
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap transition-colors"
             >
-              <ClipboardCheck className="w-4 h-4" />
-              {t('assignmentDetail.openGradingQueue')}
+              <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('assignmentDetail.openGradingQueue')}</span>
+              {queueCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] leading-none font-mono-tabular bg-white/20 text-white">
+                  {queueCount}
+                </span>
+              )}
             </button>
-            <AssignmentActionsMenu
-              assignment={assignment}
-              submissionCount={submissions.filter((s) => s.assignmentId === assignment.id).length}
-              variant="header"
-              onDeleted={() => navigate({ view: 'course', courseId: course.id, tab: 'tugas' })}
-            />
-          </div>
-        )}
-      </header>
 
-      {/* Lecturer Tabs: Overview | Grading Context Matrix */}
-      {role === 'dosen' && authUser && (
+            <button
+              type="button"
+              onClick={() =>
+                navigate({
+                  view: 'builder',
+                  courseId: course.id,
+                  targetType: 'assignment',
+                  targetId: assignment.id,
+                })
+              }
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap transition-colors"
+            >
+              <LayoutGrid className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+              <span>{t('assignmentDetail.visualBuilder')}</span>
+            </button>
+
+            <div className="sm:ml-auto shrink-0">
+              <AssignmentActionsMenu
+                assignment={assignment}
+                submissionCount={submissionCount}
+                variant="header"
+                onDeleted={() => navigate({ view: 'course', courseId: course.id, tab: 'tugas' })}
+                onOpenBuilder={() =>
+                  navigate({
+                    view: 'builder',
+                    courseId: course.id,
+                    targetType: 'assignment',
+                    targetId: assignment.id,
+                  })
+                }
+                onPreGradeWithAi={
+                  supportsBatchPreGrade(assignment)
+                    ? () => setBatchPreGradeOpen(true)
+                    : undefined
+                }
+              />
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-mono text-[var(--text-ink-3)] uppercase">
+                {course.code} · {categoryLabel}
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusPillClasses(
+                  status.tone
+                )}`}
+              >
+                {status.label}
+              </span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight break-words">
+              {assignment.title}
+            </h1>
+            <p className="text-xs text-[var(--text-ink-3)] tabular-nums flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" />
+                {t('assignmentDetail.due', {
+                  date: formatDueLabel(assignment.dueDate, assignment.dueTime),
+                })}
+              </span>
+              <span>{t('assignmentDetail.points', { points: assignment.points })}</span>
+              <span>
+                {t('assignmentDetail.revisions', {
+                  used: revisionsUsed,
+                  max: assignment.allowedAttempts,
+                })}
+              </span>
+            </p>
+          </div>
+        </header>
+      )}
+
+      {/* Lecturer Tabs: Overview | Student preview | Grading Context Matrix */}
+      {isLecturerView && (
         <div
           role="tablist"
-          className="flex items-center gap-1 border-b border-[var(--border-subtle)]"
+          className="flex items-center gap-1 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'overview'}
             onClick={() => setActiveTab('overview')}
-            className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
+            className={`px-4 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
               activeTab === 'overview'
                 ? 'border-[var(--brand-action)] text-[var(--text-ink)]'
                 : 'border-transparent text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
@@ -1369,23 +1493,388 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'student_preview'}
+            onClick={() => setActiveTab('student_preview')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
+              activeTab === 'student_preview'
+                ? 'border-[var(--brand-action)] text-[var(--text-ink)]'
+                : 'border-transparent text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('assignmentDetail.lecturer.studentPreviewTab')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'context_matrix'}
             onClick={() => setActiveTab('context_matrix')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
               activeTab === 'context_matrix'
                 ? 'border-[var(--brand-action)] text-[var(--text-ink)]'
                 : 'border-transparent text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
             }`}
           >
-            <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+            <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t('contextMatrix.tabLabel')}</span>
           </button>
         </div>
       )}
 
-      {/* GRADING CONTEXT MATRIX TAB (LECTURERS ONLY) */}
-      {role === 'dosen' && authUser && activeTab === 'context_matrix' ? (
+      {/* LECTURER TAB PANELS vs STUDENT / GUEST VIEW */}
+      {isLecturerView && activeTab === 'context_matrix' ? (
         <GradingContextMatrixEditor course={course} assignment={assignment} />
+      ) : isLecturerView && activeTab === 'overview' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Brief (shown once) + compact link to interactive blocks preview */}
+          <div className="lg:col-span-7 space-y-5">
+            {renderBriefSection({ allowElementFallback: true, showEmptyPlaceholder: true })}
+
+            {isInteractive && (
+              <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-semibold text-[var(--text-ink)]">
+                    {t('assignmentDetail.blocksTitle')}
+                  </p>
+                  <p className="text-xs text-[var(--text-ink-3)] tabular-nums">
+                    {requiredEntries.length > 0
+                      ? t(
+                          requiredEntries.length === 1
+                            ? 'assignmentDetail.lecturer.questionsCount_one'
+                            : 'assignmentDetail.lecturer.questionsCount_other',
+                          { count: requiredEntries.length }
+                        )
+                      : t('assignmentDetail.blocks', {
+                          count: visibleInteractiveElements.length,
+                        })}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('student_preview')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:opacity-90 whitespace-nowrap transition-opacity"
+                >
+                  <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('assignmentDetail.lecturer.openStudentPreview')}</span>
+                </button>
+              </section>
+            )}
+          </div>
+
+          {/* Right: Visible Grading Rubric alongside on desktop, stacked on mobile */}
+          <div className="lg:col-span-5 space-y-5">
+            <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                  {t('assignmentDetail.rubricTitle')}
+                </h2>
+                <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums shrink-0">
+                  {t('assignmentDetail.ptsTotal', { points: assignment.points })}
+                </span>
+              </div>
+              {assignment.rubric.length > 0 ? (
+                renderRubricBody()
+              ) : (
+                <p className="text-sm text-[var(--text-ink-3)]">
+                  {t('assignmentDetail.lecturer.noRubric')}
+                </p>
+              )}
+            </section>
+          </div>
+        </div>
+      ) : isLecturerView && activeTab === 'student_preview' ? (
+        <div className="space-y-6">
+          <section
+            role="status"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Eye className="w-4 h-4 text-[var(--brand-text)] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--text-ink)]">
+                  {t('assignmentDetail.lecturer.previewBannerTitle')}
+                </p>
+                <p className="text-xs text-[var(--text-ink-2)]">
+                  {t('assignmentDetail.lecturer.previewBannerDesc')}
+                </p>
+              </div>
+            </div>
+            {hasPreviewInput && (
+              <button
+                type="button"
+                onClick={resetLecturerPreview}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] shrink-0 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('assignmentDetail.lecturer.resetPreview')}
+              </button>
+            )}
+          </section>
+
+          {isInteractive ? (
+            <div className="max-w-4xl space-y-6">
+              {renderBriefSection()}
+
+              {(() => {
+                const hasMultiPart =
+                  Array.isArray(assignment.activities) && assignment.activities.length > 0;
+                const sections = hasMultiPart
+                  ? groupIntoActivities(visibleInteractiveElements, assignment.activities, {
+                      legacy: 'single',
+                    }).filter((sec) => sec.elements.length > 0)
+                  : [];
+
+                if (hasMultiPart && sections.length > 0) {
+                  return (
+                    <section className="space-y-5">
+                      {sections.map((section, secIdx) => (
+                        <div key={section.id} className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="w-6 h-6 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-bold font-mono-tabular flex items-center justify-center shrink-0">
+                                {secIdx + 1}
+                              </span>
+                              <h2 className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                                {section.title || t('builder.activity.label', { n: secIdx + 1 })}
+                              </h2>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                              <span>
+                                {t('assignmentDetail.blocks', { count: section.elements.length })}
+                              </span>
+                              {section.points > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-[var(--brand-text)] font-semibold">
+                                    {t('activity.pointsShort', { count: section.points })}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <VisualBlocksRenderer
+                            elements={section.elements}
+                            answers={previewAnswers}
+                            onAnswerChange={(elId, val) =>
+                              setPreviewAnswers((prev) => ({ ...prev, [elId]: val }))
+                            }
+                            readOnly={false}
+                            showResults={false}
+                            previewMode
+                            questionMetaById={previewQuestionMetaById}
+                          />
+                        </div>
+                      ))}
+                    </section>
+                  );
+                }
+
+                return (
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                        {t('assignmentDetail.blocksTitle')}
+                      </h2>
+                      <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                        {t('assignmentDetail.blocks', {
+                          count: visibleInteractiveElements.length,
+                        })}
+                      </span>
+                    </div>
+                    <VisualBlocksRenderer
+                      elements={visibleInteractiveElements}
+                      answers={previewAnswers}
+                      onAnswerChange={(elId, val) =>
+                        setPreviewAnswers((prev) => ({ ...prev, [elId]: val }))
+                      }
+                      readOnly={false}
+                      showResults={false}
+                      previewMode
+                      questionMetaById={previewQuestionMetaById}
+                    />
+                  </section>
+                );
+              })()}
+
+              {assignment.rubric.length > 0 && (
+                <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    aria-expanded={previewRubricOpen}
+                    onClick={() => setPreviewRubricOpen((prev) => !prev)}
+                    className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)]/60 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                        {t('assignmentDetail.rubricTitle')}
+                      </h2>
+                      <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
+                        {t('assignmentDetail.ptsTotal', { points: assignment.points })}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] shrink-0">
+                      {t('assignmentDetail.interactive.rubricToggle')}
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${previewRubricOpen ? 'rotate-180' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </button>
+                  <AnimatedAccordion open={previewRubricOpen}>
+                    <div className="px-5 pb-5 pt-1 border-t border-[var(--border-subtle)]/70">
+                      {renderRubricBody()}
+                    </div>
+                  </AnimatedAccordion>
+                </section>
+              )}
+
+              <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                    {t('assignmentDetail.interactive.submitCardTitle')}
+                  </h2>
+                  <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
+                    {t(
+                      assignment.allowedAttempts === 1
+                        ? 'courseAsg.attemptsAllowed_one'
+                        : 'courseAsg.attemptsAllowed_other',
+                      { count: assignment.allowedAttempts }
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled
+                  className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white opacity-45 cursor-not-allowed"
+                >
+                  {t('assignmentDetail.lecturer.previewSubmitDisabled')}
+                </button>
+              </section>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 space-y-5">
+                {renderBriefSection({ showEmptyPlaceholder: true })}
+
+                <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                      {t('assignmentDetail.rubricTitle')}
+                    </h2>
+                    <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
+                      {t('assignmentDetail.ptsTotal', { points: assignment.points })}
+                    </span>
+                  </div>
+                  {assignment.rubric.length > 0 ? (
+                    renderRubricBody()
+                  ) : (
+                    <p className="text-sm text-[var(--text-ink-3)]">
+                      {t('assignmentDetail.lecturer.noRubric')}
+                    </p>
+                  )}
+                </section>
+              </div>
+
+              <div className="lg:col-span-5">
+                <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                      {t('assignmentDetail.lecturer.responsePreviewTitle')}
+                    </h2>
+                    <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
+                      {t(
+                        assignment.allowedAttempts === 1
+                          ? 'courseAsg.attemptsAllowed_one'
+                          : 'courseAsg.attemptsAllowed_other',
+                        { count: assignment.allowedAttempts }
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[var(--bg-surface-3)]">
+                    {(
+                      [
+                        { id: 'typed', labelKey: 'assignmentDetail.tab.typed' },
+                        { id: 'file', labelKey: 'assignmentDetail.tab.file' },
+                        { id: 'audio', labelKey: 'assignmentDetail.tab.audio' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPreviewPlainMode(m.id)}
+                        className={`relative py-1.5 rounded-md text-xs font-medium transition-colors ${
+                          previewPlainMode === m.id
+                            ? 'text-[var(--text-ink)]'
+                            : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                        }`}
+                      >
+                        {previewPlainMode === m.id && (
+                          <SlidingTabIndicator
+                            layoutId="lecturer-preview-submit-mode"
+                            className="rounded-md bg-[var(--bg-surface)] shadow-xs"
+                          />
+                        )}
+                        <span className="relative z-10">{t(m.labelKey)}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {previewPlainMode === 'typed' && (
+                    <textarea
+                      rows={6}
+                      value={previewPlainText}
+                      onChange={(e) => setPreviewPlainText(e.target.value)}
+                      placeholder={t('assignmentDetail.responsePlaceholder')}
+                      className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                    />
+                  )}
+
+                  {previewPlainMode === 'file' && (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink-2)]">
+                        <Upload className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />
+                        <span className="text-center break-all">
+                          {t('assignmentDetail.choosePlaceholder')}
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={previewPlainText}
+                        onChange={(e) => setPreviewPlainText(e.target.value)}
+                        placeholder={t('assignmentDetail.notePlaceholder')}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
+                      />
+                    </div>
+                  )}
+
+                  {previewPlainMode === 'audio' && (
+                    <div className="p-5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-center space-y-3">
+                      <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
+                        00:00
+                      </p>
+                      <span className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)]/60 text-white cursor-not-allowed">
+                        <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('assignmentDetail.startRecording')}
+                      </span>
+                      <p className="text-[11px] text-[var(--text-ink-3)]">
+                        {t('assignmentDetail.recordHint')}
+                      </p>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white opacity-45 cursor-not-allowed"
+                  >
+                    {t('assignmentDetail.lecturer.previewSubmitDisabled')}
+                  </button>
+                </section>
+              </div>
+            </div>
+          )}
+        </div>
       ) : isInteractive ? (
         <div className="space-y-6">
           {renderRevisionBanner()}
@@ -1550,9 +2039,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             const hasMultiPart =
               Array.isArray(assignment.activities) && assignment.activities.length > 0;
             const sections = hasMultiPart
-              ? groupIntoActivities(assignment.elements ?? [], assignment.activities, {
+              ? groupIntoActivities(visibleInteractiveElements, assignment.activities, {
                   legacy: 'single',
-                })
+                }).filter((sec) => sec.elements.length > 0)
               : [];
 
             if (hasMultiPart && sections.length > 0) {
@@ -1668,11 +2157,11 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     {t('assignmentDetail.blocksTitle')}
                   </h2>
                   <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                    {t('assignmentDetail.blocks', { count: assignment.elements?.length ?? 0 })}
+                    {t('assignmentDetail.blocks', { count: visibleInteractiveElements.length })}
                   </span>
                 </div>
                 <VisualBlocksRenderer
-                  elements={assignment.elements ?? []}
+                  elements={visibleInteractiveElements}
                   answers={elementAnswers}
                   onAnswerChange={handleInteractiveAnswerChange}
                   readOnly={!isInteractiveEditable}

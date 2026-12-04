@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { EyeOff, MoreVertical, Play, Trash2 } from 'lucide-react';
+import { EyeOff, LayoutGrid, MoreVertical, Play, Sparkles, Trash2 } from 'lucide-react';
 import type { Assignment } from '../../types/lms';
 import { useLMS } from '../../context/LMSContext';
 import { useT } from '../../i18n';
@@ -15,6 +15,10 @@ export interface AssignmentActionsMenuProps {
   submissionCount: number;
   variant?: 'header' | 'row';
   onDeleted?: () => void;
+  /** Optional Visual Builder action; shown inside overflow on mobile (`sm:hidden`) when provided. */
+  onOpenBuilder?: () => void;
+  /** Optional AI Batch Pre-Grade action; shown inside overflow when provided. */
+  onPreGradeWithAi?: () => void;
 }
 
 export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
@@ -22,6 +26,8 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
   submissionCount,
   variant = 'row',
   onDeleted,
+  onOpenBuilder,
+  onPreGradeWithAi,
 }) => {
   const { updateAssignmentElements, deleteAssignment, navigate, pushToast } = useLMS();
   const t = useT();
@@ -40,8 +46,9 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
   const openMenu = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const menuWidth = 236;
-    const estimatedHeight = 140;
+    const menuWidth = 244;
+    const extraItems = (onOpenBuilder ? 1 : 0) + (onPreGradeWithAi ? 1 : 0);
+    const estimatedHeight = 148 + extraItems * 54;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const openUp = rect.bottom + estimatedHeight > window.innerHeight && rect.top > estimatedHeight;
     const top = openUp
@@ -196,8 +203,62 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
             role="menu"
             style={{ top: coords.top, left: coords.left }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 w-[236px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xl"
+            className="fixed z-50 w-[244px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xl"
           >
+            {onOpenBuilder && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenBuilder();
+                }}
+                className="sm:hidden w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45"
+              >
+                <LayoutGrid className="w-4 h-4 text-[var(--brand-text)] shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold leading-tight">
+                    {t('assignmentDetail.visualBuilder')}
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-ink-3)] mt-0.5 leading-snug">
+                    {t('assignmentActions.builderSub')}
+                  </span>
+                </span>
+              </button>
+            )}
+
+            {onPreGradeWithAi && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  onPreGradeWithAi();
+                }}
+                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45"
+              >
+                <Sparkles className="w-4 h-4 text-[var(--brand-action)] shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold leading-tight">
+                    {t('batchPreGrade.action')}
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-ink-3)] mt-0.5 leading-snug">
+                    {t('assignmentActions.preGradeSub')}
+                  </span>
+                </span>
+              </button>
+            )}
+
+            {(onOpenBuilder || onPreGradeWithAi) && (
+              <div
+                className={`my-1 border-t border-[var(--border-subtle)] ${
+                  onOpenBuilder && !onPreGradeWithAi ? 'sm:hidden' : ''
+                }`}
+              />
+            )}
+
             {assignment.published ? (
               <button
                 type="button"
