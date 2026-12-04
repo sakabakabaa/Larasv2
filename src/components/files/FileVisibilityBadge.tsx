@@ -63,7 +63,7 @@ export const FileVisibilityBadge: React.FC<FileVisibilityBadgeProps> = ({
     ? 'bg-[var(--brand-tint-soft)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
     : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-ink-2)]';
 
-  const baseClass = `inline-flex items-center gap-1 rounded-md border font-medium leading-tight max-w-[180px] ${
+  const baseClass = `inline-flex items-center gap-1 rounded-md border font-medium leading-tight max-w-[min(180px,100%)] ${
     compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
   } ${toneClass} ${onClick ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`;
 

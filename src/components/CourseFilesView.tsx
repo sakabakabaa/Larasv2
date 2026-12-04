@@ -1277,6 +1277,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         closePanelLabel={t('workspace.closePanel')}
         toolbar={
           <WorkspaceToolbar
+            density="dense"
             leading={
               <>
                 <PanelToggle
@@ -1311,7 +1312,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </button>
                 </div>
 
-                <ToolbarTitle as="h1" className="max-w-[180px] sm:max-w-[240px]">
+                <ToolbarTitle as="h1" className="max-w-[160px] xl:max-w-[210px]">
                   {locationTitle}
                 </ToolbarTitle>
               </>
@@ -1328,21 +1329,21 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     label: t('files.view.icons'),
                     title: t('files.view.title', { label: t('files.view.icons') }),
                     icon: <LayoutGrid className="w-3.5 h-3.5" />,
-                    iconOnlyBelow: 'sm',
+                    iconOnlyBelow: 'always',
                   },
                   {
                     id: 'list',
                     label: t('files.view.list'),
                     title: t('files.view.title', { label: t('files.view.list') }),
                     icon: <List className="w-3.5 h-3.5" />,
-                    iconOnlyBelow: 'sm',
+                    iconOnlyBelow: 'always',
                   },
                   {
                     id: 'columns',
                     label: t('files.view.columns'),
                     title: t('files.view.title', { label: t('files.view.columns') }),
                     icon: <Columns3 className="w-3.5 h-3.5" />,
-                    iconOnlyBelow: 'sm',
+                    iconOnlyBelow: 'always',
                   },
                 ]}
               />
@@ -1354,7 +1355,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   onChange={setSearchQuery}
                   placeholder={t('files.search.placeholder')}
                   clearLabel={t('files.search.clear')}
-                  className="w-36 shrink-0 xl:w-40 2xl:w-44"
+                  className="w-32 shrink-0 xl:w-36 2xl:w-40"
                 />
 
                 {isLecturer && location.kind !== 'trash' && (
@@ -1942,11 +1943,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               /* VIEW 3: LIST VIEW (High-Density Sortable Table)       */
               /* ===================================================== */
               <div className="flex-1 overflow-auto">
-                <table className="w-full text-left text-xs border-collapse [&_td:not(:first-child)]:whitespace-nowrap [&_th:not(:first-child)]:whitespace-nowrap [&_td:not(:first-child)]:px-1.5 [&_th:not(:first-child)]:px-1.5">
+                <table className="w-full table-fixed text-left text-xs border-collapse [&_td:not(:first-child)]:whitespace-nowrap [&_th:not(:first-child)]:whitespace-nowrap">
                   <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
                     <tr>
                       {isLecturer && location.kind !== 'trash' && (
-                        <th className="py-2 pl-3 pr-1 w-7">
+                        <th className="py-2 pl-3 pr-1 w-8">
                           <input
                             type="checkbox"
                             aria-label={t('files.bulk.selectAll')}
@@ -1980,19 +1981,21 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           {sortKey === 'name' && <ArrowDownAZ className="w-3 h-3 text-[var(--brand-text)]" />}
                         </button>
                       </th>
-                      <th className="py-2 px-2 font-medium hidden 2xl:table-cell">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleSortClick('kind');
-                          }}
-                          className="hover:text-[var(--text-ink)]"
-                        >
-                          {t('files.col.kind')}
-                        </button>
-                      </th>
-                      <th className="py-2 px-2 font-medium text-right">
+                      {!(leftPanel.isOpen && rightPanel.isOpen) && (
+                        <th className="py-2 px-2 font-medium hidden 2xl:table-cell w-[84px]">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSortClick('kind');
+                            }}
+                            className="hover:text-[var(--text-ink)]"
+                          >
+                            {t('files.col.kind')}
+                          </button>
+                        </th>
+                      )}
+                      <th className="py-2 px-2 font-medium text-right w-[76px]">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2004,7 +2007,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           {t('files.col.size')}
                         </button>
                       </th>
-                      <th className="py-2 px-2 font-medium hidden lg:table-cell">
+                      <th className="py-2 px-2 font-medium hidden lg:table-cell w-[96px]">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2017,12 +2020,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         </button>
                       </th>
                       {isLecturer && location.kind !== 'trash' && (
-                        <th className="py-2 px-2 font-medium">{t('files.visibility.label')}</th>
+                        <th className="py-2 px-2 font-medium w-[152px]">{t('files.visibility.label')}</th>
                       )}
-                      {isLecturer && (
-                        <th className="py-2 px-2 font-medium hidden xl:table-cell">{t('files.location.aiContext')}</th>
+                      {isLecturer && !(leftPanel.isOpen && rightPanel.isOpen) && (
+                        <th className="py-2 px-2 font-medium hidden xl:table-cell w-[88px]">{t('files.location.aiContext')}</th>
                       )}
-                      <th className="py-2 pr-3 pl-1 w-8" />
+                      <th className="py-2 pr-3 pl-1 w-9" />
                     </tr>
                   </thead>
                   <tbody>
@@ -2099,13 +2102,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               )}
                             </div>
                           </td>
-                          <td
-                            className={`py-2 px-2 hidden 2xl:table-cell ${
-                              isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
-                            }`}
-                          >
-                            {t('files.kind.folder')}
-                          </td>
+                          {!(leftPanel.isOpen && rightPanel.isOpen) && (
+                            <td
+                              className={`py-2 px-2 hidden 2xl:table-cell ${
+                                isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              {t('files.kind.folder')}
+                            </td>
+                          )}
                           <td
                             className={`py-2 px-2 text-right font-mono tabular-nums ${
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
@@ -2129,7 +2134,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               -
                             </td>
                           )}
-                          {isLecturer && (
+                          {isLecturer && !(leftPanel.isOpen && rightPanel.isOpen) && (
                             <td
                               className={`py-2 px-2 hidden xl:table-cell ${
                                 isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
@@ -2266,13 +2271,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               </div>
                             </div>
                           </td>
-                          <td
-                            className={`py-2 px-2 hidden 2xl:table-cell uppercase font-mono text-[11px] ${
-                              isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
-                            }`}
-                          >
-                            {t(FILE_KIND_LABEL_KEYS[file.kind])}
-                          </td>
+                          {!(leftPanel.isOpen && rightPanel.isOpen) && (
+                            <td
+                              className={`py-2 px-2 hidden 2xl:table-cell uppercase font-mono text-[11px] ${
+                                isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              {t(FILE_KIND_LABEL_KEYS[file.kind])}
+                            </td>
+                          )}
                           <td
                             className={`py-2 px-2 text-right font-mono tabular-nums ${
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-2)]'
@@ -2290,6 +2297,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           {isLecturer && location.kind !== 'trash' && (
                             <td className="py-2 px-2">
                               <FileVisibilityBadge
+                                compact
                                 selected={isSelected}
                                 visibility={file.visibility}
                                 visibleSectionIds={file.visibleSectionIds}
@@ -2300,7 +2308,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               />
                             </td>
                           )}
-                          {isLecturer && (
+                          {isLecturer && !(leftPanel.isOpen && rightPanel.isOpen) && (
                             <td className="py-2 px-2 hidden xl:table-cell">
                               <span
                                 className={`text-xs font-medium ${
