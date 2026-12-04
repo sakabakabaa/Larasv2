@@ -599,6 +599,8 @@ export type FileTagColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'pur
 
 export type CourseFileKind = 'pdf' | 'doc' | 'slides' | 'dataset' | 'image' | 'audio';
 
+export type CourseFileVisibility = 'all' | 'sections' | 'lecturer_only';
+
 export interface CourseFolder {
   id: string;
   courseId: string;
@@ -623,15 +625,40 @@ export interface CourseFile {
   name: string;
   kind: CourseFileKind;
   size: string;
+  sizeBytes?: number;
+  mimeType?: string;
   uploadedAt: string;
-  extractedText: string;
-  attachedToAI: boolean;
+  /** Lecturer-only fields (omitted from student responses). */
+  uploadedById?: string | null;
+  uploadedByName?: string | null;
+  visibility?: CourseFileVisibility;
+  visibleSectionIds?: string[];
+  extractedText?: string;
+  attachedToAI?: boolean;
   aiSuggestions?: string;
   starred?: boolean;
   tags?: FileTagColor[];
   trashed?: boolean;
   deletedAt?: string | null;
-  versions: FileVersion[];
+  versions?: FileVersion[];
+  /** Student-safe version summary fields. */
+  versionCount?: number;
+  latestVersionLabel?: string | null;
+}
+
+export interface StudentCourseFile {
+  id: string;
+  courseId: string;
+  folderId: string | null;
+  name: string;
+  kind: CourseFileKind;
+  size: string;
+  sizeBytes: number;
+  mimeType: string;
+  uploadedAt: string;
+  starred: boolean;
+  versionCount: number;
+  latestVersionLabel: string | null;
 }
 
 export interface CourseFolderSnapshotEntry {
@@ -643,6 +670,10 @@ export interface CourseFolderSnapshotEntry {
   mimeType?: string;
   storagePath?: string | null;
   checksumSha256?: string | null;
+  uploadedById?: string | null;
+  uploadedByName?: string | null;
+  visibility?: CourseFileVisibility;
+  visibleSectionIds?: string[];
   extractedText: string;
   versions: FileVersion[];
   tags: FileTagColor[];

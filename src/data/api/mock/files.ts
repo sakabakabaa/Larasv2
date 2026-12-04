@@ -1,33 +1,111 @@
-import { CourseFile, CourseFolder, CourseFolderSnapshot, FileTagColor } from '../../../types/lms';
+import {
+  CourseFile,
+  CourseFileVisibility,
+  CourseFolder,
+  CourseFolderSnapshot,
+  FileTagColor,
+  StudentCourseFile,
+} from '../../../types/lms';
 import {
   buildMinimalPdfBytes,
   classifyPreviewFile,
   resolveSafeInlineMimeType,
 } from '../../../shared/filePreview';
+import {
+  canStudentSeeFile,
+  collectCourseFileUsageReferences,
+  isValidCourseFileVisibility,
+} from '../../../shared/fileVisibility';
 import { ApiError, FilesApi, paginateArray } from '../types';
 import { decodeBase64ToBytes, getMockBinary, storeMockBinary } from './binaryStore';
 import { MockStore } from './state';
 
+export function stripMockFileForStudent(file: CourseFile): StudentCourseFile {
+  const versions = file.versions ?? [];
+  return {
+    id: file.id,
+    courseId: file.courseId,
+    folderId: file.folderId,
+    name: file.name,
+    kind: file.kind,
+    size: file.size,
+    sizeBytes: file.sizeBytes ?? 0,
+    mimeType: file.mimeType ?? 'application/octet-stream',
+    uploadedAt: file.uploadedAt,
+    starred: Boolean(file.starred),
+    versionCount: file.versionCount ?? versions.length,
+    latestVersionLabel: file.latestVersionLabel ?? versions[0]?.label ?? null,
+  };
+}
+
+export function getMockStudentSectionId(store: MockStore, courseId: string): string | null {
+  const userId = store.currentUser?.id;
+  if (!userId) return null;
+  return store.workspace.studentSections?.[courseId]?.[userId]?.sectionId ?? null;
+}
+
 export function createMockFilesApi(store: MockStore): FilesApi {
   const mockSnapshots: CourseFolderSnapshot[] = [];
+
+  const listMockFileIdsInFolder = (
+    courseId: string,
+    folderId: string | null,
+    includeSubfolders: boolean
+  ): string[] => {
+    if (!includeSubfolders) {
+      return store.workspace.files
+        .filter((f) => f.courseId === courseId && f.folderId === folderId && !f.trashed)
+        .map((f) => f.id);
+    }
+    if (folderId === null) {
+      return store.workspace.files
+        .filter((f) => f.courseId === courseId && !f.trashed)
+        .map((f) => f.id);
+    }
+    const targetFolders = new Set<string>([folderId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const fld of store.workspace.folders) {
+        if (fld.courseId === courseId && fld.parentId && targetFolders.has(fld.parentId) && !targetFolders.has(fld.id)) {
+          targetFolders.add(fld.id);
+          changed = true;
+        }
+      }
+    }
+    return store.workspace.files
+      .filter((f) => f.courseId === courseId && !f.trashed && f.folderId && targetFolders.has(f.folderId))
+      .map((f) => f.id);
+  };
+
   return {
     list(params) {
       return store.runQuery(() => {
-        const items = store.workspace.files.filter((f) => {
-          if (params?.courseId && f.courseId !== params.courseId) return false;
-          if (params?.folderId !== undefined && f.folderId !== params.folderId) return false;
-          if (params?.trashed !== undefined && Boolean(f.trashed) !== params.trashed) return false;
-          return true;
-        });
+        const isStudent = store.currentUser?.role === 'mahasiswa';
+        const items = store.workspace.files
+          .filter((f) => {
+            if (params?.courseId && f.courseId !== params.courseId) return false;
+            if (params?.folderId !== undefined && f.folderId !== params.folderId) return false;
+            if (isStudent) {
+              if (f.trashed) return false;
+              const sectionId = getMockStudentSectionId(store, f.courseId);
+              return canStudentSeeFile(store.currentUser!, sectionId, f);
+            }
+            if (params?.trashed !== undefined && Boolean(f.trashed) !== params.trashed) return false;
+            return true;
+          })
+          .map((f) => (isStudent ? stripMockFileForStudent(f) : f));
         return paginateArray(items, params);
       });
     },
     upload(courseId, payload, requestId) {
       return store.runMutation('files.upload', requestId, () => {
         const fileId = `file-${Date.now().toString(36)}`;
+        let sizeBytes = 0;
         if (payload.contentBase64) {
           const decoded = decodeBase64ToBytes(payload.contentBase64);
           if (decoded) {
+            sizeBytes = decoded.byteLength;
             storeMockBinary(`file:${fileId}`, {
               bytes: decoded,
               mimeType: payload.mimeType || 'application/octet-stream',
@@ -35,6 +113,14 @@ export function createMockFilesApi(store: MockStore): FilesApi {
             });
           }
         }
+        const visibility: CourseFileVisibility = isValidCourseFileVisibility(payload.visibility)
+          ? payload.visibility
+          : 'lecturer_only';
+        const visibleSectionIds =
+          visibility === 'sections' && Array.isArray(payload.visibleSectionIds)
+            ? Array.from(new Set(payload.visibleSectionIds.filter(Boolean)))
+            : [];
+
         const file: CourseFile = {
           id: fileId,
           courseId,
@@ -42,9 +128,17 @@ export function createMockFilesApi(store: MockStore): FilesApi {
           name: payload.name,
           kind: payload.kind,
           size: payload.size,
+          sizeBytes,
+          mimeType: payload.mimeType || 'text/plain',
           uploadedAt: 'Just now',
+          uploadedById: store.currentUser?.id ?? null,
+          uploadedByName: store.currentUser?.name ?? null,
+          visibility,
+          visibleSectionIds,
           extractedText: payload.extractedText,
-          attachedToAI: false,
+          attachedToAI: true,
+          versionCount: 1,
+          latestVersionLabel: 'Initial upload',
           versions: [
             {
               id: `fv-${Date.now().toString(36)}`,
@@ -62,7 +156,15 @@ export function createMockFilesApi(store: MockStore): FilesApi {
     getDownloadUrl(fileId) {
       return store.runQuery(() => {
         const file = store.workspace.files.find((f) => f.id === fileId);
-        if (!file) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+        if (!file || file.trashed) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+        }
+        if (store.currentUser?.role === 'mahasiswa') {
+          const sectionId = getMockStudentSectionId(store, file.courseId);
+          if (!canStudentSeeFile(store.currentUser, sectionId, file)) {
+            throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+          }
+        }
         const stored = getMockBinary(`file:${fileId}`);
         if (stored) {
           const blob = new Blob([new Uint8Array(stored.bytes)], { type: stored.mimeType });
@@ -85,6 +187,12 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         const file = store.workspace.files.find((f) => f.id === fileId);
         if (!file || file.trashed) {
           throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+        }
+        if (store.currentUser?.role === 'mahasiswa') {
+          const sectionId = getMockStudentSectionId(store, file.courseId);
+          if (!canStudentSeeFile(store.currentUser, sectionId, file)) {
+            throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+          }
         }
         const stored = getMockBinary(`file:${fileId}`);
         if (stored) {
@@ -183,8 +291,23 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         const action = body.action as string | undefined;
         if (action === 'rename' && typeof body.name === 'string') file.name = body.name;
         else if (action === 'move') {
+          const movingAcrossCourses = typeof body.courseId === 'string' && body.courseId !== file.courseId;
           file.folderId = (body.folderId as string | null) ?? null;
           if (typeof body.courseId === 'string') file.courseId = body.courseId;
+          if (movingAcrossCourses && file.visibility === 'sections') {
+            file.visibility = 'lecturer_only';
+            file.visibleSectionIds = [];
+          }
+        } else if (action === 'set_visibility') {
+          if (!isValidCourseFileVisibility(body.visibility)) {
+            throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'Invalid visibility.' });
+          }
+          const rawSectionIds = (body.sectionIds ?? body.visibleSectionIds ?? []) as string[];
+          if (body.visibility === 'sections' && (!Array.isArray(rawSectionIds) || rawSectionIds.length === 0)) {
+            throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'Select at least one class section.' });
+          }
+          file.visibility = body.visibility;
+          file.visibleSectionIds = body.visibility === 'sections' ? Array.from(new Set(rawSectionIds)) : [];
         } else if (action === 'toggle_star') file.starred = !file.starred;
         else if (action === 'toggle_tag' && typeof body.tag === 'string') {
           const tag = body.tag as FileTagColor;
@@ -198,7 +321,8 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         } else if (action === 'set_ai_suggestions' && typeof body.aiSuggestions === 'string') {
           file.aiSuggestions = body.aiSuggestions;
         } else if (action === 'snapshot_version') {
-          const newText = typeof body.newText === 'string' ? body.newText : file.extractedText;
+          const versions = file.versions ?? [];
+          const newText = typeof body.newText === 'string' ? body.newText : (file.extractedText ?? '');
           file.extractedText = newText;
           file.versions = [
             {
@@ -208,13 +332,57 @@ export function createMockFilesApi(store: MockStore): FilesApi {
               size: file.size,
               extractedText: newText,
             },
-            ...file.versions,
+            ...versions,
           ];
+          file.versionCount = file.versions.length;
+          file.latestVersionLabel = file.versions[0]?.label ?? null;
         } else if (action === 'restore_version' && typeof body.versionId === 'string') {
-          const ver = file.versions.find((v) => v.id === body.versionId);
+          const ver = (file.versions ?? []).find((v) => v.id === body.versionId);
           if (ver) file.extractedText = ver.extractedText;
         }
-        return { file };
+        return { file: { ...file } };
+      });
+    },
+    setBulkVisibility(courseId, payload, requestId) {
+      return store.runMutation('files.setBulkVisibility', requestId ?? `mock-fvis-${Date.now()}`, () => {
+        if (!isValidCourseFileVisibility(payload.visibility)) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'Invalid visibility.' });
+        }
+        const sectionIds =
+          payload.visibility === 'sections'
+            ? Array.from(new Set((payload.sectionIds ?? []).filter(Boolean)))
+            : [];
+        if (payload.visibility === 'sections' && sectionIds.length === 0) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'Select at least one class section.' });
+        }
+        const targetIds = new Set(
+          Array.isArray(payload.fileIds)
+            ? payload.fileIds
+            : listMockFileIdsInFolder(courseId, payload.folderId ?? null, Boolean(payload.includeSubfolders))
+        );
+        const updated: CourseFile[] = [];
+        for (const file of store.workspace.files) {
+          if (file.courseId === courseId && !file.trashed && targetIds.has(file.id)) {
+            file.visibility = payload.visibility;
+            file.visibleSectionIds = [...sectionIds];
+            updated.push({ ...file });
+          }
+        }
+        return { files: updated, updatedCount: updated.length };
+      });
+    },
+    checkUsage(courseId, payload) {
+      return store.runQuery(() => {
+        const targetIds = Array.isArray(payload.fileIds)
+          ? payload.fileIds
+          : listMockFileIdsInFolder(courseId, payload.folderId ?? null, Boolean(payload.includeSubfolders));
+        const references = collectCourseFileUsageReferences({
+          targetFileIds: targetIds,
+          lessons: store.workspace.lessons.filter((l) => l.courseId === courseId),
+          assignments: store.workspace.assignments.filter((a) => a.courseId === courseId),
+          liveSessions: store.workspace.liveSessions.filter((s) => s.courseId === courseId),
+        });
+        return { references, checkedFileCount: targetIds.length };
       });
     },
     restoreFile(fileId, requestId) {
@@ -280,11 +448,15 @@ export function createMockFilesApi(store: MockStore): FilesApi {
             name: f.name,
             kind: f.kind,
             size: f.size,
-            extractedText: f.extractedText,
-            versions: [...f.versions],
+            extractedText: f.extractedText ?? '',
+            versions: [...(f.versions ?? [])],
             tags: [...(f.tags ?? [])],
             starred: Boolean(f.starred),
-            attachedToAI: f.attachedToAI,
+            attachedToAI: Boolean(f.attachedToAI),
+            uploadedById: f.uploadedById ?? null,
+            uploadedByName: f.uploadedByName ?? null,
+            visibility: f.visibility ?? 'all',
+            visibleSectionIds: [...(f.visibleSectionIds ?? [])],
           })),
           createdById: store.currentUser?.id ?? null,
           createdByName: store.currentUser?.name ?? 'Lecturer',
@@ -322,6 +494,10 @@ export function createMockFilesApi(store: MockStore): FilesApi {
               tags: [...entry.tags],
               starred: entry.starred,
               attachedToAI: entry.attachedToAI,
+              uploadedById: entry.uploadedById !== undefined ? entry.uploadedById : existing.uploadedById,
+              uploadedByName: entry.uploadedByName !== undefined ? entry.uploadedByName : existing.uploadedByName,
+              visibility: entry.visibility ?? existing.visibility ?? 'all',
+              visibleSectionIds: entry.visibleSectionIds ? [...entry.visibleSectionIds] : (existing.visibleSectionIds ?? []),
               trashed: false,
               deletedAt: null,
             });
@@ -341,6 +517,10 @@ export function createMockFilesApi(store: MockStore): FilesApi {
               trashed: false,
               deletedAt: null,
               versions: [...entry.versions],
+              uploadedById: entry.uploadedById ?? snap.createdById ?? null,
+              uploadedByName: entry.uploadedByName ?? (snap.createdByName || null),
+              visibility: entry.visibility ?? 'all',
+              visibleSectionIds: entry.visibleSectionIds ? [...entry.visibleSectionIds] : [],
             });
           }
           restoredCount += 1;

@@ -106,6 +106,11 @@ import * as selfEnrollRepo from './server/repositories/selfEnrollRepo.ts';
 import { buildLearningProfileAiDirective } from './src/shared/academicCohort.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import {
+  canStudentSeeFile,
+  isValidCourseFileVisibility,
+  type CourseFileVisibility,
+} from './src/shared/fileVisibility.ts';
+import {
   ATTENDANCE_SOURCE_ID,
   buildCourseGradebook,
   formatGradebookCsv,
@@ -1676,6 +1681,10 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         : [null, null];
 
     // Students only ever receive their own class per course (never a peer's).
+    const studentSectionIdsByCourse: Record<string, string> =
+      user.role === 'mahasiswa'
+        ? await courseSectionsRepo.listStudentSectionIdsByCourse(user.id)
+        : {};
     const ownSectionsByCourse: Record<string, Record<string, unknown>> | null =
       user.role === 'mahasiswa'
         ? Object.fromEntries(
@@ -1720,6 +1729,12 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         })
       : assignments;
 
+    const visibleFiles = isStudent
+      ? files
+          .filter((f) => canStudentSeeFile(user, studentSectionIdsByCourse[f.courseId] ?? null, f))
+          .map(filesRepo.mapFileForStudent)
+      : files;
+
     res.json({
       courses,
       lessons,
@@ -1728,7 +1743,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       releaseHistory,
       liveSessions,
       attendance,
-      files,
+      files: visibleFiles,
       folders,
       recommendations,
       agentTasks,
@@ -8426,10 +8441,64 @@ app.post('/api/submissions/:submissionId/feedback-read', requireAuth, async (req
 // ==========================================
 // 7. FILES & FOLDERS (SUPABASE PRIVATE STORAGE + SIGNED URLS)
 // ==========================================
+
+/**
+ * Single lecturer permission gate for course file & folder management.
+ * Today this delegates to course ownership (`assertLecturerOwnsCourse`),
+ * keeping one pluggable seam for future co-lecturer roles.
+ */
+async function assertCanManageCourseFile(
+  user: NonNullable<AuthedRequest['authUser']>,
+  courseIdOrFile: string | { courseId: string }
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const courseId = typeof courseIdOrFile === 'string' ? courseIdOrFile : courseIdOrFile.courseId;
+  return assertLecturerOwnsCourse(user, courseId);
+}
+
+async function validateFileVisibilityPayload(
+  courseId: string,
+  rawVisibility: unknown,
+  rawSectionIds: unknown
+): Promise<
+  | { ok: true; visibility: CourseFileVisibility; visibleSectionIds: string[] }
+  | { ok: false; status: number; error: string }
+> {
+  if (!isValidCourseFileVisibility(rawVisibility)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "visibility must be one of 'all', 'sections', or 'lecturer_only'.",
+    };
+  }
+  if (rawVisibility !== 'sections') {
+    return { ok: true, visibility: rawVisibility, visibleSectionIds: [] };
+  }
+  if (!Array.isArray(rawSectionIds)) {
+    return { ok: false, status: 400, error: 'sectionIds must be a non-empty array when visibility is sections.' };
+  }
+  const normalized = Array.from(
+    new Set(
+      rawSectionIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim())
+    )
+  );
+  if (normalized.length === 0) {
+    return { ok: false, status: 400, error: 'Select at least one class section.' };
+  }
+  const sectionsByCourse = await courseSectionsRepo.listSectionsForCourses([courseId]);
+  const validSectionIds = new Set((sectionsByCourse[courseId] ?? []).map((s) => s.id));
+  const invalid = normalized.filter((id) => !validSectionIds.has(id));
+  if (invalid.length > 0) {
+    return { ok: false, status: 400, error: 'One or more selected class sections do not belong to this course.' };
+  }
+  return { ok: true, visibility: 'sections', visibleSectionIds: normalized };
+}
+
 app.post('/api/courses/:courseId/folders', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
-    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const { parentId, name } = req.body as { parentId?: string | null; name?: string };
@@ -8450,7 +8519,7 @@ app.patch('/api/folders/:folderId', requireAuth, requireDosen, async (req: Authe
     const existing = await filesRepo.findFolderById(folderId);
     if (!existing) return res.status(404).json({ error: 'Folder not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const { name } = req.body as { name?: string };
@@ -8468,7 +8537,7 @@ app.delete('/api/folders/:folderId', requireAuth, requireDosen, async (req: Auth
     const existing = await filesRepo.findFolderById(folderId);
     if (!existing) return res.status(404).json({ error: 'Folder not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     await filesRepo.deleteFolderRecord(folderId);
@@ -8481,10 +8550,21 @@ app.delete('/api/folders/:folderId', requireAuth, requireDosen, async (req: Auth
 app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
-    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { name, kind, size, extractedText, folderId, mimeType, contentBase64 } = req.body as {
+    const {
+      name,
+      kind,
+      size,
+      extractedText,
+      folderId,
+      mimeType,
+      contentBase64,
+      visibility: rawVisibility,
+      visibleSectionIds: rawVisibleSectionIds,
+      sectionIds: rawSectionIds,
+    } = req.body as {
       name?: string;
       kind?: CourseFileKind;
       size?: string;
@@ -8492,8 +8572,17 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
       folderId?: string | null;
       mimeType?: string;
       contentBase64?: string;
+      visibility?: unknown;
+      visibleSectionIds?: unknown;
+      sectionIds?: unknown;
     };
     if (!name?.trim()) return res.status(400).json({ error: 'File name is required.' });
+
+    // New uploads default to Lecturer only (draft) unless an explicit visibility is provided.
+    const requestedVisibility = rawVisibility === undefined ? 'lecturer_only' : rawVisibility;
+    const requestedSectionIds = rawVisibleSectionIds ?? rawSectionIds ?? [];
+    const visCheck = await validateFileVisibilityPayload(courseId, requestedVisibility, requestedSectionIds);
+    if (!visCheck.ok) return res.status(visCheck.status).json({ error: visCheck.error });
 
     const fileId = `fil-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const safeMime = (mimeType || 'text/plain').trim().toLowerCase().slice(0, 100);
@@ -8533,6 +8622,24 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
       storagePath: uploaded.storagePath,
       checksumSha256: uploaded.checksumSha256,
       extractedText: extractedText ?? '',
+      uploadedById: req.authUser!.id,
+      uploadedByName: req.authUser!.name,
+      visibility: visCheck.visibility,
+      visibleSectionIds: visCheck.visibleSectionIds,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      courseId,
+      action: 'file_upload',
+      target: file.name,
+      targetId: file.id,
+      details: `Uploaded file ${file.name} (visibility=${file.visibility}${
+        file.visibility === 'sections' ? `, sections=[${file.visibleSectionIds.join(',')}]` : ''
+      }).`,
     });
 
     res.status(201).json({ file });
@@ -8547,7 +8654,7 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
     const existing = await filesRepo.findFileById(fileId);
     if (!existing) return res.status(404).json({ error: 'File not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, existing);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const body = req.body as {
@@ -8561,7 +8668,8 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
         | 'toggle_ai_context'
         | 'set_ai_suggestions'
         | 'snapshot_version'
-        | 'restore_version';
+        | 'restore_version'
+        | 'set_visibility';
       name?: string;
       folderId?: string | null;
       courseId?: string;
@@ -8570,25 +8678,55 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
       label?: string;
       newText?: string;
       versionId?: string;
+      visibility?: unknown;
+      sectionIds?: unknown;
+      visibleSectionIds?: unknown;
     };
 
     let patch: Parameters<typeof filesRepo.updateFileRecord>[1] = {};
+    let visibilityAuditDetails: string | null = null;
 
     switch (body.action) {
       case 'rename':
         if (!body.name?.trim()) return res.status(400).json({ error: 'New file name required.' });
         patch = { name: body.name.trim() };
         break;
-      case 'move':
-        if (body.courseId && body.courseId !== existing.courseId) {
-          const targetCheck = await assertLecturerOwnsCourse(req.authUser!, body.courseId);
+      case 'move': {
+        const movingAcrossCourses = Boolean(body.courseId && body.courseId !== existing.courseId);
+        if (movingAcrossCourses) {
+          const targetCheck = await assertCanManageCourseFile(req.authUser!, body.courseId!);
           if (!targetCheck.ok) return res.status(targetCheck.status).json({ error: targetCheck.error });
         }
         patch = {
           folderId: body.folderId ?? null,
           courseId: body.courseId ?? existing.courseId,
         };
+        // Reset section-restricted visibility to Lecturer only (safest) when moving to another course
+        if (movingAcrossCourses && existing.visibility === 'sections') {
+          patch.visibility = 'lecturer_only';
+          patch.visibleSectionIds = [];
+          visibilityAuditDetails = `Moved file across courses (${existing.courseId} -> ${body.courseId}); reset visibility from sections [${existing.visibleSectionIds.join(',')}] to lecturer_only.`;
+        }
         break;
+      }
+      case 'set_visibility': {
+        const visCheck = await validateFileVisibilityPayload(
+          existing.courseId,
+          body.visibility,
+          body.sectionIds ?? body.visibleSectionIds ?? []
+        );
+        if (!visCheck.ok) return res.status(visCheck.status).json({ error: visCheck.error });
+        patch = {
+          visibility: visCheck.visibility,
+          visibleSectionIds: visCheck.visibleSectionIds,
+        };
+        visibilityAuditDetails = `Visibility changed from ${existing.visibility}${
+          existing.visibility === 'sections' ? ` [${existing.visibleSectionIds.join(',')}]` : ''
+        } to ${visCheck.visibility}${
+          visCheck.visibility === 'sections' ? ` [${visCheck.visibleSectionIds.join(',')}]` : ''
+        }.`;
+        break;
+      }
       case 'toggle_star':
         patch = { starred: !existing.starred };
         break;
@@ -8613,22 +8751,23 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
         patch = { aiSuggestions: body.aiSuggestions ?? '' };
         break;
       case 'snapshot_version': {
+        const currentVersions = existing.versions ?? [];
         const nextText = body.newText !== undefined ? body.newText : existing.extractedText;
         const nextVer = {
           id: `fv-${Date.now()}`,
-          label: body.label?.trim() || `v${existing.versions.length + 1}.0`,
+          label: body.label?.trim() || `v${currentVersions.length + 1}.0`,
           savedAt: 'Just now',
           size: existing.size,
           extractedText: nextText,
         };
         patch = {
           extractedText: nextText,
-          versions: [nextVer, ...existing.versions],
+          versions: [nextVer, ...currentVersions],
         };
         break;
       }
       case 'restore_version': {
-        const ver = existing.versions.find((v) => v.id === body.versionId);
+        const ver = (existing.versions ?? []).find((v) => v.id === body.versionId);
         if (!ver) return res.status(404).json({ error: 'File version not found.' });
         patch = { extractedText: ver.extractedText };
         break;
@@ -8638,11 +8777,162 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
     }
 
     const file = await filesRepo.updateFileRecord(fileId, patch);
+    if (file && visibilityAuditDetails) {
+      await auditRepo.appendAudit({
+        category: 'support',
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+        actorRole: req.authUser!.role,
+        courseId: file.courseId,
+        action: 'file_visibility_change',
+        target: file.name,
+        targetId: file.id,
+        details: visibilityAuditDetails,
+      });
+    }
     res.json({ file });
   } catch (err) {
     next(err);
   }
 });
+
+// Bulk / folder-level visibility update (lecturer only)
+app.post(
+  '/api/courses/:courseId/files/visibility',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const check = await assertCanManageCourseFile(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const body = req.body as {
+        fileIds?: unknown;
+        folderId?: string | null;
+        includeSubfolders?: unknown;
+        visibility?: unknown;
+        sectionIds?: unknown;
+        visibleSectionIds?: unknown;
+      };
+
+      const visCheck = await validateFileVisibilityPayload(
+        courseId,
+        body.visibility,
+        body.sectionIds ?? body.visibleSectionIds ?? []
+      );
+      if (!visCheck.ok) return res.status(visCheck.status).json({ error: visCheck.error });
+
+      let targetFileIds: string[] = [];
+      let scopeLabel = '';
+      if (Array.isArray(body.fileIds)) {
+        targetFileIds = Array.from(
+          new Set(
+            body.fileIds
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim())
+          )
+        );
+        scopeLabel = `files(${targetFileIds.length})`;
+      } else if (body.folderId !== undefined) {
+        let folderId: string | null = null;
+        if (body.folderId !== null && body.folderId !== '') {
+          const fld = await filesRepo.findFolderById(String(body.folderId));
+          if (!fld || fld.courseId !== courseId) {
+            return res.status(404).json({ error: 'Folder not found in this course.' });
+          }
+          folderId = fld.id;
+        }
+        const includeSubfolders = Boolean(body.includeSubfolders);
+        targetFileIds = await filesRepo.listFileIdsInFolder(courseId, folderId, includeSubfolders);
+        scopeLabel = `folder=${folderId ?? 'root'}, includeSubfolders=${includeSubfolders}`;
+      } else {
+        return res.status(400).json({ error: 'Provide either fileIds or folderId.' });
+      }
+
+      const updatedFiles = await filesRepo.updateFilesVisibility(
+        courseId,
+        targetFileIds,
+        visCheck.visibility,
+        visCheck.visibleSectionIds
+      );
+
+      await auditRepo.appendAudit({
+        category: 'support',
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+        actorRole: req.authUser!.role,
+        courseId,
+        action: 'file_visibility_bulk_change',
+        target: scopeLabel,
+        targetId: courseId,
+        details: `Updated visibility for ${updatedFiles.length} file(s) (${scopeLabel}) to ${visCheck.visibility}${
+          visCheck.visibility === 'sections' ? ` [${visCheck.visibleSectionIds.join(',')}]` : ''
+        }.`,
+      });
+
+      res.json({ files: updatedFiles, updatedCount: updatedFiles.length });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Non-blocking activity usage lookup before restricting file visibility (lecturer only)
+app.post(
+  '/api/courses/:courseId/files/usage',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const check = await assertCanManageCourseFile(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const body = req.body as {
+        fileIds?: unknown;
+        folderId?: string | null;
+        includeSubfolders?: unknown;
+      };
+
+      let targetFileIds: string[] = [];
+      if (Array.isArray(body.fileIds)) {
+        targetFileIds = Array.from(
+          new Set(
+            body.fileIds
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim())
+          )
+        );
+      } else if (body.folderId !== undefined) {
+        let folderId: string | null = null;
+        if (body.folderId !== null && body.folderId !== '') {
+          const fld = await filesRepo.findFolderById(String(body.folderId));
+          if (!fld || fld.courseId !== courseId) {
+            return res.status(404).json({ error: 'Folder not found in this course.' });
+          }
+          folderId = fld.id;
+        }
+        targetFileIds = await filesRepo.listFileIdsInFolder(
+          courseId,
+          folderId,
+          Boolean(body.includeSubfolders)
+        );
+      }
+
+      const references = await filesRepo.findCourseFileUsageReferences(courseId, targetFileIds);
+      res.json({ references, checkedFileCount: targetFileIds.length });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 app.get('/api/courses/:courseId/files', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
@@ -8651,11 +8941,18 @@ app.get('/api/courses/:courseId/files', requireAuth, async (req: AuthedRequest, 
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const isOwnerLecturer = req.authUser!.role === 'dosen';
-    const files = await filesRepo.listFilesForCourses(
+    const rawFiles = await filesRepo.listFilesForCourses(
       [courseId],
       isOwnerLecturer ? { includeTrashed: true } : undefined
     );
-    res.json({ files });
+    if (isOwnerLecturer) {
+      return res.json({ files: rawFiles });
+    }
+    const sectionId = await courseSectionsRepo.getActiveStudentSectionId(courseId, req.authUser!.id);
+    const visibleFiles = rawFiles
+      .filter((f) => canStudentSeeFile(req.authUser!, sectionId, f))
+      .map(filesRepo.mapFileForStudent);
+    res.json({ files: visibleFiles });
   } catch (err) {
     next(err);
   }
@@ -8668,7 +8965,7 @@ app.get(
   async (req: AuthedRequest, res, next) => {
     try {
       const courseId = String(req.params.courseId);
-      const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+      const check = await assertCanManageCourseFile(req.authUser!, courseId);
       if (!check.ok) return res.status(check.status).json({ error: check.error });
 
       let folderId: string | null | undefined = undefined;
@@ -8693,7 +8990,7 @@ app.post(
     try {
       const lecturer = req.authUser!;
       const courseId = String(req.params.courseId);
-      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      const check = await assertCanManageCourseFile(lecturer, courseId);
       if (!check.ok) return res.status(check.status).json({ error: check.error });
 
       if (!isPlainObject(req.body)) {
@@ -8755,7 +9052,7 @@ app.post(
       const lecturer = req.authUser!;
       const courseId = String(req.params.courseId);
       const snapshotId = String(req.params.snapshotId);
-      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      const check = await assertCanManageCourseFile(lecturer, courseId);
       if (!check.ok) return res.status(check.status).json({ error: check.error });
 
       const result = await filesRepo.restoreFolderSnapshot({
@@ -8794,7 +9091,7 @@ app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRe
     const existing = await filesRepo.findFileById(fileId);
     if (!existing) return res.status(404).json({ error: 'File not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, existing);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const file = await filesRepo.softDeleteFileRecord(fileId);
@@ -8810,7 +9107,7 @@ app.delete('/api/files/:fileId/permanent', requireAuth, requireDosen, async (req
     const existing = await filesRepo.findFileById(fileId);
     if (!existing) return res.status(404).json({ error: 'File not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, existing);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     if (!existing.trashed) {
@@ -8828,6 +9125,7 @@ app.delete('/api/files/:fileId/permanent', requireAuth, requireDosen, async (req
       actorId: req.authUser!.id,
       actorName: req.authUser!.name,
       actorRole: req.authUser!.role,
+      courseId: deleted.courseId,
       action: 'file_permanent_delete',
       target: deleted.name,
       targetId: deleted.id,
@@ -8846,7 +9144,7 @@ app.post('/api/files/:fileId/restore', requireAuth, requireDosen, async (req: Au
     const existing = await filesRepo.findFileById(fileId);
     if (!existing) return res.status(404).json({ error: 'File not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, existing);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const file = await filesRepo.restoreFileRecord(fileId);
@@ -8893,10 +9191,20 @@ async function resolveDownloadableFile(
 
   const check = await assertUserCanAccessCourse(user, file.courseId);
   if (!check.ok) return { ok: false, status: check.status, error: check.error };
+
+  if (user.role === 'mahasiswa') {
+    const sectionId = await courseSectionsRepo.getActiveStudentSectionId(file.courseId, user.id);
+    if (!canStudentSeeFile(user, sectionId, file)) {
+      return { ok: false, status: 404, error: 'File not found.' };
+    }
+  }
   return { ok: true, file };
 }
 
-async function signFileDownload(file: NonNullable<Awaited<ReturnType<typeof filesRepo.findFileById>>>) {
+async function signFileDownload(
+  file: NonNullable<Awaited<ReturnType<typeof filesRepo.findFileById>>>,
+  user: NonNullable<AuthedRequest['authUser']>
+) {
   let storagePath = file.storagePath;
   if (!storagePath) {
     // Lazily materialize seeded text files into private storage on first download
@@ -8914,6 +9222,8 @@ async function signFileDownload(file: NonNullable<Awaited<ReturnType<typeof file
     fileName: file.name,
     mimeType: file.mimeType || 'application/octet-stream',
     expiresInSeconds: 120,
+    fileId: file.id,
+    studentUserId: user.role === 'mahasiswa' ? user.id : undefined,
   });
 }
 
@@ -8922,13 +9232,14 @@ app.get('/api/files/:fileId/download-url', requireAuth, async (req: AuthedReques
     const found = await resolveDownloadableFile(req.authUser!, String(req.params.fileId));
     if (!found.ok) return res.status(found.status).json({ error: found.error });
     const file = found.file;
-    const signed = await signFileDownload(file);
+    const signed = await signFileDownload(file, req.authUser!);
+    const isStudent = req.authUser!.role === 'mahasiswa';
     res.json({
       signedUrl: signed.signedUrl,
       expiresAt: signed.expiresAt,
       fileName: file.name,
       mimeType: file.mimeType,
-      checksumSha256: file.checksumSha256,
+      ...(isStudent ? {} : { checksumSha256: file.checksumSha256 }),
     });
   } catch (err) {
     next(err);
@@ -8941,7 +9252,7 @@ app.get('/api/files/:fileId/download', requireAuth, async (req: AuthedRequest, r
   try {
     const found = await resolveDownloadableFile(req.authUser!, String(req.params.fileId));
     if (!found.ok) return res.status(found.status).json({ error: found.error });
-    const signed = await signFileDownload(found.file);
+    const signed = await signFileDownload(found.file, req.authUser!);
     res.setHeader('Cache-Control', 'private, no-store');
     res.redirect(302, signed.signedUrl);
   } catch (err) {
@@ -8997,18 +9308,37 @@ app.get('/api/files/:fileId/content', requireAuth, async (req: AuthedRequest, re
 });
 
 // Dev-only signed download handler (production uses Supabase Storage signed URLs directly)
-app.get('/api/files/signed/:token', (req, res) => {
-  const verified = verifyAndReadDevSignedFile(String(req.params.token));
-  if (!verified) {
-    return res.status(403).json({ error: 'Download link is invalid or expired.' });
+app.get('/api/files/signed/:token', async (req, res, next) => {
+  try {
+    const verified = verifyAndReadDevSignedFile(String(req.params.token));
+    if (!verified) {
+      return res.status(403).json({ error: 'Download link is invalid or expired.' });
+    }
+    if (verified.fileId) {
+      const file = await filesRepo.findFileById(verified.fileId);
+      if (!file || file.trashed || file.deletedAt) {
+        return res.status(404).json({ error: 'File not found.' });
+      }
+      if (verified.studentUserId) {
+        const sectionId = await courseSectionsRepo.getActiveStudentSectionId(
+          file.courseId,
+          verified.studentUserId
+        );
+        if (!canStudentSeeFile({ id: verified.studentUserId }, sectionId, file)) {
+          return res.status(404).json({ error: 'File not found.' });
+        }
+      }
+    }
+    res.setHeader('Content-Type', verified.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${verified.fileName.replace(/"/g, '')}"`
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(verified.buffer);
+  } catch (err) {
+    next(err);
   }
-  res.setHeader('Content-Type', verified.mimeType);
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${verified.fileName.replace(/"/g, '')}"`
-  );
-  res.setHeader('Cache-Control', 'private, no-store');
-  res.send(verified.buffer);
 });
 
 // ==========================================
@@ -10767,7 +11097,14 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       const course = await coursesRepo.findCourseRowById(requestedCourseId);
       if (!course) return res.status(404).json({ error: 'Course not found.' });
       aiOwnerId = course.lecturerId;
-      const builtContext = buildStudentHelpContext(await filesRepo.listCourseContextFiles(requestedCourseId));
+      const studentSectionId = await courseSectionsRepo.getActiveStudentSectionId(
+        requestedCourseId,
+        user.id
+      );
+      const visibleContextFiles = (
+        await filesRepo.listCourseContextFiles(requestedCourseId)
+      ).filter((f) => canStudentSeeFile(user, studentSectionId, f));
+      const builtContext = buildStudentHelpContext(visibleContextFiles);
       includedSources = builtContext.includedSources;
       courseContextBlock = builtContext.contextPromptBlock;
       const limits = course.studentAILimits as StudentAILimits;

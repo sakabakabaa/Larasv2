@@ -293,6 +293,8 @@ export async function createSignedDownloadUrl(params: {
   fileName: string;
   mimeType: string;
   expiresInSeconds?: number;
+  fileId?: string;
+  studentUserId?: string;
 }): Promise<{ signedUrl: string; expiresAt: string }> {
   const ttl = params.expiresInSeconds ?? 120;
   const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
@@ -311,12 +313,21 @@ export async function createSignedDownloadUrl(params: {
   }
 
   const cfg = getServerConfig();
-  const payloadObj = {
+  const payloadObj: {
+    p: string;
+    n: string;
+    m: string;
+    exp: number;
+    fid?: string;
+    uid?: string;
+  } = {
     p: params.storagePath,
     n: sanitizeFileName(params.fileName),
     m: params.mimeType,
     exp: Math.floor(Date.now() / 1000) + ttl,
   };
+  if (params.fileId) payloadObj.fid = params.fileId;
+  if (params.studentUserId) payloadObj.uid = params.studentUserId;
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
   const sig = crypto
     .createHmac('sha256', cfg.devSigningSecret)
@@ -333,6 +344,8 @@ export function verifyAndReadDevSignedFile(token: string): {
   buffer: Buffer;
   fileName: string;
   mimeType: string;
+  fileId?: string;
+  studentUserId?: string;
 } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -349,7 +362,7 @@ export function verifyAndReadDevSignedFile(token: string): {
     return null;
   }
 
-  let parsed: { p: string; n: string; m: string; exp: number };
+  let parsed: { p: string; n: string; m: string; exp: number; fid?: string; uid?: string };
   try {
     parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
   } catch {
@@ -368,5 +381,7 @@ export function verifyAndReadDevSignedFile(token: string): {
     buffer: fs.readFileSync(fullPath),
     fileName: parsed.n,
     mimeType: parsed.m || 'application/octet-stream',
+    fileId: typeof parsed.fid === 'string' ? parsed.fid : undefined,
+    studentUserId: typeof parsed.uid === 'string' ? parsed.uid : undefined,
   };
 }

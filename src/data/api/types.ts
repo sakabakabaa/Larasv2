@@ -34,6 +34,7 @@ import {
   CourseExam,
   CourseFile,
   CourseFileKind,
+  CourseFileVisibility,
   CourseFolder,
   CourseFolderSnapshot,
   CourseSection,
@@ -2214,6 +2215,8 @@ export interface FilesApi {
       folderId: string | null;
       mimeType?: string;
       contentBase64?: string;
+      visibility?: CourseFileVisibility;
+      visibleSectionIds?: string[];
     },
     requestId: string
   ): Promise<Result<{ file: CourseFile }>>;
@@ -2246,6 +2249,35 @@ export interface FilesApi {
     body: Record<string, unknown>,
     requestId: string
   ): Promise<Result<{ file: CourseFile }>>;
+  setBulkVisibility(
+    courseId: string,
+    payload: {
+      fileIds?: string[];
+      folderId?: string | null;
+      includeSubfolders?: boolean;
+      visibility: CourseFileVisibility;
+      sectionIds?: string[];
+    },
+    requestId?: string
+  ): Promise<Result<{ files: CourseFile[]; updatedCount: number }>>;
+  checkUsage(
+    courseId: string,
+    payload: {
+      fileIds?: string[];
+      folderId?: string | null;
+      includeSubfolders?: boolean;
+    }
+  ): Promise<
+    Result<{
+      references: Array<{
+        kind: 'lesson' | 'assignment' | 'live_session';
+        id: string;
+        title: string;
+        fileIds: string[];
+      }>;
+      checkedFileCount: number;
+    }>
+  >;
   restoreFile(fileId: string, requestId: string): Promise<Result<{ file: CourseFile }>>;
   deleteFilePermanently(fileId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
   emptyTrash(

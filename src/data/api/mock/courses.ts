@@ -4,7 +4,9 @@ import {
   formatCourseScheduleLabel,
   validateCourseMeetingInput,
 } from '../../../shared/calendarLayout';
+import { canStudentSeeFile } from '../../../shared/fileVisibility';
 import { ApiError, CoursesApi, RpsCoverageRow, paginateArray } from '../types';
+import { getMockStudentSectionId, stripMockFileForStudent } from './files';
 import { MockStore } from './state';
 
 export function createMockCoursesApi(store: MockStore): CoursesApi {
@@ -44,7 +46,13 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
             remindedKeys: {},
           };
         }
-        return JSON.parse(JSON.stringify(store.workspace));
+        const clone = JSON.parse(JSON.stringify(store.workspace));
+        if (store.currentUser?.role === 'mahasiswa') {
+          clone.files = (store.workspace.files ?? [])
+            .filter((f) => !f.trashed && canStudentSeeFile(store.currentUser!, getMockStudentSectionId(store, f.courseId), f))
+            .map(stripMockFileForStudent);
+        }
+        return clone;
       });
     },
     list(params) {

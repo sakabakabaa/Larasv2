@@ -876,6 +876,10 @@ export const courseFiles = pgTable(
     storagePath: text('storage_path'),
     checksumSha256: text('checksum_sha256'),
     uploadedAt: text('uploaded_at_label').notNull(),
+    uploadedById: text('uploaded_by_id').references(() => users.id, { onDelete: 'set null' }),
+    uploadedByName: text('uploaded_by_name'),
+    visibility: text('visibility').notNull().default('all'),
+    visibleSectionIds: jsonb('visible_section_ids').notNull().default(sql`'[]'::jsonb`),
     extractedText: text('extracted_text').notNull().default(''),
     attachedToAI: boolean('attached_to_ai').notNull().default(false),
     aiSuggestions: text('ai_suggestions'),
@@ -891,6 +895,10 @@ export const courseFiles = pgTable(
     check(
       'course_files_kind_check',
       sql`${table.kind} IN ('pdf', 'doc', 'slides', 'dataset', 'image', 'audio')`
+    ),
+    check(
+      'course_files_visibility_check',
+      sql`${table.visibility} IN ('all', 'sections', 'lecturer_only')`
     ),
   ]
 );

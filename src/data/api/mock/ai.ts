@@ -1,5 +1,7 @@
 import { AgentTask } from '../../../types/lms';
+import { canStudentSeeFile } from '../../../shared/fileVisibility';
 import { AiApi, ApiError } from '../types';
+import { getMockStudentSectionId } from './files';
 import { MockStore } from './state';
 
 export function createMockAiApi(store: MockStore): AiApi {
@@ -237,6 +239,15 @@ export function createMockAiApi(store: MockStore): AiApi {
         if (course) {
           course.studentAILimits = { ...course.studentAILimits, usedToday: nextUsed };
         }
+        const isStudent = store.currentUser?.role === 'mahasiswa';
+        const sectionId =
+          isStudent && payload.courseId ? getMockStudentSectionId(store, payload.courseId) : null;
+        const contextFiles = store.workspace.files.filter((f) => {
+          if (f.courseId !== payload.courseId || !f.attachedToAI || f.trashed) return false;
+          if (isStudent) return canStudentSeeFile(store.currentUser!, sectionId, f);
+          return true;
+        });
+        const sources = contextFiles.slice(0, 2).map((f) => ({ fileId: f.id, fileName: f.name }));
         if (payload.mode === 'generate_quiz') {
           return {
             output: JSON.stringify({
@@ -255,13 +266,13 @@ export function createMockAiApi(store: MockStore): AiApi {
               ],
             }),
             usedToday: nextUsed,
-            sources: [],
+            sources,
           };
         }
         return {
           output: `[Mock Student Helper (${payload.language})] Hint for "${payload.prompt}": break the problem into smaller steps and check your course notes.`,
           usedToday: nextUsed,
-          sources: [],
+          sources,
         };
       });
     },

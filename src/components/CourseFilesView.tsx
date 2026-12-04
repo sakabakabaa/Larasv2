@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownAZ,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -9,10 +10,12 @@ import {
   Eye,
   FolderInput,
   FolderPlus,
+  Globe,
   HardDrive,
   History,
   LayoutGrid,
   List,
+  Lock,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -22,17 +25,26 @@ import {
   Star,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
-import { CourseFile, CourseFileKind, CourseFolder, FileTagColor } from '../types/lms';
+import {
+  CourseFile,
+  CourseFileKind,
+  CourseFileVisibility,
+  CourseFolder,
+  FileTagColor,
+} from '../types/lms';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 import { FolderSnapshotsModal } from './files/FolderSnapshotsModal';
+import { FileVisibilityBadge } from './files/FileVisibilityBadge';
+import { FileVisibilityModal, type FileVisibilityTarget } from './files/FileVisibilityModal';
 import { FilePreviewBody } from './preview/FilePreviewBody';
 import { ForbiddenState, LogoLoader } from './states';
 import {
@@ -114,6 +126,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const {
     role,
     courses,
+    courseSectionsByCourse: courseSections,
     files,
     folders,
     uploadCourseFile,
@@ -139,6 +152,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     workspaceLoading,
   } = useLMS();
 
+  const isLecturer = role === 'dosen';
   const t = useT();
   const { reducedMotion } = useMotionPreference();
 
@@ -162,6 +176,9 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortAsc, setSortAsc] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibilityFilter, setVisibilityFilter] = useState<'any' | CourseFileVisibility>('any');
+  const [visibilityModalTarget, setVisibilityModalTarget] = useState<FileVisibilityTarget | null>(null);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
   const leftPanel = useWorkspacePanelState({
     storageKey: embedded ? undefined : 'larasv2:ws:files:left',
     defaultOpen: true,
@@ -190,7 +207,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [newFolderName, setNewFolderName] = useState('');
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
 
-  // Upload drawer modal
+  // Upload drawer modal (defaults to Lecturer only / draft)
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadCourseId, setUploadCourseId] = useState(filterCourseId ?? courses[0]?.id ?? 'data-101');
   const [uploadName, setUploadName] = useState('');
@@ -199,6 +216,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [uploadText, setUploadText] = useState('');
   const [uploadMimeType, setUploadMimeType] = useState<string>('text/plain');
   const [uploadBase64, setUploadBase64] = useState<string | undefined>(undefined);
+  const [uploadVisibility, setUploadVisibility] = useState<CourseFileVisibility>('lecturer_only');
+  const [uploadSectionIds, setUploadSectionIds] = useState<string[]>([]);
 
   // Move-to modal
   const [moveTargetFile, setMoveTargetFile] = useState<CourseFile | null>(null);
@@ -225,6 +244,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       setNavStack([{ loc: { kind: 'course', courseId: filterCourseId }, folderId: null }]);
       setNavIdx(0);
       setSelection(null);
+      setBulkSelectedIds([]);
       setUploadCourseId(filterCourseId);
     }
   }, [filterCourseId]);
@@ -242,6 +262,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     setNavStack(nextStack);
     setNavIdx(nextStack.length - 1);
     setSelection(null);
+    setBulkSelectedIds([]);
     setRenaming(null);
   };
 
@@ -286,26 +307,23 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const { visibleFolders, visibleFiles } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const isSearching = q.length > 0;
+    const matchesSearch = (f: CourseFile) =>
+      !isSearching || `${f.name} ${f.extractedText ?? ''}`.toLowerCase().includes(q);
+    const matchesVisibility = (f: CourseFile) =>
+      !isLecturer || visibilityFilter === 'any' || (f.visibility ?? 'all') === visibilityFilter;
 
     // Smart views (Recents, Starred, AI Context, Tag, Trash) show flat matching files
     if (location.kind === 'trash') {
-      const list =
-        role === 'dosen'
-          ? scopedFiles.filter(
-              (f) =>
-                f.trashed &&
-                (!isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q))
-            )
-          : [];
+      const list = isLecturer
+        ? scopedFiles.filter((f) => f.trashed && matchesSearch(f))
+        : [];
       return { visibleFolders: [] as CourseFolder[], visibleFiles: list };
     }
 
-    const activeFiles = scopedFiles.filter((f) => !f.trashed);
+    const activeFiles = scopedFiles.filter((f) => !f.trashed && matchesVisibility(f));
 
     if (location.kind === 'recents') {
-      const list = activeFiles.filter(
-        (f) => !isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q)
-      );
+      const list = activeFiles.filter(matchesSearch);
       return { visibleFolders: [] as CourseFolder[], visibleFiles: list };
     }
 
@@ -313,48 +331,42 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       const flds = scopedFolders.filter(
         (fl) => fl.starred && (!isSearching || fl.name.toLowerCase().includes(q))
       );
-      const fls = activeFiles.filter(
-        (f) => f.starred && (!isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q))
-      );
+      const fls = activeFiles.filter((f) => f.starred && matchesSearch(f));
       return { visibleFolders: flds, visibleFiles: fls };
     }
 
     if (location.kind === 'ai_context') {
-      const fls = activeFiles.filter(
-        (f) =>
-          f.attachedToAI &&
-          (!isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q))
-      );
+      const fls = isLecturer
+        ? activeFiles.filter((f) => Boolean(f.attachedToAI) && matchesSearch(f))
+        : [];
       return { visibleFolders: [] as CourseFolder[], visibleFiles: fls };
     }
 
     if (location.kind === 'tag') {
-      const fls = activeFiles.filter(
-        (f) =>
-          f.tags?.includes(location.tag) &&
-          (!isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q))
-      );
+      const fls = isLecturer
+        ? activeFiles.filter((f) => f.tags?.includes(location.tag) && matchesSearch(f))
+        : [];
       return { visibleFolders: [] as CourseFolder[], visibleFiles: fls };
     }
 
     // Hierarchical Browse (All Courses or Specific Course + Folder)
     const courseFilterId = location.kind === 'course' ? location.courseId : filterCourseId;
 
-    if (isSearching) {
-      const flds = scopedFolders.filter(
-        (fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.name.toLowerCase().includes(q)
-      );
+    if (isSearching || (isLecturer && visibilityFilter !== 'any')) {
+      const flds = isSearching
+        ? scopedFolders.filter(
+            (fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.name.toLowerCase().includes(q)
+          )
+        : [];
       const fls = activeFiles.filter(
         (f) =>
           (!courseFilterId || f.courseId === courseFilterId) &&
-          `${f.name} ${f.extractedText}`.toLowerCase().includes(q)
+          (isSearching || currentFolderId === null || f.folderId === currentFolderId) &&
+          matchesSearch(f)
       );
       return { visibleFolders: flds, visibleFiles: fls };
     }
 
-    // If we're at "All Berkas" root without a course selected, show course folders? Or all root folders/files.
-    // Even better: at "All Berkas" root (no folder selected), show all top-level folders across courses + unfiled files,
-    // and when inside a course or folder, show direct children!
     const flds = scopedFolders.filter(
       (fl) =>
         (!courseFilterId || fl.courseId === courseFilterId) && fl.parentId === currentFolderId
@@ -365,7 +377,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     );
 
     return { visibleFolders: flds, visibleFiles: fls };
-  }, [scopedFiles, scopedFolders, location, currentFolderId, searchQuery, filterCourseId]);
+  }, [scopedFiles, scopedFolders, location, currentFolderId, searchQuery, filterCourseId, isLecturer, visibilityFilter]);
 
   // Sort items cleanly
   const sortedFolders = useMemo(() => {
@@ -496,6 +508,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     e.preventDefault();
     if (!uploadName.trim()) return;
     const targetCourseId = activeCourseScopeId ?? uploadCourseId;
+    if (uploadVisibility === 'sections' && uploadSectionIds.length === 0) return;
     const created = await uploadCourseFile(
       targetCourseId,
       uploadName.trim(),
@@ -503,13 +516,20 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       uploadSize,
       uploadText.trim() || `Extracted content from ${uploadName.trim()}.`,
       currentFolderId,
-      { mimeType: uploadMimeType, contentBase64: uploadBase64 }
+      {
+        mimeType: uploadMimeType,
+        contentBase64: uploadBase64,
+        visibility: uploadVisibility,
+        visibleSectionIds: uploadVisibility === 'sections' ? uploadSectionIds : [],
+      }
     );
     if (!created) return;
     setUploadOpen(false);
     setUploadName('');
     setUploadText('');
     setUploadBase64(undefined);
+    setUploadVisibility('lecturer_only');
+    setUploadSectionIds([]);
     setSelection({ type: 'file', id: created.id });
   };
 
@@ -663,6 +683,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         sortedFiles={sortedFiles}
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
+        visibilityFilter={visibilityFilter}
+        setVisibilityFilter={setVisibilityFilter}
         sortKey={sortKey}
         sortAsc={sortAsc}
         onSortClick={handleSortClick}
@@ -700,13 +722,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             label={t('files.location.starred')}
             onClick={() => pushNav({ kind: 'starred' }, null)}
           />
-          <SidebarItem
-            active={location.kind === 'ai_context'}
-            icon={<Sparkles className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
-            label={t('files.location.aiContext')}
-            count={aiActiveCount}
-            onClick={() => pushNav({ kind: 'ai_context' }, null)}
-          />
+          {isLecturer && (
+            <SidebarItem
+              active={location.kind === 'ai_context'}
+              icon={<Sparkles className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
+              label={t('files.location.aiContext')}
+              count={aiActiveCount}
+              onClick={() => pushNav({ kind: 'ai_context' }, null)}
+            />
+          )}
         </div>
 
         {/* Courses (Locations) */}
@@ -749,22 +773,24 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           </div>
         )}
 
-        {/* Finder Colored Tags */}
-        <div className="space-y-0.5">
-          <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
-          {FINDER_TAGS.map((tg) => (
-            <SidebarItem
-              key={tg.color}
-              active={location.kind === 'tag' && location.tag === tg.color}
-              icon={<span className={`w-2.5 h-2.5 rounded-full ${tg.dotClass} shrink-0`} />}
-              label={t(tg.labelKey)}
-              onClick={() => pushNav({ kind: 'tag', tag: tg.color }, null)}
-            />
-          ))}
-        </div>
+        {/* Finder Colored Tags (lecturer only) */}
+        {isLecturer && (
+          <div className="space-y-0.5">
+            <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
+            {FINDER_TAGS.map((tg) => (
+              <SidebarItem
+                key={tg.color}
+                active={location.kind === 'tag' && location.tag === tg.color}
+                icon={<span className={`w-2.5 h-2.5 rounded-full ${tg.dotClass} shrink-0`} />}
+                label={t(tg.labelKey)}
+                onClick={() => pushNav({ kind: 'tag', tag: tg.color }, null)}
+              />
+            ))}
+          </div>
+        )}
 
         {/* Trash */}
-        {role === 'dosen' && (
+        {isLecturer && (
           <div className="mt-auto pt-2 border-t border-[var(--border-subtle)]">
             <SidebarItem
               active={location.kind === 'trash'}
@@ -856,12 +882,41 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               <div className="flex justify-between gap-2">
                 <span className="text-[var(--text-ink-3)]">{t('files.version.versions')}</span>
                 <span className="font-medium text-[var(--text-ink)] font-mono tabular-nums">
-                  {selectedFile.versions.length}
+                  {selectedFile.versionCount ?? selectedFile.versions?.length ?? 0}
                 </span>
               </div>
-              <div className="flex justify-between items-center gap-2 pt-1">
-                <span className="text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
-                {role === 'dosen' ? (
+              {!isLecturer && selectedFile.latestVersionLabel && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[var(--text-ink-3)]">{t('files.version.latest')}</span>
+                  <span className="font-medium text-[var(--text-ink)] truncate max-w-[160px]">
+                    {selectedFile.latestVersionLabel}
+                  </span>
+                </div>
+              )}
+              {isLecturer && selectedFile.uploadedByName && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[var(--text-ink-3)]">{t('files.uploader.label')}</span>
+                  <span className="font-medium text-[var(--text-ink)] truncate max-w-[165px]">
+                    {selectedFile.uploadedByName}
+                  </span>
+                </div>
+              )}
+              {isLecturer && !selectedFile.trashed && (
+                <div className="flex justify-between items-center gap-2 pt-1">
+                  <span className="text-[var(--text-ink-3)]">{t('files.visibility.label')}</span>
+                  <FileVisibilityBadge
+                    visibility={selectedFile.visibility}
+                    visibleSectionIds={selectedFile.visibleSectionIds}
+                    sections={courseSections[selectedFile.courseId]}
+                    onClick={() =>
+                      setVisibilityModalTarget({ mode: 'single', file: selectedFile })
+                    }
+                  />
+                </div>
+              )}
+              {isLecturer && (
+                <div className="flex justify-between items-center gap-2 pt-1">
+                  <span className="text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
                   <button
                     type="button"
                     onClick={() => toggleFileAIContext(selectedFile.id)}
@@ -873,91 +928,91 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   >
                     {selectedFile.attachedToAI ? t('files.ai.activeDetach') : t('files.ai.offAttach')}
                   </button>
-                ) : (
-                  <span className="font-medium text-[var(--text-ink-2)]">
-                    {selectedFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Finder Tags */}
-            <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
-              <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                {FINDER_TAGS.map((tg) => {
-                  const active = selectedFile.tags?.includes(tg.color);
-                  return (
-                    <button
-                      key={tg.color}
-                      type="button"
-                      onClick={() => toggleFileTag(selectedFile.id, tg.color)}
-                      title={t(tg.labelKey)}
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
-                        active
-                          ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] font-medium'
-                          : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
-                      }`}
-                    >
-                      <span className={`w-2 h-2 rounded-full ${tg.dotClass}`} />
-                      {t(tg.labelKey)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Extracted Text + Version Snapshot */}
-            <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.preview.extractedText')}</p>
-                {role === 'dosen' && !selectedFile.trashed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingText((v) => !v);
-                      setDraftText(selectedFile.extractedText);
-                    }}
-                    className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
-                  >
-                    {editingText ? t('common.cancel') : t('files.version.edit')}
-                  </button>
-                )}
-              </div>
-              {editingText ? (
-                <div className="space-y-2">
-                  <textarea
-                    rows={5}
-                    value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
-                    className="w-full p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-mono"
-                  />
-                  <input
-                    value={verLabel}
-                    onChange={(e) => setVerLabel(e.target.value)}
-                    placeholder={t('files.version.labelPlaceholder')}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      snapshotFileVersion(selectedFile.id, verLabel || 'Updated notes', draftText);
-                      setEditingText(false);
-                    }}
-                    className="w-full py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
-                  >
-                    {t('files.version.saveNew')}
-                  </button>
                 </div>
-              ) : (
-                <p className="text-xs text-[var(--text-ink-2)] leading-relaxed whitespace-pre-wrap max-h-36 overflow-y-auto">
-                  {selectedFile.extractedText}
-                </p>
               )}
             </div>
 
+            {/* Finder Tags (lecturer only) */}
+            {isLecturer && (
+              <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
+                <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {FINDER_TAGS.map((tg) => {
+                    const active = selectedFile.tags?.includes(tg.color);
+                    return (
+                      <button
+                        key={tg.color}
+                        type="button"
+                        onClick={() => toggleFileTag(selectedFile.id, tg.color)}
+                        title={t(tg.labelKey)}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
+                          active
+                            ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] font-medium'
+                            : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
+                        }`}
+                      >
+                        <span className={`w-2 h-2 rounded-full ${tg.dotClass}`} />
+                        {t(tg.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Extracted Text + Version Snapshot (lecturer only) */}
+            {isLecturer && (
+              <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.preview.extractedText')}</p>
+                  {!selectedFile.trashed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingText((v) => !v);
+                        setDraftText(selectedFile.extractedText ?? '');
+                      }}
+                      className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
+                    >
+                      {editingText ? t('common.cancel') : t('files.version.edit')}
+                    </button>
+                  )}
+                </div>
+                {editingText ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={5}
+                      value={draftText}
+                      onChange={(e) => setDraftText(e.target.value)}
+                      className="w-full p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-mono"
+                    />
+                    <input
+                      value={verLabel}
+                      onChange={(e) => setVerLabel(e.target.value)}
+                      placeholder={t('files.version.labelPlaceholder')}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        snapshotFileVersion(selectedFile.id, verLabel || 'Updated notes', draftText);
+                        setEditingText(false);
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
+                    >
+                      {t('files.version.saveNew')}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--text-ink-2)] leading-relaxed whitespace-pre-wrap max-h-36 overflow-y-auto">
+                    {selectedFile.extractedText ?? ''}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* AI Teaching Suggestions (Dosen) */}
-            {role === 'dosen' && !selectedFile.trashed && (
+            {isLecturer && !selectedFile.trashed && (
               <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
                 <div className="flex items-center justify-between">
                   <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.ai.ideas')}</p>
@@ -983,40 +1038,42 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               </div>
             )}
 
-            {/* Version History */}
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-[var(--text-ink-3)] flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5" />
-                {t('files.version.history')}
-              </p>
-              {selectedFile.versions.length === 0 ? (
-                <p className="text-xs text-[var(--text-ink-3)]">{t('files.version.emptyTitle')}</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {selectedFile.versions.map((v) => (
-                    <div
-                      key={v.id}
-                      className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium text-[var(--text-ink)] truncate">{v.label}</p>
-                        <p className="text-[var(--text-ink-3)] font-mono">{v.savedAt}</p>
+            {/* Version History (lecturer only) */}
+            {isLecturer && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold text-[var(--text-ink-3)] flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5" />
+                  {t('files.version.history')}
+                </p>
+                {(selectedFile.versions ?? []).length === 0 ? (
+                  <p className="text-xs text-[var(--text-ink-3)]">{t('files.version.emptyTitle')}</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {(selectedFile.versions ?? []).map((v) => (
+                      <div
+                        key={v.id}
+                        className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium text-[var(--text-ink)] truncate">{v.label}</p>
+                          <p className="text-[var(--text-ink-3)] font-mono">{v.savedAt}</p>
+                        </div>
+                        {!selectedFile.trashed && (
+                          <button
+                            type="button"
+                            onClick={() => restoreFileVersion(selectedFile.id, v.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] shrink-0"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {t('files.action.restore')}
+                          </button>
+                        )}
                       </div>
-                      {role === 'dosen' && !selectedFile.trashed && (
-                        <button
-                          type="button"
-                          onClick={() => restoreFileVersion(selectedFile.id, v.id)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] shrink-0"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          {t('files.action.restore')}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : selectedFolder ? (
           <div className="p-5 flex flex-col items-center text-center space-y-3">
@@ -1037,8 +1094,22 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               >
                 {t('files.action.openFolder')}
               </button>
-              {role === 'dosen' && (
+              {isLecturer && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibilityModalTarget({
+                        mode: 'folder',
+                        courseId: selectedFolder.courseId,
+                        folderId: selectedFolder.id,
+                        folderName: selectedFolder.name,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                  >
+                    {t('files.visibility.action')}
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -1182,7 +1253,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
       {/* Quiet Status Count */}
       <div className="font-mono tabular-nums text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
-        {t('files.mobile.summary', { files: t('files.itemCount', { count: totalVisibleItems }), ai: aiActiveCount })}
+        {isLecturer
+          ? t('files.mobile.summary', {
+              files: t('files.itemCount', { count: totalVisibleItems }),
+              ai: aiActiveCount,
+            })
+          : t('files.itemCount', { count: totalVisibleItems })}
       </div>
     </div>
   );
@@ -1281,6 +1357,21 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   className="w-36 shrink-0 xl:w-40 2xl:w-44"
                 />
 
+                {isLecturer && location.kind !== 'trash' && (
+                  <ToolbarSelect
+                    ariaLabel={t('files.visibility.filterLabel')}
+                    value={visibilityFilter}
+                    onChange={(e) =>
+                      setVisibilityFilter(e.target.value as 'any' | CourseFileVisibility)
+                    }
+                  >
+                    <option value="any">{t('files.visibility.filterAll')}</option>
+                    <option value="all">{t('files.visibility.badgeAll')}</option>
+                    <option value="sections">{t('files.visibility.optionSections')}</option>
+                    <option value="lecturer_only">{t('files.visibility.badgeLecturerOnly')}</option>
+                  </ToolbarSelect>
+                )}
+
                 <ToolbarSelect
                   ariaLabel={t('files.sort.by')}
                   value={sortKey}
@@ -1293,7 +1384,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   <option value="kind">{t('files.sort.option', { field: t('files.col.kind') })}</option>
                 </ToolbarSelect>
 
-                {role === 'dosen' && location.kind !== 'trash' && (
+                {isLecturer && location.kind !== 'trash' && (
                   <>
                     {activeCourseScopeId && (
                       <ToolbarSecondaryButton
@@ -1316,6 +1407,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     <ToolbarPrimaryButton
                       onClick={() => {
                         setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+                        setUploadVisibility('lecturer_only');
+                        setUploadSectionIds([]);
                         setUploadOpen(true);
                       }}
                       icon={<Upload className="w-3.5 h-3.5 shrink-0" />}
@@ -1370,8 +1463,51 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               setContextMenu(null);
             }}
           >
+            {/* Bulk Selection Bar (Lecturer) */}
+            {isLecturer && location.kind !== 'trash' && bulkSelectedIds.length > 0 && (() => {
+              const selectedObjs = files.filter((f) => bulkSelectedIds.includes(f.id) && !f.trashed);
+              const uniqueCourses = Array.from(new Set(selectedObjs.map((f) => f.courseId)));
+              const singleCourseId = uniqueCourses.length === 1 ? uniqueCourses[0] : null;
+              return (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="px-4 py-2 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25 flex items-center justify-between gap-3 text-xs"
+                >
+                  <span className="font-medium text-[var(--text-ink)] tabular-nums">
+                    {t('files.bulk.selectedCount', { count: selectedObjs.length })}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!singleCourseId}
+                      title={!singleCourseId ? t('files.bulk.singleCourseOnly') : undefined}
+                      onClick={() => {
+                        if (!singleCourseId) return;
+                        setVisibilityModalTarget({
+                          mode: 'bulk',
+                          courseId: singleCourseId,
+                          fileIds: selectedObjs.map((f) => f.id),
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--brand-action)] text-white font-medium hover:bg-[var(--brand-action-hover)] disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      {t('files.visibility.action')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkSelectedIds([])}
+                      className="px-2 py-1 rounded-md text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)]/80"
+                    >
+                      {t('common.cancel')}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Trash Banner */}
-            {location.kind === 'trash' && trashCount > 0 && role === 'dosen' && (
+            {location.kind === 'trash' && trashCount > 0 && isLecturer && (
               <div className="px-4 py-2 bg-[var(--semantic-warning-tint)] border-b border-[var(--semantic-warning)]/30/70 flex items-center justify-between gap-3 text-xs">
                 <span className="text-[var(--semantic-warning)]">
                   {t('files.trash.notice')}
@@ -1527,7 +1663,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               <MacFileIcon kind={file.kind} size="sm" />
                               <span className="truncate">{file.name}</span>
                             </span>
-                            {file.tags && file.tags.length > 0 && (
+                            {isLecturer && file.tags && file.tags.length > 0 && (
                               <span className="flex items-center gap-0.5 shrink-0">
                                 {file.tags.slice(0, 2).map((tc) => (
                                   <span
@@ -1558,6 +1694,18 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     <p className="text-xs text-[var(--text-ink-3)] mt-0.5 font-mono tabular-nums">
                       {t(FILE_KIND_LABEL_KEYS[selectedFile.kind]).toUpperCase()} · {selectedFile.size}
                     </p>
+                    {isLecturer && !selectedFile.trashed && (
+                      <div className="mt-2">
+                        <FileVisibilityBadge
+                          visibility={selectedFile.visibility}
+                          visibleSectionIds={selectedFile.visibleSectionIds}
+                          sections={courseSections[selectedFile.courseId]}
+                          onClick={() =>
+                            setVisibilityModalTarget({ mode: 'single', file: selectedFile })
+                          }
+                        />
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1569,9 +1717,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       <Eye className="w-3.5 h-3.5" />
                       {t('files.action.quickLook')}
                     </button>
-                    <p className="mt-4 text-left text-xs text-[var(--text-ink-2)] leading-relaxed line-clamp-6 w-full">
-                      {selectedFile.extractedText}
-                    </p>
+                    {isLecturer && selectedFile.extractedText && (
+                      <p className="mt-4 text-left text-xs text-[var(--text-ink-2)] leading-relaxed line-clamp-6 w-full">
+                        {selectedFile.extractedText}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -1752,7 +1902,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           </p>
                         )}
                         <div className="flex items-center justify-center gap-1.5 mt-1 text-[11px] text-[var(--text-ink-3)] font-mono tabular-nums">
-                          {file.tags && file.tags.length > 0 && (
+                          {isLecturer && file.tags && file.tags.length > 0 && (
                             <span className="inline-flex items-center gap-0.5">
                               {file.tags.map((tc) => (
                                 <span
@@ -1764,6 +1914,24 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           )}
                           <span>{file.size}</span>
                         </div>
+                        {isLecturer && !file.trashed && (
+                          <div className="mt-1.5">
+                            <FileVisibilityBadge
+                              compact
+                              visibility={file.visibility}
+                              visibleSectionIds={file.visibleSectionIds}
+                              sections={courseSections[file.courseId]}
+                              onClick={() =>
+                                setVisibilityModalTarget({ mode: 'single', file })
+                              }
+                            />
+                          </div>
+                        )}
+                        {isLecturer && file.uploadedByName && (
+                          <p className="mt-1 text-[10px] text-[var(--text-ink-3)] truncate max-w-full">
+                            {t('files.uploader.by', { name: file.uploadedByName })}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -1777,7 +1945,29 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 <table className="w-full text-left text-xs border-collapse [&_td:not(:first-child)]:whitespace-nowrap [&_th:not(:first-child)]:whitespace-nowrap [&_td:not(:first-child)]:px-1.5 [&_th:not(:first-child)]:px-1.5">
                   <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
                     <tr>
-                      <th className="py-2 pl-4 pr-2 font-medium">
+                      {isLecturer && location.kind !== 'trash' && (
+                        <th className="py-2 pl-3 pr-1 w-7">
+                          <input
+                            type="checkbox"
+                            aria-label={t('files.bulk.selectAll')}
+                            checked={
+                              sortedFiles.length > 0 &&
+                              sortedFiles.every((f) => bulkSelectedIds.includes(f.id))
+                            }
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              if (e.target.checked) {
+                                setBulkSelectedIds(sortedFiles.map((f) => f.id));
+                              } else {
+                                setBulkSelectedIds([]);
+                              }
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="rounded border-[var(--border-strong)] text-[var(--brand-action)] focus:ring-[var(--brand-action)]"
+                          />
+                        </th>
+                      )}
+                      <th className={`py-2 ${isLecturer && location.kind !== 'trash' ? 'pl-2' : 'pl-4'} pr-2 font-medium`}>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1826,7 +2016,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           {t('files.col.modified')}
                         </button>
                       </th>
-                      <th className="py-2 px-2 font-medium hidden xl:table-cell">{t('files.location.aiContext')}</th>
+                      {isLecturer && location.kind !== 'trash' && (
+                        <th className="py-2 px-2 font-medium">{t('files.visibility.label')}</th>
+                      )}
+                      {isLecturer && (
+                        <th className="py-2 px-2 font-medium hidden xl:table-cell">{t('files.location.aiContext')}</th>
+                      )}
                       <th className="py-2 pr-3 pl-1 w-8" />
                     </tr>
                   </thead>
@@ -1873,7 +2068,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               : 'odd:bg-[var(--bg-surface)] even:bg-[var(--bg-surface-2)]/50 hover:bg-[var(--bg-surface-3)]/70 text-[var(--text-ink)]'
                           }`}
                         >
-                          <td className="py-2 pl-4 pr-2">
+                          {isLecturer && location.kind !== 'trash' && <td className="py-2 pl-3 pr-1 w-7" />}
+                          <td className={`py-2 ${isLecturer && location.kind !== 'trash' ? 'pl-2' : 'pl-4'} pr-2`}>
                             <div className="flex items-center gap-2.5 min-w-0">
                               <MacFolderIcon size="sm" open={isDrop} />
                               {renaming?.type === 'folder' && renaming.id === fld.id ? (
@@ -1924,13 +2120,24 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           >
                             {fld.createdAt}
                           </td>
-                          <td
-                            className={`py-2 px-2 hidden xl:table-cell ${
-                              isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
-                            }`}
-                          >
-                            -
-                          </td>
+                          {isLecturer && location.kind !== 'trash' && (
+                            <td
+                              className={`py-2 px-2 ${
+                                isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              -
+                            </td>
+                          )}
+                          {isLecturer && (
+                            <td
+                              className={`py-2 px-2 hidden xl:table-cell ${
+                                isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              -
+                            </td>
+                          )}
                           <td className="py-2 pr-3 pl-1 text-right">
                             <button
                               type="button"
@@ -1949,11 +2156,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
                     {sortedFiles.map((file) => {
                       const isSelected = selection?.type === 'file' && selection.id === file.id;
+                      const isChecked = bulkSelectedIds.includes(file.id);
                       const courseCode = courses.find((c) => c.id === file.courseId)?.code;
                       return (
                         <tr
                           key={file.id}
-                          draggable={role === 'dosen' && !file.trashed}
+                          draggable={isLecturer && !file.trashed}
                           onDragStart={() => setDraggingFileId(file.id)}
                           onDragEnd={() => {
                             setDraggingFileId(null);
@@ -1974,54 +2182,88 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               : 'odd:bg-[var(--bg-surface)] even:bg-[var(--bg-surface-2)]/50 hover:bg-[var(--bg-surface-3)]/70 text-[var(--text-ink)]'
                           }`}
                         >
-                          <td className="py-2 pl-4 pr-2">
+                          {isLecturer && location.kind !== 'trash' && (
+                            <td className="py-2 pl-3 pr-1 w-7" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                aria-label={file.name}
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setBulkSelectedIds((prev) =>
+                                      prev.includes(file.id) ? prev : [...prev, file.id]
+                                    );
+                                  } else {
+                                    setBulkSelectedIds((prev) =>
+                                      prev.filter((id) => id !== file.id)
+                                    );
+                                  }
+                                }}
+                                className="rounded border-[var(--border-strong)] text-[var(--brand-action)] focus:ring-[var(--brand-action)]"
+                              />
+                            </td>
+                          )}
+                          <td className={`py-2 ${isLecturer && location.kind !== 'trash' ? 'pl-2' : 'pl-4'} pr-2`}>
                             <div className="flex items-center gap-2.5 min-w-0">
                               <MacFileIcon kind={file.kind} size="sm" />
-                              {renaming?.type === 'file' && renaming.id === file.id ? (
-                                <input
-                                  autoFocus
-                                  value={renaming.value}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-                                  onBlur={commitRename}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') commitRename();
-                                    if (e.key === 'Escape') setRenaming(null);
-                                  }}
-                                  className="px-1.5 py-0.5 text-xs rounded border border-[var(--brand-action)]/50 bg-[var(--bg-surface)] text-[var(--text-ink)] focus:outline-none"
-                                />
-                              ) : (
-                                <span className="font-medium truncate">{file.name}</span>
-                              )}
-                              {file.starred && (
-                                <Star
-                                  className={`w-3 h-3 shrink-0 ${
-                                    isSelected
-                                      ? 'text-[var(--on-brand)] fill-[var(--on-brand)]'
-                                      : 'text-[var(--semantic-warning)] fill-[var(--semantic-warning)]'
-                                  }`}
-                                />
-                              )}
-                              {file.tags && file.tags.length > 0 && (
-                                <span className="inline-flex items-center gap-1 shrink-0">
-                                  {file.tags.map((tc) => (
-                                    <span
-                                      key={tc}
-                                      title={t(getTagMeta(tc).labelKey)}
-                                      className={`w-2 h-2 rounded-full ${getTagMeta(tc).dotClass}`}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {renaming?.type === 'file' && renaming.id === file.id ? (
+                                    <input
+                                      autoFocus
+                                      value={renaming.value}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                                      onBlur={commitRename}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') commitRename();
+                                        if (e.key === 'Escape') setRenaming(null);
+                                      }}
+                                      className="px-1.5 py-0.5 text-xs rounded border border-[var(--brand-action)]/50 bg-[var(--bg-surface)] text-[var(--text-ink)] focus:outline-none"
                                     />
-                                  ))}
-                                </span>
-                              )}
-                              {!filterCourseId && location.kind !== 'course' && courseCode && (
-                                <span
-                                  className={`text-[11px] font-mono shrink-0 ${
-                                    isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
-                                  }`}
-                                >
-                                  · {courseCode}
-                                </span>
-                              )}
+                                  ) : (
+                                    <span className="font-medium truncate">{file.name}</span>
+                                  )}
+                                  {file.starred && (
+                                    <Star
+                                      className={`w-3 h-3 shrink-0 ${
+                                        isSelected
+                                          ? 'text-[var(--on-brand)] fill-[var(--on-brand)]'
+                                          : 'text-[var(--semantic-warning)] fill-[var(--semantic-warning)]'
+                                      }`}
+                                    />
+                                  )}
+                                  {isLecturer && file.tags && file.tags.length > 0 && (
+                                    <span className="inline-flex items-center gap-1 shrink-0">
+                                      {file.tags.map((tc) => (
+                                        <span
+                                          key={tc}
+                                          title={t(getTagMeta(tc).labelKey)}
+                                          className={`w-2 h-2 rounded-full ${getTagMeta(tc).dotClass}`}
+                                        />
+                                      ))}
+                                    </span>
+                                  )}
+                                  {!filterCourseId && location.kind !== 'course' && courseCode && (
+                                    <span
+                                      className={`text-[11px] font-mono shrink-0 ${
+                                        isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
+                                      }`}
+                                    >
+                                      · {courseCode}
+                                    </span>
+                                  )}
+                                </div>
+                                {isLecturer && file.uploadedByName && (
+                                  <p
+                                    className={`text-[10px] truncate ${
+                                      isSelected ? 'text-white/80' : 'text-[var(--text-ink-3)]'
+                                    }`}
+                                  >
+                                    {t('files.uploader.by', { name: file.uploadedByName })}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </td>
                           <td
@@ -2045,19 +2287,34 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           >
                             {file.uploadedAt}
                           </td>
-                          <td className="py-2 px-2 hidden xl:table-cell">
-                            <span
-                              className={`text-xs font-medium ${
-                                isSelected
-                                  ? 'text-white'
-                                  : file.attachedToAI
-                                  ? 'text-[var(--semantic-success)]'
-                                  : 'text-[var(--text-ink-3)]'
-                              }`}
-                            >
-                              {file.attachedToAI ? t('files.ai.attached') : t('files.ai.off')}
-                            </span>
-                          </td>
+                          {isLecturer && location.kind !== 'trash' && (
+                            <td className="py-2 px-2">
+                              <FileVisibilityBadge
+                                selected={isSelected}
+                                visibility={file.visibility}
+                                visibleSectionIds={file.visibleSectionIds}
+                                sections={courseSections[file.courseId]}
+                                onClick={() =>
+                                  setVisibilityModalTarget({ mode: 'single', file })
+                                }
+                              />
+                            </td>
+                          )}
+                          {isLecturer && (
+                            <td className="py-2 px-2 hidden xl:table-cell">
+                              <span
+                                className={`text-xs font-medium ${
+                                  isSelected
+                                    ? 'text-white'
+                                    : file.attachedToAI
+                                    ? 'text-[var(--semantic-success)]'
+                                    : 'text-[var(--text-ink-3)]'
+                                }`}
+                              >
+                                {file.attachedToAI ? t('files.ai.attached') : t('files.ai.off')}
+                              </span>
+                            </td>
+                          )}
                           <td className="py-2 pr-3 pl-1 text-right">
                             <button
                               type="button"
@@ -2110,8 +2367,21 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     setContextMenu(null);
                   }}
                 />
-                {role === 'dosen' && (
+                {isLecturer && (
                   <>
+                    <ContextMenuBtn
+                      icon={<Users className="w-3.5 h-3.5" />}
+                      label={t('files.visibility.action')}
+                      onClick={() => {
+                        setVisibilityModalTarget({
+                          mode: 'folder',
+                          courseId: targetFolder.courseId,
+                          folderId: targetFolder.id,
+                          folderName: targetFolder.name,
+                        });
+                        setContextMenu(null);
+                      }}
+                    />
                     <ContextMenuBtn
                       icon={<Pencil className="w-3.5 h-3.5" />}
                       label={t('files.action.rename')}
@@ -2163,9 +2433,17 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   }}
                 />
 
-                {role === 'dosen' && !targetFile.trashed && (
+                {isLecturer && !targetFile.trashed && (
                   <>
                     <div className="my-1 border-t border-[var(--border-subtle)]" />
+                    <ContextMenuBtn
+                      icon={<Users className="w-3.5 h-3.5" />}
+                      label={t('files.visibility.action')}
+                      onClick={() => {
+                        setVisibilityModalTarget({ mode: 'single', file: targetFile });
+                        setContextMenu(null);
+                      }}
+                    />
                     <ContextMenuBtn
                       icon={<Pencil className="w-3.5 h-3.5" />}
                       label={t('files.action.rename')}
@@ -2193,8 +2471,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </>
                 )}
 
-                {/* Finder Tag Dots Strip */}
-                {!targetFile.trashed && (
+                {/* Finder Tag Dots Strip (lecturer only) */}
+                {isLecturer && !targetFile.trashed && (
                   <div className="px-3 py-2 border-t border-[var(--border-subtle)] mt-1">
                     <p className="text-[10px] font-medium text-[var(--text-ink-3)] mb-1.5">{t('files.tags.title')}</p>
                     <div className="flex items-center justify-between">
@@ -2216,7 +2494,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </div>
                 )}
 
-                {role === 'dosen' && (
+                {isLecturer && (
                   <>
                     <div className="my-1 border-t border-[var(--border-subtle)]" />
                     {targetFile.trashed ? (
@@ -2284,30 +2562,32 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] mr-1">
-                  <button
-                    type="button"
-                    onClick={() => setQuickLookTab('document')}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                      quickLookTab === 'document'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
-                        : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                    }`}
-                  >
-                    {t('preview.tab.document')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQuickLookTab('details')}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                      quickLookTab === 'details'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
-                        : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                    }`}
-                  >
-                    {t('preview.tab.details')}
-                  </button>
-                </div>
+                {isLecturer && (
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] mr-1">
+                    <button
+                      type="button"
+                      onClick={() => setQuickLookTab('document')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                        quickLookTab === 'document'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                      }`}
+                    >
+                      {t('preview.tab.document')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickLookTab('details')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                        quickLookTab === 'details'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                      }`}
+                    >
+                      {t('preview.tab.details')}
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setQuickLookExpanded((v) => !v)}
@@ -2340,14 +2620,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               </div>
             </div>
 
-            {quickLookTab === 'document' ? (
+            {!isLecturer || quickLookTab === 'document' ? (
               <FilePreviewBody
                 target={{
                   kind: 'courseFile',
                   fileId: quickLookFile.id,
                   fileName: quickLookFile.name,
                   subtitle: `${courses.find((c) => c.id === quickLookFile.courseId)?.code ?? ''} · ${quickLookFile.size}`,
-                  extractedText: quickLookFile.extractedText,
+                  extractedText: isLecturer ? quickLookFile.extractedText : undefined,
                 }}
                 keyboardEnabled
                 onDownload={() => void downloadCourseFile(quickLookFile.id)}
@@ -2355,7 +2635,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             ) : (
               <div className="p-6 overflow-y-auto space-y-5 flex-1">
                 <div className="p-4 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
-                  {quickLookFile.extractedText}
+                  {quickLookFile.extractedText ?? ''}
                 </div>
 
                 {quickLookFile.aiSuggestions && (
@@ -2367,10 +2647,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </div>
                 )}
 
-                {quickLookFile.versions.length > 0 && (
+                {(quickLookFile.versions ?? []).length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs font-semibold text-[var(--text-ink-2)]">{t('files.version.saved')}</p>
-                    {quickLookFile.versions.map((ver) => (
+                    {(quickLookFile.versions ?? []).map((ver) => (
                       <div
                         key={ver.id}
                         className="px-3.5 py-2.5 rounded-lg border border-[var(--border-subtle)] flex items-center justify-between text-xs"
@@ -2381,7 +2661,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             {ver.savedAt} · {ver.size}
                           </p>
                         </div>
-                        {role === 'dosen' && !quickLookFile.trashed && (
+                        {!quickLookFile.trashed && (
                           <button
                             type="button"
                             onClick={() => restoreFileVersion(quickLookFile.id, ver.id)}
@@ -2556,6 +2836,82 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 />
               </div>
 
+              {/* Upload Visibility Picker (defaults to Lecturer only / draft) */}
+              {(() => {
+                const targetCourse = activeCourseScopeId ?? uploadCourseId;
+                const targetSections = courseSections[targetCourse] ?? [];
+                return (
+                  <div className="space-y-2 pt-1">
+                    <label className="block text-xs font-medium text-[var(--text-ink-2)]">
+                      {t('files.visibility.label')}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'lecturer_only', label: t('files.visibility.badgeLecturerOnly'), icon: Lock },
+                          { id: 'all', label: t('files.visibility.badgeAll'), icon: Globe },
+                          { id: 'sections', label: t('files.visibility.optionSections'), icon: Users },
+                        ] as const
+                      ).map((opt) => {
+                        const OptIcon = opt.icon;
+                        const active = uploadVisibility === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setUploadVisibility(opt.id)}
+                            className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                              active
+                                ? 'bg-[var(--brand-tint-soft)] border-[var(--brand-action)] text-[var(--brand-text)]'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                            }`}
+                          >
+                            <OptIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {uploadVisibility === 'sections' && (
+                      <div className="p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+                        {targetSections.length === 0 ? (
+                          <p className="text-[11px] text-[var(--semantic-warning)]">
+                            {t('files.visibility.noSectionsInCourse')}
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {targetSections.map((sec) => {
+                              const picked = uploadSectionIds.includes(sec.id);
+                              return (
+                                <button
+                                  key={sec.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setUploadSectionIds((prev) =>
+                                      prev.includes(sec.id)
+                                        ? prev.filter((id) => id !== sec.id)
+                                        : [...prev, sec.id]
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium ${
+                                    picked
+                                      ? 'bg-[var(--brand-action)] border-[var(--brand-action)] text-white'
+                                      : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-ink-2)]'
+                                  }`}
+                                >
+                                  {picked && <Check className="w-3 h-3" />}
+                                  <span>{sec.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -2566,7 +2922,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
+                  disabled={uploadVisibility === 'sections' && uploadSectionIds.length === 0}
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40"
                 >
                   {t('files.action.uploadToFolder')}
                 </button>
@@ -2574,7 +2931,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             </form>
       </AnimatedModal>
 
-      {role === 'dosen' && activeCourseScopeId && (
+      {isLecturer && (
+        <FileVisibilityModal
+          target={visibilityModalTarget}
+          onClose={() => setVisibilityModalTarget(null)}
+          onApplied={() => setBulkSelectedIds([])}
+        />
+      )}
+
+      {isLecturer && activeCourseScopeId && (
         <FolderSnapshotsModal
           open={snapshotsOpen}
           courseId={activeCourseScopeId}

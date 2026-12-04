@@ -1,21 +1,44 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { courseFiles, courseFolders, courseFolderSnapshots } from '../db/schema.ts';
+import {
+  assignments,
+  courseFiles,
+  courseFolders,
+  courseFolderSnapshots,
+  lessons,
+  liveSessions,
+} from '../db/schema.ts';
 import type {
   CourseFile,
   CourseFileKind,
+  CourseFileVisibility,
   CourseFolder,
   CourseFolderSnapshot,
   CourseFolderSnapshotEntry,
   FileTagColor,
   FileVersion,
+  StudentCourseFile,
 } from '../../src/types/lms.ts';
+import {
+  collectCourseFileUsageReferences,
+  isValidCourseFileVisibility,
+  type FileUsageReference,
+} from '../../src/shared/fileVisibility.ts';
 
 export interface StoredFileRecord extends CourseFile {
   storagePath?: string | null;
-  sizeBytes?: number;
-  mimeType?: string;
+  sizeBytes: number;
+  mimeType: string;
   checksumSha256?: string | null;
+  extractedText: string;
+  attachedToAI: boolean;
+  versions: FileVersion[];
+  uploadedById: string | null;
+  uploadedByName: string | null;
+  visibility: CourseFileVisibility;
+  visibleSectionIds: string[];
+  versionCount: number;
+  latestVersionLabel: string | null;
 }
 
 export function mapFolderRow(row: typeof courseFolders.$inferSelect): CourseFolder {
@@ -29,7 +52,25 @@ export function mapFolderRow(row: typeof courseFolders.$inferSelect): CourseFold
   };
 }
 
+function normalizeVisibility(raw: unknown): CourseFileVisibility {
+  return isValidCourseFileVisibility(raw) ? raw : 'all';
+}
+
+function normalizeSectionIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.trim())
+    )
+  );
+}
+
 export function mapFileRow(row: typeof courseFiles.$inferSelect): StoredFileRecord {
+  const versions = Array.isArray(row.versions) ? (row.versions as FileVersion[]) : [];
+  const visibility = normalizeVisibility(row.visibility);
+  const visibleSectionIds = visibility === 'sections' ? normalizeSectionIds(row.visibleSectionIds) : [];
   return {
     id: row.id,
     courseId: row.courseId,
@@ -45,11 +86,41 @@ export function mapFileRow(row: typeof courseFiles.$inferSelect): StoredFileReco
     tags: (row.tags as FileTagColor[]) ?? [],
     trashed: row.trashed,
     deletedAt: row.deletedAt?.toISOString() ?? null,
-    versions: (row.versions as FileVersion[]) ?? [],
+    versions,
+    versionCount: versions.length,
+    latestVersionLabel: versions[0]?.label ?? null,
     storagePath: row.storagePath,
     sizeBytes: row.sizeBytes,
     mimeType: row.mimeType,
     checksumSha256: row.checksumSha256,
+    uploadedById: row.uploadedById ?? null,
+    uploadedByName: row.uploadedByName ?? null,
+    visibility,
+    visibleSectionIds,
+  };
+}
+
+/**
+ * Strips lecturer-only and storage-internal fields before sending course files
+ * to a student (role === 'mahasiswa').
+ */
+export function mapFileForStudent(
+  file: StoredFileRecord | typeof courseFiles.$inferSelect
+): StudentCourseFile {
+  const versions = Array.isArray(file.versions) ? (file.versions as FileVersion[]) : [];
+  return {
+    id: file.id,
+    courseId: file.courseId,
+    folderId: file.folderId,
+    name: file.name,
+    kind: file.kind as CourseFileKind,
+    size: file.size,
+    sizeBytes: typeof file.sizeBytes === 'number' ? file.sizeBytes : 0,
+    mimeType: typeof file.mimeType === 'string' ? file.mimeType : 'application/octet-stream',
+    uploadedAt: file.uploadedAt,
+    starred: Boolean(file.starred),
+    versionCount: versions.length,
+    latestVersionLabel: versions[0]?.label ?? null,
   };
 }
 
@@ -67,7 +138,7 @@ export async function listFoldersForCourses(courseIds: string[]): Promise<Course
 export async function listFilesForCourses(
   courseIds: string[],
   options?: { includeTrashed?: boolean }
-): Promise<CourseFile[]> {
+): Promise<StoredFileRecord[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
   const whereClause = options?.includeTrashed
@@ -96,6 +167,81 @@ export async function listCourseContextFiles(courseId: string): Promise<StoredFi
     )
     .orderBy(desc(courseFiles.createdAt));
   return rows.map(mapFileRow);
+}
+
+export async function listFileIdsInFolder(
+  courseId: string,
+  folderId: string | null,
+  includeSubfolders: boolean
+): Promise<string[]> {
+  const db = getDb();
+  if (!includeSubfolders) {
+    const whereClause =
+      folderId === null
+        ? and(
+            eq(courseFiles.courseId, courseId),
+            isNull(courseFiles.folderId),
+            eq(courseFiles.trashed, false),
+            isNull(courseFiles.deletedAt)
+          )
+        : and(
+            eq(courseFiles.courseId, courseId),
+            eq(courseFiles.folderId, folderId),
+            eq(courseFiles.trashed, false),
+            isNull(courseFiles.deletedAt)
+          );
+    const rows = await db
+      .select({ id: courseFiles.id })
+      .from(courseFiles)
+      .where(whereClause);
+    return rows.map((r) => r.id);
+  }
+
+  // Include all active files when targeting course root recursively
+  if (folderId === null) {
+    const rows = await db
+      .select({ id: courseFiles.id })
+      .from(courseFiles)
+      .where(
+        and(
+          eq(courseFiles.courseId, courseId),
+          eq(courseFiles.trashed, false),
+          isNull(courseFiles.deletedAt)
+        )
+      );
+    return rows.map((r) => r.id);
+  }
+
+  // BFS over folders in the course to gather descendant folder IDs
+  const allFolders = await db
+    .select({ id: courseFolders.id, parentId: courseFolders.parentId })
+    .from(courseFolders)
+    .where(eq(courseFolders.courseId, courseId));
+
+  const targetFolderIds = new Set<string>([folderId]);
+  const queue: string[] = [folderId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const f of allFolders) {
+      if (f.parentId === current && !targetFolderIds.has(f.id)) {
+        targetFolderIds.add(f.id);
+        queue.push(f.id);
+      }
+    }
+  }
+
+  const rows = await db
+    .select({ id: courseFiles.id })
+    .from(courseFiles)
+    .where(
+      and(
+        eq(courseFiles.courseId, courseId),
+        inArray(courseFiles.folderId, Array.from(targetFolderIds)),
+        eq(courseFiles.trashed, false),
+        isNull(courseFiles.deletedAt)
+      )
+    );
+  return rows.map((r) => r.id);
 }
 
 export async function findFolderById(folderId: string) {
@@ -184,6 +330,10 @@ export async function createFileRecord(params: {
   storagePath: string | null;
   checksumSha256: string | null;
   extractedText: string;
+  uploadedById?: string | null;
+  uploadedByName?: string | null;
+  visibility?: CourseFileVisibility;
+  visibleSectionIds?: string[];
 }): Promise<StoredFileRecord> {
   const db = getDb();
   const now = new Date();
@@ -196,6 +346,10 @@ export async function createFileRecord(params: {
       extractedText: params.extractedText,
     },
   ];
+
+  const visibility: CourseFileVisibility = params.visibility ?? 'lecturer_only';
+  const visibleSectionIds =
+    visibility === 'sections' ? normalizeSectionIds(params.visibleSectionIds) : [];
 
   const [row] = await db
     .insert(courseFiles)
@@ -211,6 +365,10 @@ export async function createFileRecord(params: {
       storagePath: params.storagePath,
       checksumSha256: params.checksumSha256,
       uploadedAt: 'Just now',
+      uploadedById: params.uploadedById ?? null,
+      uploadedByName: params.uploadedByName ?? null,
+      visibility,
+      visibleSectionIds,
       extractedText: params.extractedText,
       attachedToAI: true,
       starred: false,
@@ -240,6 +398,8 @@ export async function updateFileRecord(
     aiSuggestions: string | null;
     extractedText: string;
     versions: FileVersion[];
+    visibility: CourseFileVisibility;
+    visibleSectionIds: string[];
   }>
 ): Promise<StoredFileRecord | null> {
   const db = getDb();
@@ -251,16 +411,101 @@ export async function updateFileRecord(
   return row ? mapFileRow(row) : null;
 }
 
+export async function updateFilesVisibility(
+  courseId: string,
+  fileIds: string[],
+  visibility: CourseFileVisibility,
+  visibleSectionIds: string[]
+): Promise<StoredFileRecord[]> {
+  if (fileIds.length === 0) return [];
+  const db = getDb();
+  const normalizedIds = visibility === 'sections' ? normalizeSectionIds(visibleSectionIds) : [];
+  const rows = await db
+    .update(courseFiles)
+    .set({
+      visibility,
+      visibleSectionIds: normalizedIds,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(courseFiles.courseId, courseId),
+        inArray(courseFiles.id, fileIds),
+        eq(courseFiles.trashed, false),
+        isNull(courseFiles.deletedAt)
+      )
+    )
+    .returning();
+  return rows.map(mapFileRow);
+}
+
+export async function findCourseFileUsageReferences(
+  courseId: string,
+  fileIds: string[]
+): Promise<FileUsageReference[]> {
+  if (fileIds.length === 0) return [];
+  const db = getDb();
+  const [lessonRows, assignmentRows, liveSessionRows] = await Promise.all([
+    db
+      .select({
+        id: lessons.id,
+        title: lessons.title,
+        contentBlocks: lessons.contentBlocks,
+        attachments: lessons.attachments,
+        elements: lessons.elements,
+        activities: lessons.activities,
+      })
+      .from(lessons)
+      .where(eq(lessons.courseId, courseId)),
+    db
+      .select({
+        id: assignments.id,
+        title: assignments.title,
+        brief: assignments.brief,
+        instructions: assignments.instructions,
+        attachments: assignments.attachments,
+        elements: assignments.elements,
+        activities: assignments.activities,
+      })
+      .from(assignments)
+      .where(and(eq(assignments.courseId, courseId), isNull(assignments.archivedAt))),
+    db
+      .select({
+        id: liveSessions.id,
+        title: liveSessions.title,
+        elements: liveSessions.elements,
+        activities: liveSessions.activities,
+      })
+      .from(liveSessions)
+      .where(eq(liveSessions.courseId, courseId)),
+  ]);
+
+  return collectCourseFileUsageReferences({
+    targetFileIds: fileIds,
+    lessons: lessonRows,
+    assignments: assignmentRows,
+    liveSessions: liveSessionRows,
+  });
+}
+
 export async function softDeleteFileRecord(fileId: string): Promise<StoredFileRecord | null> {
   const db = getDb();
   const now = new Date();
-  const [row] = await db.update(courseFiles).set({ trashed: true, deletedAt: now, updatedAt: now }).where(eq(courseFiles.id, fileId)).returning();
+  const [row] = await db
+    .update(courseFiles)
+    .set({ trashed: true, deletedAt: now, updatedAt: now })
+    .where(eq(courseFiles.id, fileId))
+    .returning();
   return row ? mapFileRow(row) : null;
 }
 
 export async function restoreFileRecord(fileId: string): Promise<StoredFileRecord | null> {
   const db = getDb();
-  const [row] = await db.update(courseFiles).set({ trashed: false, deletedAt: null, updatedAt: new Date() }).where(eq(courseFiles.id, fileId)).returning();
+  const [row] = await db
+    .update(courseFiles)
+    .set({ trashed: false, deletedAt: null, updatedAt: new Date() })
+    .where(eq(courseFiles.id, fileId))
+    .returning();
   return row ? mapFileRow(row) : null;
 }
 
@@ -373,6 +618,10 @@ export async function createFolderSnapshot(params: {
     tags: Array.isArray(f.tags) ? (f.tags as FileTagColor[]) : [],
     starred: f.starred,
     attachedToAI: f.attachedToAI,
+    uploadedById: f.uploadedById ?? null,
+    uploadedByName: f.uploadedByName ?? null,
+    visibility: normalizeVisibility(f.visibility),
+    visibleSectionIds: normalizeSectionIds(f.visibleSectionIds),
   }));
 
   const id =
@@ -411,7 +660,7 @@ export async function restoreFolderSnapshot(params: {
       snapshot: CourseFolderSnapshot;
       restoredCount: number;
       trashedNewerCount: number;
-      files: CourseFile[];
+      files: StoredFileRecord[];
     }
   | { ok: false; status: number; error: string }
 > {
@@ -479,6 +728,12 @@ export async function restoreFolderSnapshot(params: {
         )
         .limit(1);
 
+      const restoredVisibility = normalizeVisibility(entry.visibility ?? existing?.visibility ?? 'all');
+      const restoredVisibleSectionIds =
+        restoredVisibility === 'sections'
+          ? normalizeSectionIds(entry.visibleSectionIds ?? existing?.visibleSectionIds ?? [])
+          : [];
+
       if (existing) {
         await tx
           .update(courseFiles)
@@ -497,6 +752,12 @@ export async function restoreFolderSnapshot(params: {
             tags: entry.tags,
             starred: entry.starred,
             attachedToAI: entry.attachedToAI,
+            uploadedById:
+              entry.uploadedById !== undefined ? entry.uploadedById : existing.uploadedById,
+            uploadedByName:
+              entry.uploadedByName !== undefined ? entry.uploadedByName : existing.uploadedByName,
+            visibility: restoredVisibility,
+            visibleSectionIds: restoredVisibleSectionIds,
             trashed: false,
             deletedAt: null,
             updatedAt: now,
@@ -515,6 +776,10 @@ export async function restoreFolderSnapshot(params: {
           storagePath: entry.storagePath ?? null,
           checksumSha256: entry.checksumSha256 ?? null,
           uploadedAt: 'Restored',
+          uploadedById: entry.uploadedById ?? snapshot.createdById ?? null,
+          uploadedByName: entry.uploadedByName ?? (snapshot.createdByName || null),
+          visibility: restoredVisibility,
+          visibleSectionIds: restoredVisibleSectionIds,
           extractedText: entry.extractedText,
           attachedToAI: entry.attachedToAI,
           starred: entry.starred,
@@ -533,3 +798,4 @@ export async function restoreFolderSnapshot(params: {
   const files = await listFilesForCourses([params.courseId], { includeTrashed: true });
   return { ok: true, snapshot, restoredCount, trashedNewerCount, files };
 }
+

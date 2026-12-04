@@ -22,6 +22,7 @@ import {
   CourseExam,
   CourseFile,
   CourseFileKind,
+  CourseFileVisibility,
   CourseFolder,
   CourseSection,
   RpsPlan,
@@ -51,6 +52,7 @@ import {
   WorkspaceCourseSection,
 } from '../types/lms';
 import { applyAttendanceChangesLocally } from '../shared/attendanceMatrix';
+import type { FileUsageReference } from '../shared/fileVisibility';
 import { resolvePathDeepLink, resolveRouteRedirect, type NavUserRole } from '../shared/navigation';
 import {
   canGoBackInHistory,
@@ -739,7 +741,12 @@ interface LMSContextValue {
     size: string,
     extractedText: string,
     folderId?: string | null,
-    fileOptions?: { mimeType?: string; contentBase64?: string }
+    fileOptions?: {
+      mimeType?: string;
+      contentBase64?: string;
+      visibility?: CourseFileVisibility;
+      visibleSectionIds?: string[];
+    }
   ) => Promise<CourseFile | null>;
   downloadCourseFile: (fileId: string) => Promise<void>;
   createFolder: (
@@ -755,6 +762,29 @@ interface LMSContextValue {
     targetFolderId: string | null,
     targetCourseId?: string
   ) => Promise<void>;
+  setFileVisibility: (
+    fileId: string,
+    visibility: CourseFileVisibility,
+    sectionIds?: string[]
+  ) => Promise<boolean>;
+  setBulkFilesVisibility: (
+    courseId: string,
+    payload: {
+      fileIds?: string[];
+      folderId?: string | null;
+      includeSubfolders?: boolean;
+      visibility: CourseFileVisibility;
+      sectionIds?: string[];
+    }
+  ) => Promise<number>;
+  checkFilesUsage: (
+    courseId: string,
+    payload: {
+      fileIds?: string[];
+      folderId?: string | null;
+      includeSubfolders?: boolean;
+    }
+  ) => Promise<FileUsageReference[]>;
   toggleFileStar: (fileId: string) => Promise<void>;
   toggleFileTag: (fileId: string, tag: FileTagColor) => Promise<void>;
   trashFile: (fileId: string) => Promise<void>;
@@ -4890,7 +4920,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       size: string,
       extractedText: string,
       folderId: string | null = null,
-      fileOptions?: { mimeType?: string; contentBase64?: string }
+      fileOptions?: {
+        mimeType?: string;
+        contentBase64?: string;
+        visibility?: CourseFileVisibility;
+        visibleSectionIds?: string[];
+      }
     ): Promise<CourseFile | null> => {
       const prevSnapshot = files;
       try {
@@ -4905,6 +4940,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               folderId,
               mimeType: fileOptions?.mimeType,
               contentBase64: fileOptions?.contentBase64,
+              visibility: fileOptions?.visibility,
+              visibleSectionIds: fileOptions?.visibleSectionIds,
             },
             generateRequestId()
           )
@@ -5055,6 +5092,84 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     },
     [patchFile]
+  );
+
+  const setFileVisibility = useCallback(
+    async (
+      fileId: string,
+      visibility: CourseFileVisibility,
+      sectionIds: string[] = []
+    ): Promise<boolean> => {
+      const prevSnapshot = files;
+      try {
+        const data = unwrapResult(
+          await api.files.patchFile(
+            fileId,
+            { action: 'set_visibility', visibility, sectionIds },
+            generateRequestId()
+          )
+        );
+        setFiles((prev) => prev.map((f) => (f.id === fileId ? data.file : f)));
+        pushToast(t('files.visibility.updatedSingle'), 'success');
+        return true;
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('lms.toast.fileUpdateFailed')), 'error');
+        return false;
+      }
+    },
+    [files, pushToast]
+  );
+
+  const setBulkFilesVisibility = useCallback(
+    async (
+      courseId: string,
+      payload: {
+        fileIds?: string[];
+        folderId?: string | null;
+        includeSubfolders?: boolean;
+        visibility: CourseFileVisibility;
+        sectionIds?: string[];
+      }
+    ): Promise<number> => {
+      const prevSnapshot = files;
+      try {
+        const data = unwrapResult(
+          await api.files.setBulkVisibility(courseId, payload, generateRequestId())
+        );
+        const byId = new Map(data.files.map((f) => [f.id, f]));
+        setFiles((prev) => prev.map((f) => byId.get(f.id) ?? f));
+        pushToast(
+          t('files.visibility.updatedBulk', { count: data.updatedCount }),
+          'success'
+        );
+        return data.updatedCount;
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('lms.toast.fileUpdateFailed')), 'error');
+        return 0;
+      }
+    },
+    [files, pushToast]
+  );
+
+  const checkFilesUsage = useCallback(
+    async (
+      courseId: string,
+      payload: {
+        fileIds?: string[];
+        folderId?: string | null;
+        includeSubfolders?: boolean;
+      }
+    ): Promise<FileUsageReference[]> => {
+      try {
+        const data = unwrapResult(await api.files.checkUsage(courseId, payload));
+        return data.references ?? [];
+      } catch {
+        return [];
+      }
+    },
+    []
   );
 
   const toggleFileStar = useCallback(
@@ -5535,6 +5650,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteFolder,
     renameFile,
     moveFileToFolder,
+    setFileVisibility,
+    setBulkFilesVisibility,
+    checkFilesUsage,
     toggleFileStar,
     toggleFileTag,
     trashFile,

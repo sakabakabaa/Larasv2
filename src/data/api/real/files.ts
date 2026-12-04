@@ -82,6 +82,28 @@ export function createRealFilesApi(): FilesApi {
         return res;
       });
     },
+    setBulkVisibility(courseId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/files/visibility`,
+          {
+            method: 'POST',
+            body: payload,
+            requestId,
+          }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    checkUsage(courseId, payload) {
+      return safeApiCall(() =>
+        rawApiRequest<any>(`/api/courses/${encodeURIComponent(courseId)}/files/usage`, {
+          method: 'POST',
+          body: payload,
+        })
+      );
+    },
     restoreFile(fileId, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

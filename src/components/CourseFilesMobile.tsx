@@ -11,9 +11,11 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  Globe,
   HardDrive,
   History,
   Info,
+  Lock,
   Maximize2,
   MoreHorizontal,
   Pencil,
@@ -25,6 +27,7 @@ import {
   Star,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -34,6 +37,7 @@ import { useMotionPreference } from '../context/MotionContext';
 import {
   CourseFile,
   CourseFileKind,
+  CourseFileVisibility,
   CourseFolder,
   FileTagColor,
 } from '../types/lms';
@@ -43,6 +47,8 @@ import { EmptyState, ErrorState, LogoLoader } from './states';
 import { DRAWER_SPRING, FAST_TRANSITION } from './motion';
 import { Select } from './ui/controls';
 import { FilePreviewBody } from './preview/FilePreviewBody';
+import { FileVisibilityBadge } from './files/FileVisibilityBadge';
+import { FileVisibilityModal, type FileVisibilityTarget } from './files/FileVisibilityModal';
 
 export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
 
@@ -87,6 +93,8 @@ export interface CourseFilesMobileProps {
   sortedFiles: CourseFile[];
   searchQuery: string;
   setSearchQuery: (q: string) => void;
+  visibilityFilter: 'any' | CourseFileVisibility;
+  setVisibilityFilter: (v: 'any' | CourseFileVisibility) => void;
   sortKey: MobileFinderSortKey;
   sortAsc: boolean;
   onSortClick: (key: MobileFinderSortKey) => void;
@@ -164,6 +172,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   sortedFiles,
   searchQuery,
   setSearchQuery,
+  visibilityFilter,
+  setVisibilityFilter,
   sortKey,
   sortAsc,
   onSortClick,
@@ -177,6 +187,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   const {
     role,
     courses,
+    courseSectionsByCourse: courseSections,
     files,
     folders,
     workspaceLoading,
@@ -233,6 +244,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [moveFileIds, setMoveFileIds] = useState<string[] | null>(null);
+  const [visibilityTarget, setVisibilityTarget] = useState<FileVisibilityTarget | null>(null);
 
   // Upload bottom sheet
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -245,6 +257,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   const [uploadText, setUploadText] = useState('');
   const [uploadMimeType, setUploadMimeType] = useState('text/plain');
   const [uploadBase64, setUploadBase64] = useState<string | undefined>(undefined);
+  const [uploadVisibility, setUploadVisibility] = useState<CourseFileVisibility>('lecturer_only');
+  const [uploadVisibleSectionIds, setUploadVisibleSectionIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
 
   // Long-press multi-select state
@@ -271,7 +285,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (renameTarget) setRenameTarget(null);
+      if (visibilityTarget) setVisibilityTarget(null);
+      else if (renameTarget) setRenameTarget(null);
       else if (moveFileIds) setMoveFileIds(null);
       else if (newFolderOpen) setNewFolderOpen(false);
       else if (uploadOpen) setUploadOpen(false);
@@ -283,6 +298,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    visibilityTarget,
     renameTarget,
     moveFileIds,
     newFolderOpen,
@@ -508,9 +524,17 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     }
   };
 
+  const openMobileUploadSheet = () => {
+    setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+    setUploadVisibility('lecturer_only');
+    setUploadVisibleSectionIds([]);
+    setUploadOpen(true);
+  };
+
   const handleMobileUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadName.trim() || !isLecturer) return;
+    if (uploadVisibility === 'sections' && uploadVisibleSectionIds.length === 0) return;
     setUploading(true);
     try {
       const targetCourseId = activeCourseScopeId ?? uploadCourseId;
@@ -521,13 +545,20 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
         uploadSize,
         uploadText.trim() || `Konten terekstrak dari ${uploadName.trim()}.`,
         currentFolderId,
-        { mimeType: uploadMimeType, contentBase64: uploadBase64 }
+        {
+          mimeType: uploadMimeType,
+          contentBase64: uploadBase64,
+          visibility: uploadVisibility,
+          visibleSectionIds: uploadVisibility === 'sections' ? uploadVisibleSectionIds : [],
+        }
       );
       if (created) {
         setUploadOpen(false);
         setUploadName('');
         setUploadText('');
         setUploadBase64(undefined);
+        setUploadVisibility('lecturer_only');
+        setUploadVisibleSectionIds([]);
       }
     } finally {
       setUploading(false);
@@ -591,7 +622,9 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             <div>
               <h1 className="text-xl font-bold text-[var(--text-ink)] tracking-tight">{t('files.title')}</h1>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-                {t('files.mobile.summary', { files: t('files.fileCount', { count: activeFilesAll.length }), ai: aiActiveCount })}
+                {isLecturer
+                  ? t('files.mobile.summary', { files: t('files.fileCount', { count: activeFilesAll.length }), ai: aiActiveCount })
+                  : t('files.fileCount', { count: activeFilesAll.length })}
               </p>
             </div>
           </div>
@@ -640,12 +673,14 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 count={starredCount}
                 onClick={() => openLocationScreen({ kind: 'starred' })}
               />
-              <LocationRow
-                icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" aria-hidden="true" />}
-                label={t('files.location.aiContext')}
-                count={aiActiveCount}
-                onClick={() => openLocationScreen({ kind: 'ai_context' })}
-              />
+              {isLecturer && (
+                <LocationRow
+                  icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" aria-hidden="true" />}
+                  label={t('files.location.aiContext')}
+                  count={aiActiveCount}
+                  onClick={() => openLocationScreen({ kind: 'ai_context' })}
+                />
+              )}
               {isLecturer && (
                 <LocationRow
                   icon={<Trash2 className="w-5 h-5 text-[var(--text-ink-3)]" aria-hidden="true" />}
@@ -683,24 +718,26 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             </div>
           </section>
 
-          {/* Tags Section */}
-          <section aria-label={t('files.tags.title')} className="space-y-1.5">
-            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</h2>
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
-              {FINDER_TAGS.map((tag) => {
-                const count = activeFilesAll.filter((f) => f.tags?.includes(tag.color)).length;
-                return (
-                  <LocationRow
-                    key={tag.color}
-                    icon={<span className={`w-3 h-3 rounded-full ${tag.dotClass} shrink-0`} aria-hidden="true" />}
-                    label={t(tag.labelKey)}
-                    count={count}
-                    onClick={() => openLocationScreen({ kind: 'tag', tag: tag.color })}
-                  />
-                );
-              })}
-            </div>
-          </section>
+          {/* Tags Section (Lecturer only) */}
+          {isLecturer && (
+            <section aria-label={t('files.tags.title')} className="space-y-1.5">
+              <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</h2>
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
+                {FINDER_TAGS.map((tag) => {
+                  const count = activeFilesAll.filter((f) => f.tags?.includes(tag.color)).length;
+                  return (
+                    <LocationRow
+                      key={tag.color}
+                      icon={<span className={`w-3 h-3 rounded-full ${tag.dotClass} shrink-0`} aria-hidden="true" />}
+                      label={t(tag.labelKey)}
+                      count={count}
+                      onClick={() => openLocationScreen({ kind: 'tag', tag: tag.color })}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         /* ======================================================
@@ -842,7 +879,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               onClick={() => setSortSheetOpen(true)}
               aria-label={t('files.sort.openAria')}
               className={`relative min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${FOCUS_RING} ${
-                kindFilter !== 'all'
+                kindFilter !== 'all' || (isLecturer && visibilityFilter !== 'any')
                   ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}
@@ -857,6 +894,15 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               {t('files.mobile.sortSummary', { label: t(SORT_OPTIONS.find((s) => s.key === sortKey)?.labelKey ?? 'files.col.name'), order: sortAsc ? 'A–Z' : 'Z–A' })}
               {kindFilter !== 'all'
                 ? ` · ${t(FILE_KIND_OPTIONS.find((k) => k.id === kindFilter)?.labelKey ?? 'files.filter.allKinds')}`
+                : ''}
+              {isLecturer && visibilityFilter !== 'any'
+                ? ` · ${
+                    visibilityFilter === 'all'
+                      ? t('files.visibility.optionAll')
+                      : visibilityFilter === 'sections'
+                      ? t('files.visibility.optionSections')
+                      : t('files.visibility.optionLecturerOnly')
+                  }`
                 : ''}
             </span>
             <span className="font-mono-tabular shrink-0">
@@ -886,28 +932,26 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               icon={FolderOpen}
               title={t('files.empty.title')}
               description={
-                searchQuery || kindFilter !== 'all'
+                searchQuery || kindFilter !== 'all' || (isLecturer && visibilityFilter !== 'any')
                   ? t('files.empty.noMatch')
                   : location.kind === 'trash'
                   ? t('files.trash.isEmpty')
                   : t('files.empty.none')
               }
               action={
-                searchQuery || kindFilter !== 'all'
+                searchQuery || kindFilter !== 'all' || (isLecturer && visibilityFilter !== 'any')
                   ? {
                       label: t('files.filter.reset'),
                       onClick: () => {
                         setSearchQuery('');
                         setKindFilter('all');
+                        setVisibilityFilter('any');
                       },
                     }
                   : isLecturer && location.kind !== 'trash'
                   ? {
                       label: t('files.action.upload'),
-                      onClick: () => {
-                        setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
-                        setUploadOpen(true);
-                      },
+                      onClick: openMobileUploadSheet,
                     }
                   : undefined
               }
@@ -1006,14 +1050,14 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                               aria-label={t('files.location.starred')}
                             />
                           )}
-                          {file.attachedToAI && (
+                          {isLecturer && file.attachedToAI && (
                             <Sparkles
                               className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0"
                               aria-label={t('files.ai.inContext')}
                             />
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[var(--text-ink-3)]">
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[var(--text-ink-3)] flex-wrap">
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
                             style={{ backgroundColor: course?.accentColor ?? 'var(--brand-action)' }}
@@ -1022,7 +1066,25 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           <span className="font-mono-tabular shrink-0">{file.size}</span>
                           <span aria-hidden="true">·</span>
                           <span className="truncate">{file.uploadedAt}</span>
+                          {isLecturer && file.uploadedByName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">
+                                {t('files.uploader.by', { name: file.uploadedByName })}
+                              </span>
+                            </>
+                          )}
                         </div>
+                        {isLecturer && !file.trashed && (
+                          <div className="mt-1">
+                            <FileVisibilityBadge
+                              visibility={file.visibility}
+                              visibleSectionIds={file.visibleSectionIds}
+                              sections={courseSections[file.courseId]}
+                              compact
+                            />
+                          </div>
+                        )}
                       </div>
                     </button>
 
@@ -1058,10 +1120,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
       {isLecturer && location.kind !== 'trash' && !isSelecting && !previewFile && (
         <button
           type="button"
-          onClick={() => {
-            setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
-            setUploadOpen(true);
-          }}
+          onClick={openMobileUploadSheet}
           aria-label={t('files.action.uploadFile')}
           className={`fixed bottom-24 right-4 z-30 min-w-[52px] min-h-[52px] px-4 rounded-full btn-brand shadow-lg inline-flex items-center justify-center gap-2 text-sm font-semibold active:scale-95 transition-transform ${FOCUS_RING}`}
         >
@@ -1073,42 +1132,75 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
       {/* ======================================================
           MULTI-SELECT BOTTOM ACTION BAR (ABOVE BOTTOM NAV)
           ====================================================== */}
-      {isSelecting && (
-        <div
-          role="toolbar"
-          aria-label={t('files.select.toolbar')}
-          className="fixed bottom-20 left-3 right-3 z-40 rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-[var(--pill-shadow)] p-1.5 flex items-center justify-around gap-1"
-        >
-          {isLecturer && location.kind !== 'trash' && (
+      {isSelecting && (() => {
+        const selectedIds = Array.from(selectedFileIds);
+        const selectedCourseIds = new Set(
+          selectedIds
+            .map((id) => files.find((f) => f.id === id)?.courseId)
+            .filter((cid): cid is string => Boolean(cid))
+        );
+        const singleBulkCourseId =
+          selectedCourseIds.size === 1 ? Array.from(selectedCourseIds)[0] : null;
+        return (
+          <div
+            role="toolbar"
+            aria-label={t('files.select.toolbar')}
+            className="fixed bottom-20 left-3 right-3 z-40 rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-[var(--pill-shadow)] p-1.5 flex items-center justify-around gap-1"
+          >
+            {isLecturer && location.kind !== 'trash' && (
+              <button
+                type="button"
+                disabled={!singleBulkCourseId}
+                title={
+                  singleBulkCourseId
+                    ? t('files.visibility.action')
+                    : t('files.bulk.singleCourseOnly')
+                }
+                onClick={() => {
+                  if (!singleBulkCourseId) return;
+                  setVisibilityTarget({
+                    mode: 'bulk',
+                    courseId: singleBulkCourseId,
+                    fileIds: selectedIds,
+                  });
+                }}
+                className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 ${FOCUS_RING}`}
+              >
+                <Lock className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                <span>{t('files.visibility.action')}</span>
+              </button>
+            )}
+            {isLecturer && location.kind !== 'trash' && (
+              <button
+                type="button"
+                onClick={() => setMoveFileIds(selectedIds)}
+                className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+              >
+                <FolderInput className="w-4 h-4 text-[var(--semantic-info)]" aria-hidden="true" />
+                <span>{t('files.action.move')}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setMoveFileIds(Array.from(selectedFileIds))}
+              onClick={handleBulkStar}
               className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
             >
-              <FolderInput className="w-4 h-4 text-[var(--semantic-info)]" aria-hidden="true" />
-              <span>{t('files.action.move')}</span>
+              <Star className="w-4 h-4 text-[var(--semantic-warning)]" aria-hidden="true" />
+              <span>{t('files.action.star')}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleBulkStar}
-            className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
-          >
-            <Star className="w-4 h-4 text-[var(--semantic-warning)]" aria-hidden="true" />
-            <span>{t('files.action.star')}</span>
-          </button>
-          {isLecturer && location.kind !== 'trash' && (
-            <button
-              type="button"
-              onClick={handleBulkTrash}
-              className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] ${FOCUS_RING}`}
-            >
-              <Trash2 className="w-4 h-4" aria-hidden="true" />
-              <span>{t('files.action.delete')}</span>
-            </button>
-          )}
-        </div>
-      )}
+            {isLecturer && location.kind !== 'trash' && (
+              <button
+                type="button"
+                onClick={handleBulkTrash}
+                className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] ${FOCUS_RING}`}
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <span>{t('files.action.delete')}</span>
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ======================================================
           OVERFLOW ("⋯") MENU SHEET (New folder, density, sort)
@@ -1202,6 +1294,40 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 })}
               </div>
             </div>
+
+            {isLecturer && location.kind !== 'trash' && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[var(--text-ink-3)]">
+                  {t('files.visibility.filterLabel')}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { id: 'any', label: t('files.visibility.filterAll') },
+                      { id: 'all', label: t('files.visibility.optionAll') },
+                      { id: 'sections', label: t('files.visibility.optionSections') },
+                      { id: 'lecturer_only', label: t('files.visibility.optionLecturerOnly') },
+                    ] as const
+                  ).map((opt) => {
+                    const active = visibilityFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setVisibilityFilter(opt.id)}
+                        className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium ${FOCUS_RING} ${
+                          active
+                            ? 'border-[var(--brand-action)] bg-[var(--brand-action)] text-[var(--on-brand)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </BottomSheet>
       )}
@@ -1229,6 +1355,16 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 setActionSheetTarget(null);
               }}
             />
+            {isLecturer && !actionFile.trashed && (
+              <SheetActionRow
+                icon={<Lock className="w-5 h-5 text-[var(--brand-text)]" />}
+                label={t('files.visibility.action')}
+                onClick={() => {
+                  setVisibilityTarget({ mode: 'single', file: actionFile });
+                  setActionSheetTarget(null);
+                }}
+              />
+            )}
             {isLecturer && !actionFile.trashed && (
               <SheetActionRow
                 icon={<Pencil className="w-5 h-5 text-[var(--text-ink-2)]" />}
@@ -1265,15 +1401,17 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 setActionSheetTarget(null);
               }}
             />
-            <SheetActionRow
-              icon={<History className="w-5 h-5 text-[var(--text-ink-2)]" />}
-              label={t('files.version.label', { count: actionFile.versions.length })}
-              onClick={() => {
-                const id = actionFile.id;
-                setActionSheetTarget(null);
-                openFilePreview(id, 'versi');
-              }}
-            />
+            {isLecturer && (
+              <SheetActionRow
+                icon={<History className="w-5 h-5 text-[var(--text-ink-2)]" />}
+                label={t('files.version.label', { count: actionFile.versions?.length ?? 0 })}
+                onClick={() => {
+                  const id = actionFile.id;
+                  setActionSheetTarget(null);
+                  openFilePreview(id, 'versi');
+                }}
+              />
+            )}
             {isLecturer && !actionFile.trashed && (
               <SheetActionRow
                 icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" />}
@@ -1333,6 +1471,19 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             />
             {isLecturer && (
               <>
+                <SheetActionRow
+                  icon={<Lock className="w-5 h-5 text-[var(--brand-text)]" />}
+                  label={t('files.visibility.action')}
+                  onClick={() => {
+                    setVisibilityTarget({
+                      mode: 'folder',
+                      courseId: actionFolder.courseId,
+                      folderId: actionFolder.id,
+                      folderName: actionFolder.name,
+                    });
+                    setActionSheetTarget(null);
+                  }}
+                />
                 <SheetActionRow
                   icon={<Pencil className="w-5 h-5 text-[var(--text-ink-2)]" />}
                   label={t('files.action.rename')}
@@ -1505,112 +1656,206 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
       {/* ======================================================
           UPLOAD BOTTOM SHEET (LECTURER ONLY)
           ====================================================== */}
-      {uploadOpen && isLecturer && (
-        <BottomSheet title={t('files.action.uploadFile')} onClose={() => setUploadOpen(false)}>
-          <form onSubmit={handleMobileUploadSubmit} className="p-4 space-y-3.5 max-h-[75vh] overflow-y-auto">
-            {!activeCourseScopeId && (
-              <div>
-                <label htmlFor="mobile-upload-course" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  {t('files.info.course')}
-                </label>
-                <Select
-                  id="mobile-upload-course"
-                  value={uploadCourseId}
-                  onChange={(e) => setUploadCourseId(e.target.value)}
-                  className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} · {c.title}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            )}
+      {uploadOpen && isLecturer && (() => {
+        const targetUploadCourseId = activeCourseScopeId ?? uploadCourseId;
+        const uploadCourseSections = courseSections[targetUploadCourseId] ?? [];
+        return (
+          <BottomSheet title={t('files.action.uploadFile')} onClose={() => setUploadOpen(false)}>
+            <form onSubmit={handleMobileUploadSubmit} className="p-4 space-y-3.5 max-h-[75vh] overflow-y-auto">
+              {!activeCourseScopeId && (
+                <div>
+                  <label htmlFor="mobile-upload-course" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                    {t('files.info.course')}
+                  </label>
+                  <Select
+                    id="mobile-upload-course"
+                    value={uploadCourseId}
+                    onChange={(e) => {
+                      setUploadCourseId(e.target.value);
+                      setUploadVisibleSectionIds([]);
+                    }}
+                    className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                  >
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} · {c.title}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
 
-            <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] cursor-pointer text-xs text-[var(--text-ink-2)] text-center focus-within:ring-2 focus-within:ring-[var(--brand-action)] focus-within:ring-offset-2 focus-within:ring-offset-[var(--bg-surface)]">
-              <Upload className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />
-              <span className="font-medium break-all">
-                {uploadName || t('files.upload.chooseFile')}
-              </span>
-              <input
-                type="file"
-                className="sr-only"
-                onChange={(e) => handleMobileFilePicker(e.target.files?.[0])}
-              />
-            </label>
-
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="mobile-upload-name" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  {t('files.upload.fileName')}
-                </label>
+              <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] cursor-pointer text-xs text-[var(--text-ink-2)] text-center focus-within:ring-2 focus-within:ring-[var(--brand-action)] focus-within:ring-offset-2 focus-within:ring-offset-[var(--bg-surface)]">
+                <Upload className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />
+                <span className="font-medium break-all">
+                  {uploadName || t('files.upload.chooseFile')}
+                </span>
                 <input
-                  id="mobile-upload-name"
-                  required
-                  value={uploadName}
-                  onChange={(e) => {
-                    setUploadName(e.target.value);
-                    setUploadKind(detectFileKind(e.target.value));
-                  }}
-                  placeholder={t('files.mobile.uploadNamePlaceholder')}
-                  className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                  type="file"
+                  className="sr-only"
+                  onChange={(e) => handleMobileFilePicker(e.target.files?.[0])}
                 />
+              </label>
+
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="mobile-upload-name" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                    {t('files.upload.fileName')}
+                  </label>
+                  <input
+                    id="mobile-upload-name"
+                    required
+                    value={uploadName}
+                    onChange={(e) => {
+                      setUploadName(e.target.value);
+                      setUploadKind(detectFileKind(e.target.value));
+                    }}
+                    placeholder={t('files.mobile.uploadNamePlaceholder')}
+                    className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="mobile-upload-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                    {t('files.col.kind')}
+                  </label>
+                  <Select
+                    id="mobile-upload-kind"
+                    value={uploadKind}
+                    onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
+                    className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                  >
+                    <option value="pdf">{t('files.kind.pdf')}</option>
+                    <option value="doc">{t('files.kind.doc')}</option>
+                    <option value="slides">{t('files.kind.slides')}</option>
+                    <option value="dataset">{t('files.kind.dataset')}</option>
+                    <option value="image">{t('files.kind.image')}</option>
+                    <option value="audio">{t('files.kind.audio')}</option>
+                  </Select>
+                </div>
+
+                {/* Visibility picker (defaults to lecturer_only) */}
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[var(--text-ink-2)]">
+                    {t('files.visibility.label')}
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {(
+                      [
+                        {
+                          value: 'lecturer_only',
+                          label: t('files.visibility.optionLecturerOnly'),
+                          icon: Lock,
+                        },
+                        {
+                          value: 'all',
+                          label: t('files.visibility.optionAll'),
+                          icon: Globe,
+                        },
+                        {
+                          value: 'sections',
+                          label: t('files.visibility.optionSections'),
+                          icon: Users,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = uploadVisibility === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setUploadVisibility(opt.value)}
+                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${FOCUS_RING} ${
+                            active
+                              ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{opt.label}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {uploadVisibility === 'sections' && (
+                    <div className="pt-1">
+                      {uploadCourseSections.length === 0 ? (
+                        <p className="text-xs text-[var(--text-ink-3)]">
+                          {t('files.visibility.noSectionsInCourse')}
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {uploadCourseSections.map((sec) => {
+                            const picked = uploadVisibleSectionIds.includes(sec.id);
+                            return (
+                              <button
+                                key={sec.id}
+                                type="button"
+                                onClick={() =>
+                                  setUploadVisibleSectionIds((prev) =>
+                                    prev.includes(sec.id)
+                                      ? prev.filter((id) => id !== sec.id)
+                                      : [...prev, sec.id]
+                                  )
+                                }
+                                className={`min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 ${FOCUS_RING} ${
+                                  picked
+                                    ? 'border-[var(--brand-action)] bg-[var(--brand-action)] text-[var(--on-brand)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)]'
+                                }`}
+                              >
+                                <span>{sec.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="mobile-upload-text" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                    {t('files.upload.textLabelOptional')}
+                  </label>
+                  <textarea
+                    id="mobile-upload-text"
+                    rows={3}
+                    value={uploadText}
+                    onChange={(e) => setUploadText(e.target.value)}
+                    placeholder={t('files.upload.textPlaceholder')}
+                    className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
+                  />
+                </div>
               </div>
 
-              <div>
-                <label htmlFor="mobile-upload-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  {t('files.col.kind')}
-                </label>
-                <Select
-                  id="mobile-upload-kind"
-                  value={uploadKind}
-                  onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
-                  className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(false)}
+                  className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
                 >
-                  <option value="pdf">{t('files.kind.pdf')}</option>
-                  <option value="doc">{t('files.kind.doc')}</option>
-                  <option value="slides">{t('files.kind.slides')}</option>
-                  <option value="dataset">{t('files.kind.dataset')}</option>
-                  <option value="image">{t('files.kind.image')}</option>
-                  <option value="audio">{t('files.kind.audio')}</option>
-                </Select>
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    uploading ||
+                    (uploadVisibility === 'sections' && uploadVisibleSectionIds.length === 0)
+                  }
+                  className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold disabled:opacity-50 ${FOCUS_RING}`}
+                >
+                  {uploading ? t('files.upload.uploading') : t('files.action.upload')}
+                </button>
               </div>
-
-              <div>
-                <label htmlFor="mobile-upload-text" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  {t('files.upload.textLabelOptional')}
-                </label>
-                <textarea
-                  id="mobile-upload-text"
-                  rows={3}
-                  value={uploadText}
-                  onChange={(e) => setUploadText(e.target.value)}
-                  placeholder={t('files.upload.textPlaceholder')}
-                  className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setUploadOpen(false)}
-                className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="submit"
-                disabled={uploading}
-                className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold disabled:opacity-50 ${FOCUS_RING}`}
-              >
-                {uploading ? t('files.upload.uploading') : t('files.action.upload')}
-              </button>
-            </div>
-          </form>
-        </BottomSheet>
-      )}
+            </form>
+          </BottomSheet>
+        );
+      })()}
 
       {/* ======================================================
           FULL-SCREEN PREVIEW (Pratinjau | Versi | Info)
@@ -1666,7 +1911,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                       fileId: previewFile.id,
                       fileName: previewFile.name,
                       subtitle: `${course?.code ?? ''} · ${previewFile.size}`,
-                      extractedText: previewFile.extractedText,
+                      extractedText: isLecturer ? previewFile.extractedText : undefined,
                       onDownload: () => void downloadCourseFile(previewFile.id),
                     })
                   }
@@ -1701,265 +1946,329 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               </div>
             </div>
 
-            {/* Segmented Tab Bar: Pratinjau | Versi | Info */}
-            <div
-              role="tablist"
-              aria-label={t('files.preview.sections')}
-              className="px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] grid grid-cols-3 gap-1 shrink-0"
-            >
-              {(
-                [
-                  { id: 'pratinjau', label: t('files.preview.tabPreview'), icon: Eye },
-                  { id: 'versi', label: t('files.version.label', { count: previewFile.versions.length }), icon: History },
-                  { id: 'info', label: t('files.preview.tabInfo'), icon: Info },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = previewTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setPreviewTab(tab.id)}
-                    className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${FOCUS_RING} ${
-                      active
-                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                        : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+            {/* Segmented Tab Bar: Pratinjau | (Versi for lecturer) | Info */}
+            {(() => {
+              const effectivePreviewTab: PreviewTab =
+                !isLecturer && previewTab === 'versi' ? 'pratinjau' : previewTab;
+              const previewVersions = previewFile.versions ?? [];
+              const previewTabs: { id: PreviewTab; label: string; icon: typeof Eye }[] = isLecturer
+                ? [
+                    { id: 'pratinjau', label: t('files.preview.tabPreview'), icon: Eye },
+                    { id: 'versi', label: t('files.version.label', { count: previewVersions.length }), icon: History },
+                    { id: 'info', label: t('files.preview.tabInfo'), icon: Info },
+                  ]
+                : [
+                    { id: 'pratinjau', label: t('files.preview.tabPreview'), icon: Eye },
+                    { id: 'info', label: t('files.preview.tabInfo'), icon: Info },
+                  ];
+
+              return (
+                <>
+                  <div
+                    role="tablist"
+                    aria-label={t('files.preview.sections')}
+                    className={`px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] grid gap-1 shrink-0 ${
+                      isLecturer ? 'grid-cols-3' : 'grid-cols-2'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Scrollable Tab Panel */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {previewTab === 'pratinjau' && (
-                <>
-                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden flex flex-col min-h-[320px]">
-                    <FilePreviewBody
-                      compact
-                      keyboardEnabled={false}
-                      target={{
-                        kind: 'courseFile',
-                        fileId: previewFile.id,
-                        fileName: previewFile.name,
-                        subtitle: `${course?.code ?? ''} · ${previewFile.size}`,
-                        extractedText: previewFile.extractedText,
-                      }}
-                      onDownload={() => void downloadCourseFile(previewFile.id)}
-                    />
-                  </div>
-
-                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-[var(--text-ink-3)]">
-                        {t('files.preview.content')}
-                      </p>
-                      {isLecturer && !previewFile.trashed && (
+                    {previewTabs.map((tab) => {
+                      const Icon = tab.icon;
+                      const active = effectivePreviewTab === tab.id;
+                      return (
                         <button
+                          key={tab.id}
                           type="button"
-                          onClick={() => {
-                            setEditingText((v) => !v);
-                            setDraftText(previewFile.extractedText);
-                          }}
-                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] ${FOCUS_RING}`}
-                        >
-                          {editingText ? t('common.cancel') : t('files.version.edit')}
-                        </button>
-                      )}
-                    </div>
-
-                    {editingText && isLecturer ? (
-                      <div className="space-y-2.5">
-                        <textarea
-                          rows={6}
-                          value={draftText}
-                          onChange={(e) => setDraftText(e.target.value)}
-                          className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
-                        />
-                        <input
-                          value={verLabel}
-                          onChange={(e) => setVerLabel(e.target.value)}
-                          placeholder={t('files.version.labelPlaceholder')}
-                          className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void snapshotFileVersion(
-                              previewFile.id,
-                              verLabel || 'Catatan diperbarui',
-                              draftText
-                            );
-                            setEditingText(false);
-                          }}
-                          className={`w-full min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
-                        >
-                          {t('files.version.saveNew')}
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed break-words">
-                        {previewFile.extractedText || t('files.preview.noText')}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* AI Teaching Suggestions (reused from Quick Look / Inspector) */}
-                  {(previewFile.aiSuggestions || (isLecturer && !previewFile.trashed)) && (
-                    <div className="bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 rounded-2xl p-4 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-[var(--text-ink)]">
-                          {t('files.ai.activitySuggestions')}
-                        </p>
-                        {isLecturer && !previewFile.trashed && (
-                          <button
-                            type="button"
-                            disabled={aiBusyId === previewFile.id}
-                            onClick={() => void onGetAiSuggestions(previewFile)}
-                            className={`min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface)]/70 disabled:opacity-50 ${FOCUS_RING}`}
-                          >
-                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{aiBusyId === previewFile.id ? t('files.ai.drafting') : t('files.ai.generate')}</span>
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
-                        {previewFile.aiSuggestions ||
-                          t('files.ai.hint')}
-                      </p>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {previewTab === 'versi' && (
-                previewFile.versions.length === 0 ? (
-                  <EmptyState
-                    compact
-                    icon={History}
-                    title={t('files.version.emptyTitle')}
-                    description={t('files.version.emptyDescription')}
-                  />
-                ) : (
-                  <div className="space-y-2.5">
-                    {previewFile.versions.map((ver) => (
-                      <div
-                        key={ver.id}
-                        className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
-                            {ver.label}
-                          </p>
-                          <p className="text-xs font-mono-tabular text-[var(--text-ink-3)] mt-0.5">
-                            {ver.savedAt} · {ver.size}
-                          </p>
-                        </div>
-                        {isLecturer && !previewFile.trashed && (
-                          <button
-                            type="button"
-                            onClick={() => void restoreFileVersion(previewFile.id, ver.id)}
-                            className={`min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5 shrink-0 ${FOCUS_RING}`}
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{t('files.action.restore')}</span>
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )
-              )}
-
-              {previewTab === 'info' && (
-                <div className="space-y-4">
-                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] text-sm">
-                    <InfoRow
-                      label={t('files.info.course')}
-                      value={
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: course?.accentColor ?? 'var(--brand-action)' }}
-                            aria-hidden="true"
-                          />
-                          <span className="font-mono-tabular">{course?.code ?? '—'}</span>
-                        </span>
-                      }
-                    />
-                    <InfoRow label={t('files.kind.folder')} value={folderName} />
-                    <InfoRow label={t('files.col.kind')} value={t(FILE_KIND_DETAIL_LABEL_KEYS[previewFile.kind])} />
-                    <InfoRow
-                      label={t('files.col.size')}
-                      value={<span className="font-mono-tabular">{previewFile.size}</span>}
-                    />
-                    <InfoRow label={t('files.info.uploaded')} value={previewFile.uploadedAt} />
-                    <InfoRow
-                      label={t('files.version.versions')}
-                      value={<span className="font-mono-tabular">{previewFile.versions.length}</span>}
-                    />
-                    <div className="px-4 py-3 flex items-center justify-between gap-3">
-                      <span className="text-xs text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
-                      {isLecturer && !previewFile.trashed ? (
-                        <button
-                          type="button"
-                          onClick={() => void toggleFileAIContext(previewFile.id)}
-                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${FOCUS_RING} ${
-                            previewFile.attachedToAI
-                              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                              : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setPreviewTab(tab.id)}
+                          className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${FOCUS_RING} ${
+                            active
+                              ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                              : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
                           }`}
                         >
-                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{previewFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}</span>
+                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{tab.label}</span>
                         </button>
-                      ) : (
-                        <span className="text-xs font-medium text-[var(--text-ink)]">
-                          {previewFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
-                        </span>
-                      )}
-                    </div>
+                      );
+                    })}
                   </div>
 
-                  {/* Tags */}
-                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-2.5">
-                    <p className="text-xs font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {FINDER_TAGS.map((tag) => {
-                        const active = previewFile.tags?.includes(tag.color);
-                        return (
-                          <button
-                            key={tag.color}
-                            type="button"
-                            disabled={!isLecturer || previewFile.trashed}
-                            onClick={() => isLecturer && void toggleFileTag(previewFile.id, tag.color)}
-                            className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-75 ${FOCUS_RING} ${
-                              active
-                                ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--text-ink)] font-semibold'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                            }`}
-                          >
-                            <span className={`w-2.5 h-2.5 rounded-full ${tag.dotClass}`} aria-hidden="true" />
-                            <span>{t(tag.labelKey)}</span>
-                            {active && <Check className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  {/* Scrollable Tab Panel */}
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    {effectivePreviewTab === 'pratinjau' && (
+                      <>
+                        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden flex flex-col min-h-[320px]">
+                          <FilePreviewBody
+                            compact
+                            keyboardEnabled={false}
+                            target={{
+                              kind: 'courseFile',
+                              fileId: previewFile.id,
+                              fileName: previewFile.name,
+                              subtitle: `${course?.code ?? ''} · ${previewFile.size}`,
+                              extractedText: isLecturer ? previewFile.extractedText : undefined,
+                            }}
+                            onDownload={() => void downloadCourseFile(previewFile.id)}
+                          />
+                        </div>
+
+                        {isLecturer && (
+                          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-[var(--text-ink-3)]">
+                                {t('files.preview.content')}
+                              </p>
+                              {!previewFile.trashed && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingText((v) => !v);
+                                    setDraftText(previewFile.extractedText ?? '');
+                                  }}
+                                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] ${FOCUS_RING}`}
+                                >
+                                  {editingText ? t('common.cancel') : t('files.version.edit')}
+                                </button>
+                              )}
+                            </div>
+
+                            {editingText ? (
+                              <div className="space-y-2.5">
+                                <textarea
+                                  rows={6}
+                                  value={draftText}
+                                  onChange={(e) => setDraftText(e.target.value)}
+                                  className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
+                                />
+                                <input
+                                  value={verLabel}
+                                  onChange={(e) => setVerLabel(e.target.value)}
+                                  placeholder={t('files.version.labelPlaceholder')}
+                                  className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void snapshotFileVersion(
+                                      previewFile.id,
+                                      verLabel || 'Catatan diperbarui',
+                                      draftText
+                                    );
+                                    setEditingText(false);
+                                  }}
+                                  className={`w-full min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
+                                >
+                                  {t('files.version.saveNew')}
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed break-words">
+                                {previewFile.extractedText || t('files.preview.noText')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* AI Teaching Suggestions (Lecturer only) */}
+                        {isLecturer && (previewFile.aiSuggestions || !previewFile.trashed) && (
+                          <div className="bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 rounded-2xl p-4 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-[var(--text-ink)]">
+                                {t('files.ai.activitySuggestions')}
+                              </p>
+                              {!previewFile.trashed && (
+                                <button
+                                  type="button"
+                                  disabled={aiBusyId === previewFile.id}
+                                  onClick={() => void onGetAiSuggestions(previewFile)}
+                                  className={`min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface)]/70 disabled:opacity-50 ${FOCUS_RING}`}
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{aiBusyId === previewFile.id ? t('files.ai.drafting') : t('files.ai.generate')}</span>
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                              {previewFile.aiSuggestions || t('files.ai.hint')}
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {isLecturer && effectivePreviewTab === 'versi' && (
+                      previewVersions.length === 0 ? (
+                        <EmptyState
+                          compact
+                          icon={History}
+                          title={t('files.version.emptyTitle')}
+                          description={t('files.version.emptyDescription')}
+                        />
+                      ) : (
+                        <div className="space-y-2.5">
+                          {previewVersions.map((ver) => (
+                            <div
+                              key={ver.id}
+                              className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                                  {ver.label}
+                                </p>
+                                <p className="text-xs font-mono-tabular text-[var(--text-ink-3)] mt-0.5">
+                                  {ver.savedAt} · {ver.size}
+                                </p>
+                              </div>
+                              {!previewFile.trashed && (
+                                <button
+                                  type="button"
+                                  onClick={() => void restoreFileVersion(previewFile.id, ver.id)}
+                                  className={`min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5 shrink-0 ${FOCUS_RING}`}
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{t('files.action.restore')}</span>
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    )}
+
+                    {effectivePreviewTab === 'info' && (
+                      <div className="space-y-4">
+                        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] text-sm">
+                          <InfoRow
+                            label={t('files.info.course')}
+                            value={
+                              <span className="inline-flex items-center gap-1.5">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: course?.accentColor ?? 'var(--brand-action)' }}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-mono-tabular">{course?.code ?? '—'}</span>
+                              </span>
+                            }
+                          />
+                          <InfoRow label={t('files.kind.folder')} value={folderName} />
+                          <InfoRow label={t('files.col.kind')} value={t(FILE_KIND_DETAIL_LABEL_KEYS[previewFile.kind])} />
+                          <InfoRow
+                            label={t('files.col.size')}
+                            value={<span className="font-mono-tabular">{previewFile.size}</span>}
+                          />
+                          <InfoRow label={t('files.info.uploaded')} value={previewFile.uploadedAt} />
+                          {isLecturer && previewFile.uploadedByName && (
+                            <InfoRow
+                              label={t('files.uploader.label')}
+                              value={previewFile.uploadedByName}
+                            />
+                          )}
+                          {isLecturer && !previewFile.trashed && (
+                            <div className="px-4 py-3 flex items-center justify-between gap-3">
+                              <span className="text-xs text-[var(--text-ink-3)]">
+                                {t('files.visibility.label')}
+                              </span>
+                              <FileVisibilityBadge
+                                visibility={previewFile.visibility}
+                                visibleSectionIds={previewFile.visibleSectionIds}
+                                sections={courseSections[previewFile.courseId]}
+                                onClick={() =>
+                                  setVisibilityTarget({ mode: 'single', file: previewFile })
+                                }
+                              />
+                            </div>
+                          )}
+                          <InfoRow
+                            label={t('files.version.versions')}
+                            value={
+                              <span className="font-mono-tabular">
+                                {previewFile.versionCount ?? previewVersions.length}
+                              </span>
+                            }
+                          />
+                          {!isLecturer && previewFile.latestVersionLabel && (
+                            <InfoRow
+                              label={t('files.version.latest')}
+                              value={previewFile.latestVersionLabel}
+                            />
+                          )}
+                          {isLecturer && (
+                            <div className="px-4 py-3 flex items-center justify-between gap-3">
+                              <span className="text-xs text-[var(--text-ink-3)]">
+                                {t('files.location.aiContext')}
+                              </span>
+                              {!previewFile.trashed ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleFileAIContext(previewFile.id)}
+                                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${FOCUS_RING} ${
+                                    previewFile.attachedToAI
+                                      ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                      : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                                  }`}
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{previewFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}</span>
+                                </button>
+                              ) : (
+                                <span className="text-xs font-medium text-[var(--text-ink)]">
+                                  {previewFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tags (Lecturer only) */}
+                        {isLecturer && (
+                          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-2.5">
+                            <p className="text-xs font-semibold text-[var(--text-ink-3)]">
+                              {t('files.tags.title')}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {FINDER_TAGS.map((tag) => {
+                                const active = previewFile.tags?.includes(tag.color);
+                                return (
+                                  <button
+                                    key={tag.color}
+                                    type="button"
+                                    disabled={previewFile.trashed}
+                                    onClick={() => void toggleFileTag(previewFile.id, tag.color)}
+                                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-75 ${FOCUS_RING} ${
+                                      active
+                                        ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--text-ink)] font-semibold'
+                                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                                    }`}
+                                  >
+                                    <span className={`w-2.5 h-2.5 rounded-full ${tag.dotClass}`} aria-hidden="true" />
+                                    <span>{t(tag.labelKey)}</span>
+                                    {active && <Check className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
-            </div>
+                </>
+              );
+            })()}
           </motion.div>
         );
       })()}
       </AnimatePresence>
+
+      {isLecturer && (
+        <FileVisibilityModal
+          target={visibilityTarget}
+          onClose={() => setVisibilityTarget(null)}
+          onApplied={() => setSelectedFileIds(new Set())}
+        />
+      )}
     </div>
   );
 };
