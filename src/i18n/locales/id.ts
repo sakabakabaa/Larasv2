@@ -2751,6 +2751,13 @@ export const id: Record<TranslationKey, string> = {
   'files.usageWarning.kindAssignment': 'Tugas',
   'files.usageWarning.kindLiveSession': 'Kelas langsung',
   'files.usageWarning.confirmApply': 'Tetap terapkan',
+  'files.filter.button': 'Filter',
+  'files.create.aria': 'Unggah atau buat baru',
+  'files.upload.multiSelected': '{count} berkas siap diunggah',
+  'files.upload.chooseFiles': 'Pilih satu atau beberapa berkas (PDF, DOCX, PPTX, CSV, gambar, audio)',
+  'files.inspector.usedIn': 'Dipakai di',
+  'files.inspector.usedInLoading': 'Memeriksa referensi…',
+  'files.inspector.usedInNone': 'Belum tertaut ke materi, tugas, atau kelas langsung.',
 
   // Batch 5b: activity builder, element renderer, live class, student practice
   // Element types, categories, templates & media kinds

@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownAZ,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Columns3,
   Download,
   Eye,
+  FileText,
   FolderInput,
   FolderPlus,
   Globe,
@@ -20,7 +24,10 @@ import {
   Minimize2,
   MoreHorizontal,
   Pencil,
+  Plus,
+  Radio,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
@@ -38,6 +45,7 @@ import {
   CourseFolder,
   FileTagColor,
 } from '../types/lms';
+import type { FileUsageReference } from '../shared/fileVisibility';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { useT } from '../i18n';
@@ -56,10 +64,7 @@ import {
   PanelHeader,
   PanelToggle,
   SegmentedControl,
-  ToolbarPrimaryButton,
   ToolbarSearchInput,
-  ToolbarSecondaryButton,
-  ToolbarSelect,
   ToolbarTitle,
   useWorkspacePanelState,
   WorkspacePanel,
@@ -108,6 +113,13 @@ function parseSizeBytes(sizeLabel: string): number {
   return val;
 }
 
+function parseUploadedDate(dateLabel: string): number {
+  const parsed = Date.parse(dateLabel);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+const FILE_KIND_OPTIONS: CourseFileKind[] = ['pdf', 'doc', 'slides', 'dataset', 'image', 'audio'];
+
 function detectFileKind(fileName: string): CourseFileKind {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.pdf')) return 'pdf';
@@ -146,6 +158,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     restoreFileVersion,
     toggleFileAIContext,
     setFileAISuggestions,
+    checkFilesUsage,
     navigate,
     pushToast,
     refreshWorkspace,
@@ -177,6 +190,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [sortAsc, setSortAsc] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<'any' | CourseFileVisibility>('any');
+  const [kindFilter, setKindFilter] = useState<'any' | CourseFileKind>('any');
+  const [filterPopover, setFilterPopover] = useState<{ top: number; right: number } | null>(null);
+  const [createMenu, setCreateMenu] = useState<{ top: number; right: number } | null>(null);
+  const filterBtnRef = useRef<HTMLButtonElement>(null);
+  const createBtnRef = useRef<HTMLButtonElement>(null);
   const [visibilityModalTarget, setVisibilityModalTarget] = useState<FileVisibilityTarget | null>(null);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
   const leftPanel = useWorkspacePanelState({
@@ -207,9 +225,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [newFolderName, setNewFolderName] = useState('');
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
 
-  // Upload drawer modal (defaults to Lecturer only / draft)
+  // Upload drawer modal (defaults to Lecturer only / draft, supports multi-file)
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadCourseId, setUploadCourseId] = useState(filterCourseId ?? courses[0]?.id ?? 'data-101');
+  const [uploadQueuedFiles, setUploadQueuedFiles] = useState<File[]>([]);
+  const [uploadSubmitting, setUploadSubmitting] = useState(false);
   const [uploadName, setUploadName] = useState('');
   const [uploadKind, setUploadKind] = useState<CourseFileKind>('pdf');
   const [uploadSize, setUploadSize] = useState('340 KB');
@@ -219,8 +239,9 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [uploadVisibility, setUploadVisibility] = useState<CourseFileVisibility>('lecturer_only');
   const [uploadSectionIds, setUploadSectionIds] = useState<string[]>([]);
 
-  // Move-to modal
+  // Move-to modal (single file or bulk selection)
   const [moveTargetFile, setMoveTargetFile] = useState<CourseFile | null>(null);
+  const [bulkMoveTarget, setBulkMoveTarget] = useState<{ courseId: string; fileIds: string[] } | null>(null);
 
   // Right-click context menu
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -230,11 +251,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [osDropActive, setOsDropActive] = useState(false);
 
-  // Inspector editing & AI state
+  // Inspector editing, AI & usage references state
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [verLabel, setVerLabel] = useState('');
+  const [fileUsageRefs, setFileUsageRefs] = useState<FileUsageReference[]>([]);
+  const [fileUsageLoading, setFileUsageLoading] = useState(false);
 
   const finderRootRef = useRef<HTMLDivElement>(null);
 
@@ -249,9 +272,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     }
   }, [filterCourseId]);
 
-  // Close context menu on outside click
+  // Close context menu and toolbar popovers on outside click
   useEffect(() => {
-    const close = () => setContextMenu(null);
+    const close = () => {
+      setContextMenu(null);
+      setFilterPopover(null);
+      setCreateMenu(null);
+    };
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
   }, []);
@@ -303,6 +330,21 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     [folders, filterCourseId]
   );
 
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    (isLecturer && visibilityFilter !== 'any') ||
+    kindFilter !== 'any';
+
+  const activeFilterCount =
+    (isLecturer && location.kind !== 'trash' && visibilityFilter !== 'any' ? 1 : 0) +
+    (kindFilter !== 'any' ? 1 : 0);
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setVisibilityFilter('any');
+    setKindFilter('any');
+  };
+
   // Compute visible folders & files in current directory / smart view
   const { visibleFolders, visibleFiles } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -311,16 +353,20 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       !isSearching || `${f.name} ${f.extractedText ?? ''}`.toLowerCase().includes(q);
     const matchesVisibility = (f: CourseFile) =>
       !isLecturer || visibilityFilter === 'any' || (f.visibility ?? 'all') === visibilityFilter;
+    const matchesKind = (f: CourseFile) =>
+      kindFilter === 'any' || f.kind === kindFilter;
 
     // Smart views (Recents, Starred, AI Context, Tag, Trash) show flat matching files
     if (location.kind === 'trash') {
       const list = isLecturer
-        ? scopedFiles.filter((f) => f.trashed && matchesSearch(f))
+        ? scopedFiles.filter((f) => f.trashed && matchesSearch(f) && matchesKind(f))
         : [];
       return { visibleFolders: [] as CourseFolder[], visibleFiles: list };
     }
 
-    const activeFiles = scopedFiles.filter((f) => !f.trashed && matchesVisibility(f));
+    const activeFiles = scopedFiles.filter(
+      (f) => !f.trashed && matchesVisibility(f) && matchesKind(f)
+    );
 
     if (location.kind === 'recents') {
       const list = activeFiles.filter(matchesSearch);
@@ -328,9 +374,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     }
 
     if (location.kind === 'starred') {
-      const flds = scopedFolders.filter(
-        (fl) => fl.starred && (!isSearching || fl.name.toLowerCase().includes(q))
-      );
+      const flds =
+        kindFilter === 'any'
+          ? scopedFolders.filter(
+              (fl) => fl.starred && (!isSearching || fl.name.toLowerCase().includes(q))
+            )
+          : [];
       const fls = activeFiles.filter((f) => f.starred && matchesSearch(f));
       return { visibleFolders: flds, visibleFiles: fls };
     }
@@ -352,12 +401,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     // Hierarchical Browse (All Courses or Specific Course + Folder)
     const courseFilterId = location.kind === 'course' ? location.courseId : filterCourseId;
 
-    if (isSearching || (isLecturer && visibilityFilter !== 'any')) {
-      const flds = isSearching
-        ? scopedFolders.filter(
-            (fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.name.toLowerCase().includes(q)
-          )
-        : [];
+    if (isSearching || (isLecturer && visibilityFilter !== 'any') || kindFilter !== 'any') {
+      const flds =
+        isSearching && kindFilter === 'any'
+          ? scopedFolders.filter(
+              (fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.name.toLowerCase().includes(q)
+            )
+          : [];
       const fls = activeFiles.filter(
         (f) =>
           (!courseFilterId || f.courseId === courseFilterId) &&
@@ -377,7 +427,19 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     );
 
     return { visibleFolders: flds, visibleFiles: fls };
-  }, [scopedFiles, scopedFolders, location, currentFolderId, searchQuery, filterCourseId, isLecturer, visibilityFilter]);
+  }, [scopedFiles, scopedFolders, location, currentFolderId, searchQuery, filterCourseId, isLecturer, visibilityFilter, kindFilter]);
+
+  const compareFiles = useMemo(() => {
+    return (a: CourseFile, b: CourseFile) => {
+      let cmp = 0;
+      if (sortKey === 'name') cmp = a.name.localeCompare(b.name);
+      else if (sortKey === 'kind') cmp = a.kind.localeCompare(b.kind);
+      else if (sortKey === 'size') cmp = parseSizeBytes(a.size) - parseSizeBytes(b.size);
+      else cmp = parseUploadedDate(a.uploadedAt) - parseUploadedDate(b.uploadedAt);
+      if (cmp === 0) cmp = a.name.localeCompare(b.name);
+      return sortAsc ? cmp : -cmp;
+    };
+  }, [sortKey, sortAsc]);
 
   // Sort items cleanly
   const sortedFolders = useMemo(() => {
@@ -391,16 +453,9 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
   const sortedFiles = useMemo(() => {
     const copy = [...visibleFiles];
-    copy.sort((a, b) => {
-      let cmp = 0;
-      if (sortKey === 'name') cmp = a.name.localeCompare(b.name);
-      else if (sortKey === 'kind') cmp = a.kind.localeCompare(b.kind);
-      else if (sortKey === 'size') cmp = parseSizeBytes(a.size) - parseSizeBytes(b.size);
-      else cmp = a.uploadedAt.localeCompare(b.uploadedAt);
-      return sortAsc ? cmp : -cmp;
-    });
+    copy.sort(compareFiles);
     return copy;
-  }, [visibleFiles, sortKey, sortAsc]);
+  }, [visibleFiles, compareFiles]);
 
   const selectedFile =
     selection?.type === 'file' ? files.find((f) => f.id === selection.id) ?? null : null;
@@ -408,19 +463,58 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     selection?.type === 'folder' ? folders.find((f) => f.id === selection.id) ?? null : null;
   const quickLookFile = quickLookFileId ? files.find((f) => f.id === quickLookFileId) ?? null : null;
 
-  // Sync inspector draft text when selected file changes
+  // Sync inspector draft text and fetch usage references when selected file changes
   useEffect(() => {
     setEditingText(false);
     setDraftText(selectedFile?.extractedText ?? '');
     setVerLabel('');
-  }, [selectedFile?.id]);
+    if (!selectedFile || !isLecturer || selectedFile.trashed) {
+      setFileUsageRefs([]);
+      setFileUsageLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFileUsageLoading(true);
+    checkFilesUsage(selectedFile.courseId, { fileIds: [selectedFile.id] })
+      .then((refs) => {
+        if (!cancelled) setFileUsageRefs(refs);
+      })
+      .catch(() => {
+        if (!cancelled) setFileUsageRefs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setFileUsageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFile?.id, selectedFile?.courseId, selectedFile?.trashed, isLecturer, checkFilesUsage]);
 
-  // Keyboard shortcuts (Space = Quick Look, Backspace/Alt+Up = Go Up, Enter = Open)
+  // Keyboard shortcuts (ArrowUp/Down = Navigate, Space = Quick Look, Backspace = Go Up, Enter = Open)
   const handleKeyDown = (e: React.KeyboardEvent) => {
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-    if (e.code === 'Space') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const ordered: FinderSelection[] = [
+        ...sortedFolders.map((f) => ({ type: 'folder' as const, id: f.id })),
+        ...sortedFiles.map((f) => ({ type: 'file' as const, id: f.id })),
+      ];
+      if (ordered.length === 0) return;
+      e.preventDefault();
+      const idx = selection
+        ? ordered.findIndex((item) => item.type === selection.type && item.id === selection.id)
+        : -1;
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? idx < 0 || idx >= ordered.length - 1
+            ? 0
+            : idx + 1
+          : idx <= 0
+          ? ordered.length - 1
+          : idx - 1;
+      setSelection(ordered[nextIdx]);
+    } else if (e.code === 'Space') {
       e.preventDefault();
       if (quickLookFileId) {
         setQuickLookFileId(null);
@@ -430,6 +524,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     } else if (e.key === 'Escape') {
       setQuickLookFileId(null);
       setContextMenu(null);
+      setFilterPopover(null);
+      setCreateMenu(null);
       setRenaming(null);
     } else if (e.key === 'Enter' && selectedFolder) {
       e.preventDefault();
@@ -481,8 +577,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       reader.readAsDataURL(file);
     });
 
-  const handleFilePicker = (file: File | undefined) => {
-    if (!file) return;
+  const handleFilePicker = (pickedList: FileList | null) => {
+    const picked = Array.from(pickedList ?? []);
+    if (picked.length === 0) return;
+    setUploadQueuedFiles(picked);
+    if (picked.length > 1) {
+      setUploadName(picked[0].name);
+      return;
+    }
+    const file = picked[0];
     setUploadName(file.name);
     const kb = Math.max(1, Math.round(file.size / 1024));
     setUploadSize(kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`);
@@ -506,34 +609,70 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadName.trim()) return;
     const targetCourseId = activeCourseScopeId ?? uploadCourseId;
     if (uploadVisibility === 'sections' && uploadSectionIds.length === 0) return;
-    const created = await uploadCourseFile(
-      targetCourseId,
-      uploadName.trim(),
-      uploadKind,
-      uploadSize,
-      uploadText.trim() || `Extracted content from ${uploadName.trim()}.`,
-      currentFolderId,
-      {
-        mimeType: uploadMimeType,
-        contentBase64: uploadBase64,
-        visibility: uploadVisibility,
-        visibleSectionIds: uploadVisibility === 'sections' ? uploadSectionIds : [],
+    if (uploadQueuedFiles.length <= 1 && !uploadName.trim()) return;
+
+    setUploadSubmitting(true);
+    try {
+      let lastCreated: CourseFile | null = null;
+      if (uploadQueuedFiles.length > 1) {
+        for (const f of uploadQueuedFiles) {
+          const kb = Math.max(1, Math.round(f.size / 1024));
+          const sizeStr = kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+          let contentBase64: string | undefined;
+          try {
+            contentBase64 = await readFileBase64(f);
+          } catch {
+            contentBase64 = undefined;
+          }
+          const created = await uploadCourseFile(
+            targetCourseId,
+            f.name,
+            detectFileKind(f.name),
+            sizeStr,
+            `Extracted content from ${f.name}.`,
+            currentFolderId,
+            {
+              mimeType: f.type || 'application/octet-stream',
+              contentBase64,
+              visibility: uploadVisibility,
+              visibleSectionIds: uploadVisibility === 'sections' ? uploadSectionIds : [],
+            }
+          );
+          if (created) lastCreated = created;
+        }
+      } else {
+        lastCreated = await uploadCourseFile(
+          targetCourseId,
+          uploadName.trim(),
+          uploadKind,
+          uploadSize,
+          uploadText.trim() || `Extracted content from ${uploadName.trim()}.`,
+          currentFolderId,
+          {
+            mimeType: uploadMimeType,
+            contentBase64: uploadBase64,
+            visibility: uploadVisibility,
+            visibleSectionIds: uploadVisibility === 'sections' ? uploadSectionIds : [],
+          }
+        );
       }
-    );
-    if (!created) return;
-    setUploadOpen(false);
-    setUploadName('');
-    setUploadText('');
-    setUploadBase64(undefined);
-    setUploadVisibility('lecturer_only');
-    setUploadSectionIds([]);
-    setSelection({ type: 'file', id: created.id });
+      if (!lastCreated) return;
+      setUploadOpen(false);
+      setUploadQueuedFiles([]);
+      setUploadName('');
+      setUploadText('');
+      setUploadBase64(undefined);
+      setUploadVisibility('lecturer_only');
+      setUploadSectionIds([]);
+      setSelection({ type: 'file', id: lastCreated.id });
+    } finally {
+      setUploadSubmitting(false);
+    }
   };
 
-  // Native OS file drop onto Finder canvas
+  // Native OS file drop onto Finder canvas (defaults to lecturer_only draft, matching Upload modal)
   const handleOsDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setOsDropActive(false);
@@ -558,7 +697,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         sizeStr,
         `Extracted text from ${f.name}: Indexed automatically on upload for course search and AI context.`,
         currentFolderId,
-        { mimeType: f.type || 'application/octet-stream', contentBase64 }
+        {
+          mimeType: f.type || 'application/octet-stream',
+          contentBase64,
+          visibility: 'lecturer_only',
+          visibleSectionIds: [],
+        }
       );
     }
   };
@@ -621,22 +765,42 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const aiActiveCount = scopedFiles.filter((f) => !f.trashed && f.attachedToAI).length;
   const totalVisibleItems = sortedFolders.length + sortedFiles.length;
 
-  // Miller Columns calculation (for viewMode === 'columns')
+  // Miller Columns calculation (respects smart views, search, visibility/kind filters, and active sort)
   const millerColumns = useMemo(() => {
+    const isSmartView =
+      location.kind === 'recents' ||
+      location.kind === 'starred' ||
+      location.kind === 'ai_context' ||
+      location.kind === 'tag' ||
+      location.kind === 'trash';
+
+    if (isSmartView || hasActiveFilters) {
+      return [
+        {
+          parentId: null,
+          title: locationTitle,
+          folders: sortedFolders,
+          files: sortedFiles,
+        },
+      ];
+    }
+
     const courseFilterId = location.kind === 'course' ? location.courseId : filterCourseId;
     const cols: { parentId: string | null; title: string; folders: CourseFolder[]; files: CourseFile[] }[] = [];
     const activeFiles = scopedFiles.filter((f) => !f.trashed);
+    const sortFolderList = (list: CourseFolder[]) =>
+      [...list].sort((a, b) => (sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)));
 
     // Column 0: Root
     cols.push({
       parentId: null,
       title: courseFilterId ? courses.find((c) => c.id === courseFilterId)?.code ?? t('files.location.root') : t('files.location.all'),
-      folders: scopedFolders
-        .filter((fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.parentId === null)
-        .sort((a, b) => a.name.localeCompare(b.name)),
+      folders: sortFolderList(
+        scopedFolders.filter((fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.parentId === null)
+      ),
       files: activeFiles
         .filter((f) => (!courseFilterId || f.courseId === courseFilterId) && f.folderId === null)
-        .sort((a, b) => a.name.localeCompare(b.name)),
+        .sort(compareFiles),
     });
 
     // Subsequent columns along folderAncestry
@@ -644,16 +808,26 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       cols.push({
         parentId: anc.id,
         title: anc.name,
-        folders: scopedFolders
-          .filter((fl) => fl.parentId === anc.id)
-          .sort((a, b) => a.name.localeCompare(b.name)),
-        files: activeFiles
-          .filter((f) => f.folderId === anc.id)
-          .sort((a, b) => a.name.localeCompare(b.name)),
+        folders: sortFolderList(scopedFolders.filter((fl) => fl.parentId === anc.id)),
+        files: activeFiles.filter((f) => f.folderId === anc.id).sort(compareFiles),
       });
     }
     return cols;
-  }, [scopedFolders, scopedFiles, folderAncestry, location, filterCourseId, courses, t]);
+  }, [
+    scopedFolders,
+    scopedFiles,
+    folderAncestry,
+    location,
+    locationTitle,
+    hasActiveFilters,
+    sortedFolders,
+    sortedFiles,
+    filterCourseId,
+    courses,
+    sortAsc,
+    compareFiles,
+    t,
+  ]);
 
   const outerWrapperClass = embedded
     ? 'space-y-3'
@@ -834,32 +1008,61 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
               {/* Quick Action Bar */}
               <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
-                <button
-                  type="button"
-                  onClick={() => setQuickLookFileId(selectedFile.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  {t('files.action.quickLook')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void downloadCourseFile(selectedFile.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {t('files.action.download')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleFileStar(selectedFile.id)}
-                  aria-label={t('files.action.toggleStar')}
-                  className={`p-1.5 rounded-lg border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] ${
-                    selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
-                  }`}
-                >
-                  <Star className={`w-3.5 h-3.5 ${selectedFile.starred ? 'fill-[var(--semantic-warning)]' : ''}`} />
-                </button>
+                {isLecturer && selectedFile.trashed ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        restoreTrashedFile(selectedFile.id);
+                        setSelection(null);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {t('files.action.putBack')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        permanentlyDeleteFile(selectedFile.id);
+                        setSelection(null);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--semantic-danger)]/35 bg-[var(--bg-surface)] text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {t('files.action.deletePermanent')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setQuickLookFileId(selectedFile.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {t('files.action.quickLook')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void downloadCourseFile(selectedFile.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {t('files.action.download')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleFileStar(selectedFile.id)}
+                      aria-label={t('files.action.toggleStar')}
+                      className={`p-1.5 rounded-lg border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] ${
+                        selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
+                      }`}
+                    >
+                      <Star className={`w-3.5 h-3.5 ${selectedFile.starred ? 'fill-[var(--semantic-warning)]' : ''}`} />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1034,6 +1237,53 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   <p className="text-xs text-[var(--text-ink-3)]">
                     {t('files.ai.hint')}
                   </p>
+                )}
+              </div>
+            )}
+
+            {/* Used In References (lecturer only, non-trashed) */}
+            {isLecturer && !selectedFile.trashed && (
+              <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
+                <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">
+                  {t('files.inspector.usedIn')}
+                </p>
+                {fileUsageLoading ? (
+                  <p className="text-xs text-[var(--text-ink-3)]">{t('files.inspector.usedInLoading')}</p>
+                ) : fileUsageRefs.length === 0 ? (
+                  <p className="text-xs text-[var(--text-ink-3)]">{t('files.inspector.usedInNone')}</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {fileUsageRefs.map((ref) => {
+                      const RefIcon =
+                        ref.kind === 'lesson'
+                          ? BookOpen
+                          : ref.kind === 'assignment'
+                          ? FileText
+                          : Radio;
+                      const kindLabel =
+                        ref.kind === 'lesson'
+                          ? t('files.usageWarning.kindLesson')
+                          : ref.kind === 'assignment'
+                          ? t('files.usageWarning.kindAssignment')
+                          : t('files.usageWarning.kindLiveSession');
+                      return (
+                        <div
+                          key={`${ref.kind}:${ref.id}`}
+                          className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <RefIcon className="w-3 h-3 text-[var(--text-ink-3)] shrink-0" />
+                            <span className="font-medium text-[var(--text-ink)] truncate" title={ref.title}>
+                              {ref.title}
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-[var(--text-ink-3)] shrink-0">
+                            {kindLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
@@ -1277,7 +1527,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         closePanelLabel={t('workspace.closePanel')}
         toolbar={
           <WorkspaceToolbar
-            density="dense"
+            density="default"
             leading={
               <>
                 <PanelToggle
@@ -1312,7 +1562,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </button>
                 </div>
 
-                <ToolbarTitle as="h1" className="max-w-[160px] xl:max-w-[210px]">
+                <ToolbarTitle as="h1" className="max-w-[180px] xl:max-w-[230px]">
                   {locationTitle}
                 </ToolbarTitle>
               </>
@@ -1355,70 +1605,70 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   onChange={setSearchQuery}
                   placeholder={t('files.search.placeholder')}
                   clearLabel={t('files.search.clear')}
-                  className="w-32 shrink-0 xl:w-36 2xl:w-40"
+                  className="w-36 shrink-0 xl:w-44 2xl:w-48"
                 />
 
-                {isLecturer && location.kind !== 'trash' && (
-                  <ToolbarSelect
-                    ariaLabel={t('files.visibility.filterLabel')}
-                    value={visibilityFilter}
-                    onChange={(e) =>
-                      setVisibilityFilter(e.target.value as 'any' | CourseFileVisibility)
+                <button
+                  ref={filterBtnRef}
+                  type="button"
+                  aria-label={t('files.sort.openAria')}
+                  aria-expanded={Boolean(filterPopover)}
+                  title={t('files.sort.sheetTitle')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCreateMenu(null);
+                    if (filterPopover) {
+                      setFilterPopover(null);
+                      return;
                     }
-                  >
-                    <option value="any">{t('files.visibility.filterAll')}</option>
-                    <option value="all">{t('files.visibility.badgeAll')}</option>
-                    <option value="sections">{t('files.visibility.optionSections')}</option>
-                    <option value="lecturer_only">{t('files.visibility.badgeLecturerOnly')}</option>
-                  </ToolbarSelect>
-                )}
-
-                <ToolbarSelect
-                  ariaLabel={t('files.sort.by')}
-                  value={sortKey}
-                  onChange={(e) => setSortKey(e.target.value as SortKey)}
-                  className="hidden 2xl:block"
+                    const rect = filterBtnRef.current?.getBoundingClientRect();
+                    if (!rect) return;
+                    setFilterPopover({
+                      top: rect.bottom + 6,
+                      right: Math.max(12, window.innerWidth - rect.right),
+                    });
+                  }}
+                  className={`relative inline-flex items-center justify-center gap-1.5 ${WS_CONTROL_H} px-2.5 ${WS_CONTROL_RADIUS} border text-xs font-medium transition-colors shrink-0 ${
+                    filterPopover || activeFilterCount > 0 || sortKey !== 'name' || !sortAsc
+                      ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                  }`}
                 >
-                  <option value="name">{t('files.sort.option', { field: t('files.col.name') })}</option>
-                  <option value="date">{t('files.sort.option', { field: t('files.col.date') })}</option>
-                  <option value="size">{t('files.sort.option', { field: t('files.col.size') })}</option>
-                  <option value="kind">{t('files.sort.option', { field: t('files.col.kind') })}</option>
-                </ToolbarSelect>
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">{t('files.filter.button')}</span>
+                  {activeFilterCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-semibold tabular-nums">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
 
                 {isLecturer && location.kind !== 'trash' && (
-                  <>
-                    {activeCourseScopeId && (
-                      <ToolbarSecondaryButton
-                        onClick={() => setSnapshotsOpen(true)}
-                        icon={<History className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />}
-                        label={t('files.snapshots.toolbarBtn')}
-                        collapseLabelBelow="2xl"
-                      >
-                        {t('files.snapshots.toolbarBtn')}
-                      </ToolbarSecondaryButton>
-                    )}
-                    <ToolbarSecondaryButton
-                      onClick={() => setNewFolderOpen(true)}
-                      icon={<FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)] shrink-0" />}
-                      label={t('files.folder.new')}
-                      collapseLabelBelow="2xl"
-                    >
-                      {t('files.folder.new')}
-                    </ToolbarSecondaryButton>
-                    <ToolbarPrimaryButton
-                      onClick={() => {
-                        setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
-                        setUploadVisibility('lecturer_only');
-                        setUploadSectionIds([]);
-                        setUploadOpen(true);
-                      }}
-                      icon={<Upload className="w-3.5 h-3.5 shrink-0" />}
-                      label={t('files.action.upload')}
-                      collapseLabelBelow="sm"
-                    >
-                      {t('files.action.upload')}
-                    </ToolbarPrimaryButton>
-                  </>
+                  <button
+                    ref={createBtnRef}
+                    type="button"
+                    aria-label={t('files.create.aria')}
+                    aria-expanded={Boolean(createMenu)}
+                    title={t('files.create.aria')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setFilterPopover(null);
+                      if (createMenu) {
+                        setCreateMenu(null);
+                        return;
+                      }
+                      const rect = createBtnRef.current?.getBoundingClientRect();
+                      if (!rect) return;
+                      setCreateMenu({
+                        top: rect.bottom + 6,
+                        right: Math.max(12, window.innerWidth - rect.right),
+                      });
+                    }}
+                    className={`inline-flex items-center justify-center gap-1 ${WS_CONTROL_H} px-2.5 ${WS_CONTROL_RADIUS} bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)] transition-colors shrink-0`}
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
+                  </button>
                 )}
 
                 <PanelToggle
@@ -1464,20 +1714,85 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               setContextMenu(null);
             }}
           >
+            {/* Active Filter Chips Strip */}
+            {hasActiveFilters && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="px-4 py-1.5 bg-[var(--bg-surface-2)]/70 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {isLecturer && location.kind !== 'trash' && visibilityFilter !== 'any' && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]">
+                      <span>
+                        {visibilityFilter === 'all'
+                          ? t('files.visibility.badgeAll')
+                          : visibilityFilter === 'sections'
+                          ? t('files.visibility.optionSections')
+                          : t('files.visibility.badgeLecturerOnly')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setVisibilityFilter('any')}
+                        aria-label={t('files.filter.reset')}
+                        className="text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {kindFilter !== 'any' && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]">
+                      <span>{t(FILE_KIND_LABEL_KEYS[kindFilter])}</span>
+                      <button
+                        type="button"
+                        onClick={() => setKindFilter('any')}
+                        aria-label={t('files.filter.reset')}
+                        className="text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {searchQuery.trim().length > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]">
+                      <span className="max-w-[180px] truncate">“{searchQuery.trim()}”</span>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label={t('files.search.clear')}
+                        className="text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="text-[11px] font-medium text-[var(--brand-text)] hover:underline whitespace-nowrap"
+                >
+                  {t('files.filter.reset')}
+                </button>
+              </div>
+            )}
+
             {/* Bulk Selection Bar (Lecturer) */}
             {isLecturer && location.kind !== 'trash' && bulkSelectedIds.length > 0 && (() => {
               const selectedObjs = files.filter((f) => bulkSelectedIds.includes(f.id) && !f.trashed);
+              if (selectedObjs.length === 0) return null;
               const uniqueCourses = Array.from(new Set(selectedObjs.map((f) => f.courseId)));
               const singleCourseId = uniqueCourses.length === 1 ? uniqueCourses[0] : null;
+              const allAttachedToAi = selectedObjs.every((f) => Boolean(f.attachedToAI));
               return (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="px-4 py-2 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25 flex items-center justify-between gap-3 text-xs"
+                  className="px-4 py-2 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25 flex flex-wrap items-center justify-between gap-2 text-xs"
                 >
                   <span className="font-medium text-[var(--text-ink)] tabular-nums">
                     {t('files.bulk.selectedCount', { count: selectedObjs.length })}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={!singleCourseId}
@@ -1494,6 +1809,51 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     >
                       <Users className="w-3.5 h-3.5" />
                       {t('files.visibility.action')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!singleCourseId}
+                      title={!singleCourseId ? t('files.bulk.singleCourseOnly') : undefined}
+                      onClick={() => {
+                        if (!singleCourseId) return;
+                        setBulkMoveTarget({
+                          courseId: singleCourseId,
+                          fileIds: selectedObjs.map((f) => f.id),
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] font-medium hover:bg-[var(--bg-surface-2)] disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <FolderInput className="w-3.5 h-3.5" />
+                      {t('files.action.move')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        for (const f of selectedObjs) {
+                          if (allAttachedToAi ? f.attachedToAI : !f.attachedToAI) {
+                            toggleFileAIContext(f.id);
+                          }
+                        }
+                        setBulkSelectedIds([]);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] font-medium hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                      {allAttachedToAi ? t('files.ai.detach') : t('files.ai.attach')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        for (const f of selectedObjs) {
+                          trashFile(f.id);
+                        }
+                        setBulkSelectedIds([]);
+                        setSelection(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--semantic-danger)]/30 bg-[var(--bg-surface)] text-[var(--semantic-danger)] font-medium hover:bg-[var(--semantic-danger-tint)] whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {t('files.action.moveToTrash')}
                     </button>
                     <button
                       type="button"
@@ -1662,7 +2022,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <MacFileIcon kind={file.kind} size="sm" />
-                              <span className="truncate">{file.name}</span>
+                              <span className="truncate" title={file.name}>{file.name}</span>
                             </span>
                             {isLecturer && file.tags && file.tags.length > 0 && (
                               <span className="flex items-center gap-0.5 shrink-0">
@@ -1735,16 +2095,32 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     ? t('files.trash.isEmpty')
                     : searchQuery
                     ? t('files.search.noMatches', { query: searchQuery })
+                    : hasActiveFilters
+                    ? t('files.empty.noMatch')
                     : t('files.empty.folder')}
                 </p>
                 <p className="text-xs text-[var(--text-ink-3)] mt-1 max-w-xs">
                   {location.kind === 'trash'
                     ? t('files.trash.description')
+                    : hasActiveFilters
+                    ? t('files.empty.noMatch')
                     : role === 'dosen'
                     ? t('files.empty.folderDosen')
                     : t('files.empty.folderStudent')}
                 </p>
-                {role === 'dosen' && location.kind !== 'trash' && !searchQuery && (
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      resetAllFilters();
+                    }}
+                    className="mt-4 px-3.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                  >
+                    {t('files.filter.reset')}
+                  </button>
+                )}
+                {role === 'dosen' && location.kind !== 'trash' && !hasActiveFilters && (
                   <div className="flex items-center gap-2 mt-4">
                     <button
                       type="button"
@@ -1850,6 +2226,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
                   {sortedFiles.map((file) => {
                     const isSelected = selection?.type === 'file' && selection.id === file.id;
+                    const isChecked = bulkSelectedIds.includes(file.id);
                     return (
                       <div
                         key={file.id}
@@ -1868,12 +2245,34 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           setQuickLookFileId(file.id);
                         }}
                         onContextMenu={(e) => openContextMenu(e, { type: 'file', id: file.id })}
-                        className={`group p-3 rounded-xl flex flex-col items-center text-center cursor-pointer select-none transition-colors ${
-                          isSelected
+                        className={`group relative p-3 rounded-xl flex flex-col items-center text-center cursor-pointer select-none transition-colors ${
+                          isSelected || isChecked
                             ? 'bg-[var(--brand-tint-soft)] ring-1 ring-[var(--brand-action)]/40'
                             : 'hover:bg-[var(--bg-surface-3)]/80'
                         }`}
                       >
+                        {isLecturer && location.kind !== 'trash' && (
+                          <input
+                            type="checkbox"
+                            aria-label={file.name}
+                            checked={isChecked}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setBulkSelectedIds((prev) =>
+                                  prev.includes(file.id) ? prev : [...prev, file.id]
+                                );
+                              } else {
+                                setBulkSelectedIds((prev) =>
+                                  prev.filter((id) => id !== file.id)
+                                );
+                              }
+                            }}
+                            className={`absolute top-2.5 left-2.5 rounded border-[var(--border-strong)] text-[var(--brand-action)] focus:ring-[var(--brand-action)] transition-opacity ${
+                              isChecked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                            }`}
+                          />
+                        )}
                         <div className="relative">
                           <MacFileIcon kind={file.kind} size="md" />
                           {file.starred && (
@@ -1978,7 +2377,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           className="inline-flex items-center gap-1 hover:text-[var(--text-ink)]"
                         >
                           {t('files.col.name')}
-                          {sortKey === 'name' && <ArrowDownAZ className="w-3 h-3 text-[var(--brand-text)]" />}
+                          {sortKey === 'name' &&
+                            (sortAsc ? (
+                              <ArrowUp className="w-3 h-3 text-[var(--brand-text)]" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3 text-[var(--brand-text)]" />
+                            ))}
                         </button>
                       </th>
                       {!(leftPanel.isOpen && rightPanel.isOpen) && (
@@ -1989,9 +2393,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               e.stopPropagation();
                               handleSortClick('kind');
                             }}
-                            className="hover:text-[var(--text-ink)]"
+                            className="inline-flex items-center gap-1 hover:text-[var(--text-ink)]"
                           >
                             {t('files.col.kind')}
+                            {sortKey === 'kind' &&
+                              (sortAsc ? (
+                                <ArrowUp className="w-3 h-3 text-[var(--brand-text)]" />
+                              ) : (
+                                <ArrowDown className="w-3 h-3 text-[var(--brand-text)]" />
+                              ))}
                           </button>
                         </th>
                       )}
@@ -2002,9 +2412,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             e.stopPropagation();
                             handleSortClick('size');
                           }}
-                          className="hover:text-[var(--text-ink)]"
+                          className="inline-flex items-center gap-1 hover:text-[var(--text-ink)]"
                         >
                           {t('files.col.size')}
+                          {sortKey === 'size' &&
+                            (sortAsc ? (
+                              <ArrowUp className="w-3 h-3 text-[var(--brand-text)]" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3 text-[var(--brand-text)]" />
+                            ))}
                         </button>
                       </th>
                       <th className="py-2 px-2 font-medium hidden lg:table-cell w-[96px]">
@@ -2014,9 +2430,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             e.stopPropagation();
                             handleSortClick('date');
                           }}
-                          className="hover:text-[var(--text-ink)]"
+                          className="inline-flex items-center gap-1 hover:text-[var(--text-ink)]"
                         >
                           {t('files.col.modified')}
+                          {sortKey === 'date' &&
+                            (sortAsc ? (
+                              <ArrowUp className="w-3 h-3 text-[var(--brand-text)]" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3 text-[var(--brand-text)]" />
+                            ))}
                         </button>
                       </th>
                       {isLecturer && location.kind !== 'trash' && (
@@ -2227,7 +2649,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                                       className="px-1.5 py-0.5 text-xs rounded border border-[var(--brand-action)]/50 bg-[var(--bg-surface)] text-[var(--text-ink)] focus:outline-none"
                                     />
                                   ) : (
-                                    <span className="font-medium truncate">{file.name}</span>
+                                    <span className="font-medium truncate" title={file.name}>{file.name}</span>
                                   )}
                                   {file.starred && (
                                     <Star
@@ -2324,16 +2746,34 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             </td>
                           )}
                           <td className="py-2 pr-3 pl-1 text-right">
-                            <button
-                              type="button"
-                              aria-label={t('files.row.fileActions')}
-                              onClick={(e) => openContextMenu(e, { type: 'file', id: file.id })}
-                              className={`p-1 rounded ${
-                                isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-[var(--border-strong)]/80 text-[var(--text-ink-3)]'
-                              }`}
-                            >
-                              <MoreHorizontal className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-0.5">
+                              {isLecturer && file.trashed && (
+                                <button
+                                  type="button"
+                                  title={t('files.action.putBack')}
+                                  aria-label={t('files.action.putBack')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    restoreTrashedFile(file.id);
+                                  }}
+                                  className={`p-1 rounded ${
+                                    isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-[var(--border-strong)]/80 text-[var(--semantic-success)]'
+                                  }`}
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={t('files.row.fileActions')}
+                                onClick={(e) => openContextMenu(e, { type: 'file', id: file.id })}
+                                className={`p-1 rounded ${
+                                  isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-[var(--border-strong)]/80 text-[var(--text-ink-3)]'
+                                }`}
+                              >
+                                <MoreHorizontal className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2345,6 +2785,199 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           </div>
 
       </WorkspaceShell>
+
+      {/* FILTER & SORT TOOLBAR POPOVER */}
+      <AnimatePresence>
+        {filterPopover && (
+          <motion.div
+            key="files-filter-popover"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+            transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
+            style={{ top: filterPopover.top, right: filterPopover.right }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-72 bg-[var(--bg-surface)]/98 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl p-3.5 space-y-3.5 text-xs origin-top-right"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-[var(--text-ink)]">{t('files.sort.sheetTitle')}</p>
+              {(activeFilterCount > 0 || sortKey !== 'name' || !sortAsc) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisibilityFilter('any');
+                    setKindFilter('any');
+                    setSortKey('name');
+                    setSortAsc(true);
+                  }}
+                  className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
+                >
+                  {t('files.filter.reset')}
+                </button>
+              )}
+            </div>
+
+            {isLecturer && location.kind !== 'trash' && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-[var(--text-ink-3)]">{t('files.visibility.label')}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'any', label: t('files.visibility.filterAll') },
+                      { id: 'all', label: t('files.visibility.badgeAll') },
+                      { id: 'sections', label: t('files.visibility.optionSections') },
+                      { id: 'lecturer_only', label: t('files.visibility.badgeLecturerOnly') },
+                    ] as const
+                  ).map((opt) => {
+                    const active = visibilityFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setVisibilityFilter(opt.id)}
+                        className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-[var(--text-ink-3)]">{t('files.filter.kind')}</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setKindFilter('any')}
+                  className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                    kindFilter === 'any'
+                      ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                  }`}
+                >
+                  {t('files.filter.allKinds')}
+                </button>
+                {FILE_KIND_OPTIONS.map((k) => {
+                  const active = kindFilter === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setKindFilter(k)}
+                      className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                      }`}
+                    >
+                      {t(FILE_KIND_LABEL_KEYS[k])}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-medium text-[var(--text-ink-3)]">{t('files.sort.by')}</p>
+                <button
+                  type="button"
+                  onClick={() => setSortAsc((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+                >
+                  {sortAsc ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+                  <span>{sortAsc ? t('files.sort.asc') : t('files.sort.desc')}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'name', label: t('files.col.name') },
+                    { id: 'date', label: t('files.col.modified') },
+                    { id: 'size', label: t('files.col.size') },
+                    { id: 'kind', label: t('files.col.kind') },
+                  ] as const
+                ).map((opt) => {
+                  const active = sortKey === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSortClick(opt.id)}
+                      className={`px-2.5 py-1.5 rounded-md border text-[11px] font-medium text-left flex items-center justify-between transition-colors ${
+                        active
+                          ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {active && (sortAsc ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* + CREATE / UPLOAD TOOLBAR MENU */}
+      <AnimatePresence>
+        {createMenu && isLecturer && location.kind !== 'trash' && (
+          <motion.div
+            key="files-create-menu"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+            transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
+            style={{ top: createMenu.top, right: createMenu.right }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-48 bg-[var(--bg-surface)]/98 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl py-1.5 text-xs text-[var(--text-ink-2)] origin-top-right"
+          >
+            <ContextMenuBtn
+              icon={<Upload className="w-3.5 h-3.5 text-[var(--brand-text)]" />}
+              label={t('files.action.uploadFile')}
+              onClick={() => {
+                setCreateMenu(null);
+                setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+                setUploadQueuedFiles([]);
+                setUploadName('');
+                setUploadText('');
+                setUploadVisibility('lecturer_only');
+                setUploadSectionIds([]);
+                setUploadOpen(true);
+              }}
+            />
+            <ContextMenuBtn
+              icon={<FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)]" />}
+              label={t('files.folder.new')}
+              onClick={() => {
+                setCreateMenu(null);
+                setNewFolderOpen(true);
+              }}
+            />
+            {activeCourseScopeId && (
+              <>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <ContextMenuBtn
+                  icon={<History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
+                  label={t('files.snapshots.toolbarBtn')}
+                  onClick={() => {
+                    setCreateMenu(null);
+                    setSnapshotsOpen(true);
+                  }}
+                />
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* RIGHT-CLICK FINDER CONTEXT MENU */}
       <AnimatePresence>
@@ -2689,64 +3322,89 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         )}
       </AnimatedModal>
 
-      {/* MOVE TO FOLDER MODAL */}
+      {/* MOVE TO FOLDER MODAL (Single or Bulk) */}
       <AnimatedModal
-        open={Boolean(moveTargetFile)}
-        onBackdropClick={() => setMoveTargetFile(null)}
+        open={Boolean(moveTargetFile || bulkMoveTarget)}
+        onBackdropClick={() => {
+          setMoveTargetFile(null);
+          setBulkMoveTarget(null);
+        }}
         panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full overflow-hidden"
         ariaLabel={t('files.move.title')}
       >
-        {moveTargetFile && (
-          <>
-            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('files.move.title')}</h3>
-                <p className="text-xs text-[var(--text-ink-3)] truncate">{moveTargetFile.name}</p>
+        {(moveTargetFile || bulkMoveTarget) && (() => {
+          const targetCourseId = moveTargetFile ? moveTargetFile.courseId : bulkMoveTarget!.courseId;
+          const modalTitle = moveTargetFile
+            ? t('files.move.title')
+            : t('files.move.titleMany', { count: bulkMoveTarget!.fileIds.length });
+          const modalSubtitle = moveTargetFile
+            ? moveTargetFile.name
+            : courses.find((c) => c.id === targetCourseId)?.code ?? '';
+          const applyMove = (destFolderId: string | null, destCourseId: string) => {
+            if (moveTargetFile) {
+              moveFileToFolder(moveTargetFile.id, destFolderId, destCourseId);
+              setMoveTargetFile(null);
+            } else if (bulkMoveTarget) {
+              for (const id of bulkMoveTarget.fileIds) {
+                moveFileToFolder(id, destFolderId, destCourseId);
+              }
+              setBulkMoveTarget(null);
+              setBulkSelectedIds([]);
+            }
+          };
+          return (
+            <>
+              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[var(--text-ink)]">{modalTitle}</h3>
+                  <p className="text-xs text-[var(--text-ink-3)] truncate">{modalSubtitle}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoveTargetFile(null);
+                    setBulkMoveTarget(null);
+                  }}
+                  className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMoveTargetFile(null)}
-                className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-3 max-h-72 overflow-y-auto space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  moveFileToFolder(moveTargetFile.id, null, moveTargetFile.courseId);
-                  setMoveTargetFile(null);
-                }}
-                className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] flex items-center gap-2"
-              >
-                <HardDrive className="w-4 h-4 text-[var(--text-ink-3)]" />
-                {t('files.location.courseRootOf', { code: courses.find((c) => c.id === moveTargetFile.courseId)?.code ?? '' })}
-              </button>
-              {folders
-                .filter((fl) => !filterCourseId || fl.courseId === filterCourseId)
-                .map((fl) => (
-                  <button
-                    key={fl.id}
-                    type="button"
-                    onClick={() => {
-                      moveFileToFolder(moveTargetFile.id, fl.id, fl.courseId);
-                      setMoveTargetFile(null);
-                    }}
-                    className="w-full px-3 py-2 rounded-lg text-left text-xs text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] flex items-center justify-between gap-2"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <MacFolderIcon size="sm" />
-                      <span className="truncate font-medium">{fl.name}</span>
-                    </span>
-                    <span className="text-[11px] font-mono text-[var(--text-ink-3)] shrink-0">
-                      {courses.find((c) => c.id === fl.courseId)?.code}
-                    </span>
-                  </button>
-                ))}
-            </div>
-          </>
-        )}
+              <div className="p-3 max-h-72 overflow-y-auto space-y-1">
+                <button
+                  type="button"
+                  onClick={() => applyMove(null, targetCourseId)}
+                  className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] flex items-center gap-2"
+                >
+                  <HardDrive className="w-4 h-4 text-[var(--text-ink-3)]" />
+                  {t('files.location.courseRootOf', { code: courses.find((c) => c.id === targetCourseId)?.code ?? '' })}
+                </button>
+                {folders
+                  .filter((fl) =>
+                    bulkMoveTarget
+                      ? fl.courseId === targetCourseId
+                      : !filterCourseId || fl.courseId === filterCourseId
+                  )
+                  .map((fl) => (
+                    <button
+                      key={fl.id}
+                      type="button"
+                      onClick={() => applyMove(fl.id, fl.courseId)}
+                      className="w-full px-3 py-2 rounded-lg text-left text-xs text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <MacFolderIcon size="sm" />
+                        <span className="truncate font-medium">{fl.name}</span>
+                      </span>
+                      <span className="text-[11px] font-mono text-[var(--text-ink-3)] shrink-0">
+                        {courses.find((c) => c.id === fl.courseId)?.code}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </>
+          );
+        })()}
       </AnimatedModal>
 
       {/* UPLOAD MODAL */}
@@ -2790,59 +3448,91 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </div>
               )}
 
-              <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
+              <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)] text-center">
                 <Upload className="w-5 h-5 text-[var(--brand-text)]" />
-                <span className="font-medium">{uploadName || t('files.upload.chooseFile')}</span>
+                <span className="font-medium">
+                  {uploadQueuedFiles.length > 1
+                    ? t('files.upload.multiSelected', { count: uploadQueuedFiles.length })
+                    : uploadName || t('files.upload.chooseFiles')}
+                </span>
                 <input
                   type="file"
+                  multiple
                   className="hidden"
-                  onChange={(e) => handleFilePicker(e.target.files?.[0])}
+                  onChange={(e) => handleFilePicker(e.target.files)}
                 />
               </label>
 
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="col-span-2">
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.upload.fileName')}</label>
-                  <input
-                    required
-                    value={uploadName}
-                    onChange={(e) => {
-                      setUploadName(e.target.value);
-                      setUploadKind(detectFileKind(e.target.value));
-                    }}
-                    placeholder="Woche5-Grammatik-Notizen.pdf"
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
-                  />
+              {uploadQueuedFiles.length > 1 ? (
+                <div className="max-h-36 overflow-y-auto space-y-1 p-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+                  {uploadQueuedFiles.map((qf, idx) => (
+                    <div
+                      key={`${qf.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 text-xs px-2 py-1 rounded-md bg-[var(--bg-surface)]"
+                    >
+                      <span className="truncate font-medium text-[var(--text-ink)]" title={qf.name}>
+                        {qf.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUploadQueuedFiles((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label={t('common.delete')}
+                        className="text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.col.kind')}</label>
-                  <Select
-                    value={uploadKind}
-                    onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)]"
-                  >
-                    <option value="pdf">{t('files.kind.pdf')}</option>
-                    <option value="doc">{t('files.kind.doc')}</option>
-                    <option value="slides">{t('files.kind.slides')}</option>
-                    <option value="dataset">{t('files.kind.dataset')}</option>
-                    <option value="image">{t('files.kind.image')}</option>
-                    <option value="audio">{t('files.kind.audio')}</option>
-                  </Select>
-                </div>
-              </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="col-span-2">
+                      <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.upload.fileName')}</label>
+                      <input
+                        required
+                        value={uploadName}
+                        onChange={(e) => {
+                          setUploadName(e.target.value);
+                          setUploadKind(detectFileKind(e.target.value));
+                        }}
+                        placeholder="Woche5-Grammatik-Notizen.pdf"
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.col.kind')}</label>
+                      <Select
+                        value={uploadKind}
+                        onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)]"
+                      >
+                        <option value="pdf">{t('files.kind.pdf')}</option>
+                        <option value="doc">{t('files.kind.doc')}</option>
+                        <option value="slides">{t('files.kind.slides')}</option>
+                        <option value="dataset">{t('files.kind.dataset')}</option>
+                        <option value="image">{t('files.kind.image')}</option>
+                        <option value="audio">{t('files.kind.audio')}</option>
+                      </Select>
+                    </div>
+                  </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  {t('files.upload.textPreviewLabel')}
-                </label>
-                <textarea
-                  rows={3}
-                  value={uploadText}
-                  onChange={(e) => setUploadText(e.target.value)}
-                  placeholder={t('files.upload.textPlaceholder')}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
-                />
-              </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                      {t('files.upload.textPreviewLabel')}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={uploadText}
+                      onChange={(e) => setUploadText(e.target.value)}
+                      placeholder={t('files.upload.textPlaceholder')}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
+                    />
+                  </div>
+                </>
+              )}
 
               {/* Upload Visibility Picker (defaults to Lecturer only / draft) */}
               {(() => {
@@ -2930,10 +3620,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={uploadVisibility === 'sections' && uploadSectionIds.length === 0}
+                  disabled={
+                    uploadSubmitting ||
+                    (uploadVisibility === 'sections' && uploadSectionIds.length === 0)
+                  }
                   className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40"
                 >
-                  {t('files.action.uploadToFolder')}
+                  {uploadSubmitting ? t('files.upload.uploading') : t('files.action.uploadToFolder')}
                 </button>
               </div>
             </form>

@@ -2748,6 +2748,13 @@ export const en = {
   'files.usageWarning.kindAssignment': 'Assignment',
   'files.usageWarning.kindLiveSession': 'Live session',
   'files.usageWarning.confirmApply': 'Apply anyway',
+  'files.filter.button': 'Filter',
+  'files.create.aria': 'Upload or create',
+  'files.upload.multiSelected': '{count} files ready to upload',
+  'files.upload.chooseFiles': 'Choose one or more files (PDF, DOCX, PPTX, CSV, image, audio)',
+  'files.inspector.usedIn': 'Used in',
+  'files.inspector.usedInLoading': 'Checking references…',
+  'files.inspector.usedInNone': 'Not linked to any lesson, assignment, or live session.',
 
   // Batch 5b: activity builder, element renderer, live class, student practice
   // Element types, categories, templates & media kinds
