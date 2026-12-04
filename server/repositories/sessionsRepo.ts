@@ -13,17 +13,6 @@ import { generateSecureToken, hashPassword, sha256Hex } from '../security.ts';
 import { mapUserRow, ServerUser } from './usersRepo.ts';
 
 export const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-/** "Keep me signed in" sessions: persistent cookie, renewed with activity. */
-export const PERSISTENT_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-/** Admin accounts never keep a session longer than this, even when kept signed in. */
-export const ADMIN_SESSION_MAX_MS = 7 * 24 * 60 * 60 * 1000;
-/** Sessions the user did not choose to keep: browser-session cookie plus a short server expiry. */
-export const EPHEMERAL_SESSION_MS = 12 * 60 * 60 * 1000;
-
-export function sessionLifetimeMs(persistent: boolean, role: string): number {
-  if (!persistent) return EPHEMERAL_SESSION_MS;
-  return role === 'admin' ? ADMIN_SESSION_MAX_MS : PERSISTENT_SESSION_MS;
-}
 export const SESSION_RENEW_INTERVAL_MS = 15 * 60 * 1000; // rotate & extend every 15m of activity
 export const SESSION_ROTATION_GRACE_MS = 30 * 1000; // 30s overlap for parallel in-flight requests
 export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -45,7 +34,6 @@ export interface ServerSession {
   createdAt: Date;
   lastRenewedAt: Date;
   expiresAt: Date;
-  persistent: boolean;
   impersonation?: SessionImpersonationState | null;
   stepUpVerifiedAt?: Date | null;
 }
@@ -67,6 +55,7 @@ export interface GetAndRenewSessionResult {
   /** Real authenticated session owner (always the signed-in user / admin) */
   actor: ServerUser;
   rotated: boolean;
+  matchedGraceToken: boolean;
   impersonation: ResolvedSessionImpersonation | null;
   impersonationExpired: boolean;
   impersonationEnded: boolean;
@@ -96,13 +85,11 @@ export interface EmailVerificationTokenRecord {
 // ==========================================
 export async function createSession(
   userId: string,
-  options?: { now?: Date; persistent?: boolean }
+  options?: { now?: Date }
 ): Promise<ServerSession> {
   const db = getDb();
   const now = options?.now ?? new Date();
-  const persistent = options?.persistent ?? true;
-  const [owner] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
-  const expiresAt = new Date(now.getTime() + sessionLifetimeMs(persistent, owner?.role ?? 'mahasiswa'));
+  const expiresAt = new Date(now.getTime() + ONE_YEAR_MS);
   const id = `sess-${generateSecureToken(12)}`;
   const rawToken = generateSecureToken(32);
   const tokenHash = sha256Hex(rawToken);
@@ -115,7 +102,6 @@ export async function createSession(
     previousTokenGraceUntil: null,
     lastRenewedAt: now,
     expiresAt,
-    persistent,
     createdAt: now,
     updatedAt: now,
   });
@@ -127,7 +113,6 @@ export async function createSession(
     createdAt: now,
     lastRenewedAt: now,
     expiresAt,
-    persistent,
     impersonation: null,
     stepUpVerifiedAt: null,
   };
@@ -253,10 +238,14 @@ export async function getAndRenewSession(
     match.session.tokenHash === incomingHash ||
     (match.session.tokenHash === null && match.session.id === rawToken);
 
+  // Auto-upgrade any pre-deploy short-lived session (12h/7d/30d) to a 1-year sliding session.
+  const hasShortLegacyExpiry = match.session.expiresAt.getTime() - now.getTime() < ONE_YEAR_MS / 2;
+
   const needsRenewal =
     options?.rotate !== false &&
     matchedCurrentToken &&
     (match.session.tokenHash === null ||
+      hasShortLegacyExpiry ||
       now.getTime() - match.session.lastRenewedAt.getTime() >= renewIntervalMs);
 
   let resolvedSessionRow = match.session;
@@ -287,9 +276,13 @@ export async function getAndRenewSession(
         return null;
       }
 
+      const lockedHasShortLegacyExpiry =
+        locked.expiresAt.getTime() - now.getTime() < ONE_YEAR_MS / 2;
+
       // Another concurrent request may have just rotated it; keep grace valid without double-rotating
       if (
         locked.tokenHash !== null &&
+        !lockedHasShortLegacyExpiry &&
         now.getTime() - locked.lastRenewedAt.getTime() < renewIntervalMs
       ) {
         return { row: locked, token: rawToken, rotated: false };
@@ -297,7 +290,7 @@ export async function getAndRenewSession(
 
       const nextRawToken = generateSecureToken(32);
       const nextTokenHash = sha256Hex(nextRawToken);
-      const nextExpiry = new Date(now.getTime() + sessionLifetimeMs(locked.persistent, match.user.role));
+      const nextExpiry = new Date(now.getTime() + ONE_YEAR_MS);
       const graceUntil = new Date(now.getTime() + SESSION_ROTATION_GRACE_MS);
 
       const [updatedRow] = await tx
@@ -396,7 +389,6 @@ export async function getAndRenewSession(
       createdAt: resolvedSessionRow.createdAt,
       lastRenewedAt: resolvedSessionRow.lastRenewedAt,
       expiresAt: resolvedSessionRow.expiresAt,
-      persistent: resolvedSessionRow.persistent,
       impersonation: resolvedImpersonation
         ? {
             targetUserId: resolvedImpersonation.targetUser.id,
@@ -412,6 +404,7 @@ export async function getAndRenewSession(
     user: effectiveUser,
     actor: actorUser,
     rotated,
+    matchedGraceToken: !matchedCurrentToken,
     impersonation: resolvedImpersonation,
     impersonationExpired,
     impersonationEnded,

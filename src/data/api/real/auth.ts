@@ -21,12 +21,12 @@ export function createRealAuthApi(): AuthApi {
         })
       );
     },
-    login(identifier, password, requestId, options) {
+    login(identifier, password, requestId) {
       swrCache.invalidate('workspace');
       return safeApiCall(() =>
         rawApiRequest('/api/auth/login', {
           method: 'POST',
-          body: { identifier, password, ...(options?.keepSignedIn === undefined ? {} : { keepSignedIn: options.keepSignedIn }) },
+          body: { identifier, password },
           requestId,
         })
       );

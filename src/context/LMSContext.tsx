@@ -251,7 +251,7 @@ interface LMSContextValue {
   workspaceClaimed: boolean;
   sessionExpiresAt: string | null;
   role: UserRole;
-  login: (identifier: string, password: string, options?: { keepSignedIn?: boolean }) => Promise<void>;
+  login: (identifier: string, password: string) => Promise<void>;
   bootstrapWorkspace: (password: string, initialRole: UserRole) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -901,7 +901,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (apiErr.code === 'OFFLINE' || apiErr.code === 'NETWORK_ERROR') {
       setRestSyncFailed(true);
     }
-    if (apiErr.code === 'UNAUTHORIZED') {
+    if (apiErr.code === 'UNAUTHORIZED' && Boolean(authUserIdRef.current)) {
       setSessionExpired(true);
     }
     return apiErr;
@@ -1466,6 +1466,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stepUpActiveUntilRef.current = null;
         setStepUpActiveUntil(null);
         setSessionExpiresAt(null);
+        setSessionExpired(false);
         setMemoryToken(null);
         clearDomainState();
         if (hadAuthedUser) {
@@ -1474,22 +1475,30 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           resetRouteHistory({ view: 'login' });
         }
       }
-    } catch {
-      clientErrorReporter.setAuthenticated(false);
-      clientErrorReporter.reset();
-      authUserIdRef.current = null;
-      impersonationActiveRef.current = false;
-      setImpersonationHeaderActive(false);
-      setAuthUser(null);
-      setActor(null);
-      setImpersonation(null);
-      stepUpActiveUntilRef.current = null;
-      setStepUpActiveUntil(null);
-      clearDomainState();
+    } catch (err) {
+      const apiErr = toApiError(err);
+      if (authUserIdRef.current && apiErr.code !== 'UNAUTHORIZED') {
+        reportApiError(apiErr);
+      } else {
+        clientErrorReporter.setAuthenticated(false);
+        clientErrorReporter.reset();
+        authUserIdRef.current = null;
+        impersonationActiveRef.current = false;
+        setImpersonationHeaderActive(false);
+        setAuthUser(null);
+        setActor(null);
+        setImpersonation(null);
+        stepUpActiveUntilRef.current = null;
+        setStepUpActiveUntil(null);
+        setSessionExpiresAt(null);
+        setSessionExpired(false);
+        setMemoryToken(null);
+        clearDomainState();
+      }
     } finally {
       setAuthLoading(false);
     }
-  }, [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]);
+  }, [clearDomainState, pushToast, refreshWorkspace, reportApiError, resetRouteHistory]);
 
   // Global handler for 409 IMPERSONATION_EXPIRED and 403 IMPERSONATION_READ_ONLY
   const lastReadOnlyToastAtRef = useRef(0);
@@ -1604,6 +1613,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stepUpActiveUntilRef.current = null;
         setStepUpActiveUntil(null);
         setSessionExpiresAt(null);
+        setSessionExpired(false);
         setMemoryToken(null);
         setTourOpen(false);
         setChatOpen(false);
@@ -1681,10 +1691,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authUser, refreshSupportUnread]);
 
   const login = useCallback(
-    async (identifier: string, password: string, options?: { keepSignedIn?: boolean }) => {
+    async (identifier: string, password: string) => {
       const prevUserId = authUserIdRef.current;
       const data = unwrapResult(
-        await api.auth.login(identifier, password, generateRequestId(), options)
+        await api.auth.login(identifier, password, generateRequestId())
       );
       swrCache.clear();
       clearGuestSupportSessionStorage();
@@ -1712,7 +1722,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.user.mustChangePassword) {
         clearDomainState();
       } else {
-        await refreshWorkspace();
         if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
         const isSameUserReauth = Boolean(prevUserId && prevUserId === data.user.id);
         const currentEntry = getCurrentEntry(historyStackRef.current);
@@ -1744,6 +1753,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           }
         }
+        setWorkspaceLoading(true);
+        await refreshWorkspace();
       }
       pushToast(t('lms.toast.welcomeBack', { name: data.user.name }), 'success');
     },
@@ -1769,16 +1780,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setMemoryToken(data.token);
       setAuthUser(data.user);
       setSessionExpiresAt(data.sessionExpiresAt);
+      setSessionExpired(false);
       setWorkspaceClaimed(true);
       broadcastAuthChange('login', data.user.id);
       if (data.user.mustChangePassword) {
         clearDomainState();
       } else {
-        await refreshWorkspace();
         if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
         navigationGuardRef.current = null;
         didInitHistoryRef.current = true;
         resetRouteHistory({ view: 'beranda' });
+        setWorkspaceLoading(true);
+        await refreshWorkspace();
       }
       pushToast(t('lms.toast.workspaceInitialized', { name: data.user.name }), 'success');
     },
@@ -1801,6 +1814,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     stepUpActiveUntilRef.current = null;
     setStepUpActiveUntil(null);
     setSessionExpiresAt(null);
+    setSessionExpired(false);
     setTourOpen(false);
     setAssistantOpen(false);
     setChatOpen(false);

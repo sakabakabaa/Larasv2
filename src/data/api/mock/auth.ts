@@ -70,7 +70,7 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         { requiresAuth: false }
       );
     },
-    login(identifier, password, requestId) {  // keepSignedIn is a server-side session concern; the mock ignores it
+    login(identifier, password, requestId) {
       return store.runMutation(
         'auth.login',
         requestId,

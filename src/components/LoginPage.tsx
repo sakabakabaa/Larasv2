@@ -34,7 +34,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const [initialPrefs] = useState(() => loadLoginPrefs());
   const [identifier, setIdentifier] = useState(initialPrefs.identifier);
   const [rememberMe, setRememberMe] = useState(initialPrefs.remember);
-  const [keepSignedIn, setKeepSignedIn] = useState(initialPrefs.keepSignedIn);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [bootstrapPassword, setBootstrapPassword] = useState('');
@@ -84,8 +83,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     setError('');
     setSubmitting(true);
     try {
-      await login(identifier, password, { keepSignedIn });
-      saveLoginPrefs({ remember: rememberMe, keepSignedIn, identifier });
+      await login(identifier, password);
+      saveLoginPrefs({ remember: rememberMe, identifier });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('auth.login.errorFallback'));
     } finally {
@@ -380,15 +379,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       className="w-4 h-4 rounded accent-[var(--brand-action)]"
                     />
                     <span>{t('auth.login.rememberMe')}</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={keepSignedIn}
-                      onChange={(e) => setKeepSignedIn(e.target.checked)}
-                      className="w-4 h-4 rounded accent-[var(--brand-action)]"
-                    />
-                    <span>{t('auth.login.keepSignedIn')}</span>
                   </label>
                 </div>
 

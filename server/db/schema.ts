@@ -123,8 +123,7 @@ export const sessions = pgTable(
     impersonationStartedAt: timestamp('impersonation_started_at', { withTimezone: true }),
     impersonationExpiresAt: timestamp('impersonation_expires_at', { withTimezone: true }),
     stepUpVerifiedAt: timestamp('step_up_verified_at', { withTimezone: true }),
-    // False = "do not keep me signed in": browser-session cookie and a short server expiry.
-    persistent: boolean('persistent').notNull().default(true),
+    // Legacy `persistent` column (migration 0036) defaults to true in DB and is no longer written or read.
     ...timestamps,
   },
   (table) => [

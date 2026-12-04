@@ -186,7 +186,6 @@ export const id: Record<TranslationKey, string> = {
 
   'auth.login.title': 'Masuk',
   'auth.login.rememberMe': 'Ingat saya',
-  'auth.login.keepSignedIn': 'Tetap masuk',
   'auth.login.subtitle': 'Gunakan email kampus atau NIM Anda.',
   'auth.login.identifierLabel': 'Email atau NIM',
   'auth.login.identifierPlaceholder': 'nama@laraslernen.com atau NIM Anda',

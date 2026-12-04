@@ -1245,8 +1245,7 @@ export interface AuthApi {
   login(
     identifier: string,
     password: string,
-    requestId: string,
-    options?: { keepSignedIn?: boolean }
+    requestId: string
   ): Promise<Result<{ token: string; sessionExpiresAt: string; user: AuthUser }>>;
   logout(requestId: string): Promise<Result<{ ok: boolean }>>;
   forgotPassword(

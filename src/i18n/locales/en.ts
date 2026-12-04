@@ -186,7 +186,6 @@ export const en = {
 
   'auth.login.title': 'Sign in',
   'auth.login.rememberMe': 'Remember me',
-  'auth.login.keepSignedIn': 'Keep me signed in',
   'auth.login.subtitle': 'Use your campus email or NIM.',
   'auth.login.identifierLabel': 'Email or NIM',
   'auth.login.identifierPlaceholder': 'name@laraslernen.com or your NIM',

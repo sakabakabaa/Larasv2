@@ -295,6 +295,7 @@ app.use('/api/support/guest', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: '15mb' }));
 
 const SESSION_COOKIE = 'larasv2_session';
+const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
 
 interface ImpersonationContext {
   active: boolean;
@@ -310,6 +311,7 @@ interface AuthedRequest extends Request {
   authUser?: usersRepo.ServerUser;
   authToken?: string;
   authSession?: sessionsRepo.ServerSession;
+  authMatchedGraceToken?: boolean;
   authDeactivated?: boolean;
   impersonation?: ImpersonationContext | null;
   impersonationExpired?: boolean;
@@ -339,21 +341,33 @@ function getPublicBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
-function setSessionCookie(res: Response, session: { token: string; persistent: boolean; expiresAt: Date }) {
-  // Not kept signed in: omit Max-Age so the browser drops the cookie when it closes.
-  const maxAge = session.persistent
-    ? `; Max-Age=${Math.max(0, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000))}`
-    : '';
+function isSecureRequest(req: Request): boolean {
+  if (serverConfig.isProduction || req.secure) return true;
+  const xfProto = req.headers['x-forwarded-proto'];
+  if (typeof xfProto === 'string') {
+    const first = xfProto.split(',')[0]?.trim().toLowerCase();
+    if (first === 'https') return true;
+  }
+  return false;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string) {
+  const attrs = isSecureRequest(req)
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE}=${encodeURIComponent(session.token)}; Path=/${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${ONE_YEAR_SECONDS}; ${attrs}`
   );
 }
 
-function clearSessionCookie(res: Response) {
+function clearSessionCookie(req: Request, res: Response) {
+  const attrs = isSecureRequest(req)
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE}=; Path=/; Max-Age=0; ${attrs}`
   );
 }
 
@@ -403,26 +417,30 @@ async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: N
           deactivated = true;
         },
       });
-      // If a background tab sent a stale in-memory Bearer token after another tab rotated
-      // or renewed the shared HttpOnly cookie, fall back to the valid cookie and heal the header.
-      if (!found && !deactivated && bearer && cookie && cookie !== bearer) {
-        found = await sessionsRepo.getAndRenewSession(cookie, {
+      // If a background tab sent a stale or grace-window in-memory Bearer token after another tab
+      // rotated or renewed the shared HttpOnly cookie, fall back to the valid cookie and heal the header.
+      if ((!found || found.matchedGraceToken) && !deactivated && bearer && cookie && cookie !== bearer) {
+        const cookieFound = await sessionsRepo.getAndRenewSession(cookie, {
           onDeactivated: () => {
             deactivated = true;
           },
         });
-        if (found) {
+        if (cookieFound && !cookieFound.matchedGraceToken) {
+          found = cookieFound;
           usedCookieFallback = true;
+        } else if (deactivated) {
+          found = null;
         }
       }
       if (deactivated) {
         req.authDeactivated = true;
-        clearSessionCookie(res);
+        clearSessionCookie(req, res);
       } else if (found) {
         req.authActor = found.actor;
         req.authUser = found.user;
         req.authToken = found.session.token;
         req.authSession = found.session;
+        req.authMatchedGraceToken = found.matchedGraceToken;
         req.stepUpVerifiedAt = found.session.stepUpVerifiedAt ?? null;
         req.impersonationExpired = found.impersonationExpired;
         req.impersonationEnded = found.impersonationEnded;
@@ -439,7 +457,7 @@ async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: N
           req.impersonation = null;
         }
         if (found.rotated) {
-          setSessionCookie(res, found.session);
+          setSessionCookie(req, res, found.session.token);
           res.setHeader('X-Session-Token', found.session.token);
         } else if (usedCookieFallback) {
           res.setHeader('X-Session-Token', found.session.token);
@@ -738,6 +756,9 @@ app.get('/api/auth/session', async (req: AuthedRequest, res, next) => {
       Date.now() - req.stepUpVerifiedAt.getTime() <= STEP_UP_MAX_AGE_MS
         ? new Date(req.stepUpVerifiedAt.getTime() + STEP_UP_MAX_AGE_MS).toISOString()
         : null;
+    if (!res.getHeader('Set-Cookie') && !req.authMatchedGraceToken) {
+      setSessionCookie(req, res, req.authSession.token);
+    }
     return res.json({
       authenticated: true,
       workspaceClaimed: claimed,
@@ -788,7 +809,7 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
     }
 
     const session = await sessionsRepo.createSession(user.id);
-    setSessionCookie(res, session);
+    setSessionCookie(req, res, session.token);
 
     return res.json({
       authenticated: true,
@@ -804,13 +825,10 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
 
 app.post('/api/auth/login', async (req, res, next) => {
   try {
-    const { identifier, password, keepSignedIn: keepRaw } = req.body as {
+    const { identifier, password } = req.body as {
       identifier?: string;
       password?: string;
-      keepSignedIn?: unknown;
     };
-    // Older clients omit the flag; they keep today's behaviour (persistent).
-    const keepSignedIn = keepRaw === undefined ? true : keepRaw === true;
     if (!identifier || !password) {
       return res.status(400).json({ error: 'Email/NIM and password are required.' });
     }
@@ -851,8 +869,8 @@ app.post('/api/auth/login', async (req, res, next) => {
     await usersRepo.recordLastLogin(user.id, loginTime);
     user.lastLoginAt = loginTime.toISOString();
 
-    const session = await sessionsRepo.createSession(user.id, { persistent: keepSignedIn });
-    setSessionCookie(res, session);
+    const session = await sessionsRepo.createSession(user.id);
+    setSessionCookie(req, res, session.token);
 
     await auditRepo.appendAudit({
       category: 'auth',
@@ -862,7 +880,7 @@ app.post('/api/auth/login', async (req, res, next) => {
       action: 'Signed In',
       target: user.email,
       targetId: user.id,
-      details: session.persistent ? 'Kept-signed-in session issued.' : 'Browser-session sign-in issued (not kept).',
+      details: 'Long-lived 1-year session issued.',
     });
 
     return res.json({
@@ -881,7 +899,7 @@ app.post('/api/auth/logout', async (req: AuthedRequest, res, next) => {
     const { bearer, cookie } = extractCandidateTokens(req);
     if (bearer) await sessionsRepo.deleteSession(bearer);
     if (cookie && cookie !== bearer) await sessionsRepo.deleteSession(cookie);
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -968,7 +986,7 @@ app.post('/api/auth/reset-password', async (req, res, next) => {
         : 'Completed email password reset; revoked all active sessions.',
     });
 
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     return res.json({ ok: true, message: 'Password updated. You can sign in now.' });
   } catch (err) {
     next(err);
@@ -1522,7 +1540,7 @@ app.post('/api/auth/revert-credential-change', async (req, res, next) => {
       });
     }
 
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     return res.json({
       ok: true,
       changeKind: outcome.changeKind,
