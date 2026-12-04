@@ -92,5 +92,11 @@ export function createRealGradingContextMatrixApi(): GradingContextMatrixApi {
         rawApiRequest<AdminAgreementReport>('/api/admin/grading-agreement')
       );
     },
+    getLecturerAgreementReport(courseId) {
+      const url = courseId
+        ? `/api/courses/${encodeURIComponent(courseId)}/grading-agreement`
+        : '/api/analytics/grading-agreement';
+      return safeApiCall(async () => rawApiRequest<AdminAgreementReport>(url));
+    },
   };
 }

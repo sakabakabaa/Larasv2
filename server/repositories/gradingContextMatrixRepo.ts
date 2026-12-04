@@ -1266,17 +1266,60 @@ export async function reviewCriterionTrace(params: {
   return { trace: updatedTrace, submission: mappedSubmission };
 }
 
-export async function getAdminAgreementReport(): Promise<AdminAgreementReport> {
+export async function getAdminAgreementReport(options?: {
+  courseIds?: string[];
+}): Promise<AdminAgreementReport> {
+  const scopedIds =
+    options?.courseIds !== undefined
+      ? Array.from(new Set(options.courseIds.filter(Boolean)))
+      : null;
+
+  if (scopedIds !== null && scopedIds.length === 0) {
+    return {
+      totals: {
+        totalReviews: 0,
+        acceptedCount: 0,
+        editedCount: 0,
+        discardedCount: 0,
+        exactAgreementRate: 0,
+      },
+      courses: [],
+      recentEvents: [],
+    };
+  }
+
   const db = await getDb();
   const [events, allCourses, allAssignments, settingsRows] = await Promise.all([
-    db
-      .select()
-      .from(aiAgreementEvents)
-      .orderBy(desc(aiAgreementEvents.createdAt))
-      .limit(1000),
-    db.select({ id: courses.id, code: courses.code, title: courses.title }).from(courses),
-    db.select({ id: assignments.id, title: assignments.title }).from(assignments),
-    db.select().from(courseGradingSettings),
+    scopedIds
+      ? db
+          .select()
+          .from(aiAgreementEvents)
+          .where(inArray(aiAgreementEvents.courseId, scopedIds))
+          .orderBy(desc(aiAgreementEvents.createdAt))
+          .limit(1000)
+      : db
+          .select()
+          .from(aiAgreementEvents)
+          .orderBy(desc(aiAgreementEvents.createdAt))
+          .limit(1000),
+    scopedIds
+      ? db
+          .select({ id: courses.id, code: courses.code, title: courses.title })
+          .from(courses)
+          .where(inArray(courses.id, scopedIds))
+      : db.select({ id: courses.id, code: courses.code, title: courses.title }).from(courses),
+    scopedIds
+      ? db
+          .select({ id: assignments.id, title: assignments.title })
+          .from(assignments)
+          .where(inArray(assignments.courseId, scopedIds))
+      : db.select({ id: assignments.id, title: assignments.title }).from(assignments),
+    scopedIds
+      ? db
+          .select()
+          .from(courseGradingSettings)
+          .where(inArray(courseGradingSettings.courseId, scopedIds))
+      : db.select().from(courseGradingSettings),
   ]);
 
   const courseById = new Map(allCourses.map((c) => [c.id, c]));
@@ -1408,6 +1451,24 @@ export async function getAdminAgreementReport(): Promise<AdminAgreementReport> {
       createdAt: ev.createdAt.toISOString(),
     })),
   };
+}
+
+export async function getLecturerAgreementReport(
+  lecturerId: string,
+  courseId?: string
+): Promise<AdminAgreementReport> {
+  const db = await getDb();
+  const ownedCourses = courseId
+    ? await db
+        .select({ id: courses.id })
+        .from(courses)
+        .where(and(eq(courses.id, courseId), eq(courses.lecturerId, lecturerId)))
+    : await db
+        .select({ id: courses.id })
+        .from(courses)
+        .where(eq(courses.lecturerId, lecturerId));
+
+  return getAdminAgreementReport({ courseIds: ownedCourses.map((c) => c.id) });
 }
 
 /**

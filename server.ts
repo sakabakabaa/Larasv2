@@ -13947,6 +13947,42 @@ app.get(
   }
 );
 
+app.get(
+  '/api/analytics/grading-agreement',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const report = await gradingContextMatrixRepo.getLecturerAgreementReport(req.authUser!.id);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/courses/:courseId/grading-agreement',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const access = await assertLecturerOwnsCourse(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      const report = await gradingContextMatrixRepo.getLecturerAgreementReport(
+        req.authUser!.id,
+        courseId
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 if (process.env.NODE_ENV === 'test') {
   app.all('/api/__test/force-500/:itemId', (req, _res, next) => {
     const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};

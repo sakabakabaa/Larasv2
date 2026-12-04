@@ -364,5 +364,36 @@ export function createMockGradingContextMatrixApi(store: MockStore): GradingCont
       };
       return { ok: true, data: report };
     },
+    async getLecturerAgreementReport(courseId) {
+      const scopedCourses = courseId
+        ? store.workspace.courses.filter((c) => c.id === courseId)
+        : store.workspace.courses;
+      const report: AdminAgreementReport = {
+        totals: {
+          totalReviews: 0,
+          acceptedCount: 0,
+          editedCount: 0,
+          discardedCount: 0,
+          exactAgreementRate: 0,
+        },
+        courses: scopedCourses.map((c) => ({
+          courseId: c.id,
+          courseCode: c.code,
+          courseTitle: c.title,
+          defaultConfidenceThreshold:
+            thresholdByCourse.get(c.id) ?? DEFAULT_COURSE_CONFIDENCE_THRESHOLD,
+          totalReviews: 0,
+          acceptedCount: 0,
+          editedCount: 0,
+          discardedCount: 0,
+          exactAgreementRate: 0,
+          avgConfidenceMatched: null,
+          avgConfidenceEdited: null,
+          recommendedThreshold: DEFAULT_COURSE_CONFIDENCE_THRESHOLD,
+        })),
+        recentEvents: [],
+      };
+      return { ok: true, data: report };
+    },
   };
 }

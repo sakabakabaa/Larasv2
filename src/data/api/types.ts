@@ -2767,6 +2767,7 @@ export interface GradingContextMatrixApi {
     requestId?: string
   ): Promise<Result<{ trace: CriterionAiTrace; submission: Submission | null }>>;
   getAdminAgreementReport(): Promise<Result<AdminAgreementReport>>;
+  getLecturerAgreementReport(courseId?: string): Promise<Result<AdminAgreementReport>>;
 }
 
 /** One class (A/B) of a course. Lecturer/admin data only. */
