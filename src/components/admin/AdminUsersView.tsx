@@ -32,7 +32,7 @@ import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
 import { StartImpersonationDialog } from './ImpersonationDialogs';
 import { RosterManagerPanel } from './RosterManagerPanel';
 import { SlidingTabIndicator } from '../motion';
-import { Select } from '../ui/controls';
+import { FilterButton, FilterOptionList, FilterSection, Select } from '../ui/controls';
 
 const ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   mahasiswa: 'auth.role.student',
@@ -270,75 +270,80 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
                 />
               </div>
 
-              <Select
-                aria-label={t('adminUsers.filter.roleAria')}
-                value={filters.role}
-                onChange={(e) =>
-                  dispatch({ type: 'setRole', role: e.target.value as '' | DirectoryRoleFilter })
+              <FilterButton
+                label={t('files.filter.button')}
+                headerTitle={t('files.filter.button')}
+                activeCount={
+                  (filters.role ? 1 : 0) +
+                  (filters.status ? 1 : 0) +
+                  (courseInput.trim() ? 1 : 0) +
+                  (filters.lastLogin ? 1 : 0)
                 }
-                className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
+                resetLabel={t('adminUsers.filter.reset')}
+                onReset={() => {
+                  setSearchInput('');
+                  setCourseInput('');
+                  dispatch({ type: 'reset' });
+                }}
+                panelClassName="w-[310px] p-3.5"
               >
-                <option value="">{t('adminUsers.filter.roleAll')}</option>
-                <option value="mahasiswa">{t('auth.role.student')}</option>
-                <option value="dosen">{t('auth.role.lecturer')}</option>
-                <option value="admin">{t('adminUsers.role.adminShort')}</option>
-              </Select>
+                <FilterSection label={t('adminUsers.filter.roleAria')}>
+                  <FilterOptionList
+                    value={filters.role}
+                    onChange={(val) =>
+                      dispatch({ type: 'setRole', role: val as '' | DirectoryRoleFilter })
+                    }
+                    options={[
+                      { value: '', label: t('adminUsers.filter.roleAll') },
+                      { value: 'mahasiswa', label: t('auth.role.student') },
+                      { value: 'dosen', label: t('auth.role.lecturer') },
+                      { value: 'admin', label: t('adminUsers.role.adminShort') },
+                    ]}
+                  />
+                </FilterSection>
 
-              <Select
-                aria-label={t('adminUsers.filter.statusAria')}
-                value={filters.status}
-                onChange={(e) =>
-                  dispatch({ type: 'setStatus', status: e.target.value as '' | DirectoryStatusFilter })
-                }
-                className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
-              >
-                <option value="">{t('adminUsers.filter.statusAll')}</option>
-                <option value="active">{t('adminUsers.status.active')}</option>
-                <option value="pending">{t('adminUsers.status.pending')}</option>
-                <option value="deactivated">{t('adminUsers.status.deactivated')}</option>
-              </Select>
+                <FilterSection label={t('adminUsers.filter.statusAria')}>
+                  <FilterOptionList
+                    value={filters.status}
+                    onChange={(val) =>
+                      dispatch({ type: 'setStatus', status: val as '' | DirectoryStatusFilter })
+                    }
+                    options={[
+                      { value: '', label: t('adminUsers.filter.statusAll') },
+                      { value: 'active', label: t('adminUsers.status.active') },
+                      { value: 'pending', label: t('adminUsers.status.pending') },
+                      { value: 'deactivated', label: t('adminUsers.status.deactivated') },
+                    ]}
+                  />
+                </FilterSection>
 
-              <input
-                type="text"
-                aria-label={t('adminUsers.filter.courseIdAria')}
-                value={courseInput}
-                onChange={(e) => setCourseInput(e.target.value)}
-                placeholder={t('adminUsers.filter.courseIdPlaceholder')}
-                className="w-40 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
-              />
+                <FilterSection label={t('adminUsers.filter.courseIdAria')}>
+                  <input
+                    type="text"
+                    aria-label={t('adminUsers.filter.courseIdAria')}
+                    value={courseInput}
+                    onChange={(e) => setCourseInput(e.target.value)}
+                    placeholder={t('adminUsers.filter.courseIdPlaceholder')}
+                    className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                  />
+                </FilterSection>
 
-              <Select
-                aria-label={t('adminUsers.filter.lastLoginAria')}
-                value={filters.lastLogin}
-                onChange={(e) =>
-                  dispatch({
-                    type: 'setLastLogin',
-                    lastLogin: e.target.value as '' | LastLoginFilter,
-                  })
-                }
-                className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
-              >
-                <option value="">{t('adminUsers.filter.lastLoginAll')}</option>
-                <option value="never">{t('adminUsers.filter.lastLoginNever')}</option>
-                <option value="7d">{t('adminUsers.filter.lastLogin7d')}</option>
-                <option value="30d">{t('adminUsers.filter.lastLogin30d')}</option>
-                <option value="older">{t('adminUsers.filter.lastLoginOlder')}</option>
-              </Select>
-
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchInput('');
-                    setCourseInput('');
-                    dispatch({ type: 'reset' });
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  {t('adminUsers.filter.reset')}
-                </button>
-              )}
+                <FilterSection label={t('adminUsers.filter.lastLoginAria')}>
+                  <FilterOptionList
+                    value={filters.lastLogin}
+                    onChange={(val) =>
+                      dispatch({ type: 'setLastLogin', lastLogin: val as '' | LastLoginFilter })
+                    }
+                    options={[
+                      { value: '', label: t('adminUsers.filter.lastLoginAll') },
+                      { value: 'never', label: t('adminUsers.filter.lastLoginNever') },
+                      { value: '7d', label: t('adminUsers.filter.lastLogin7d') },
+                      { value: '30d', label: t('adminUsers.filter.lastLogin30d') },
+                      { value: 'older', label: t('adminUsers.filter.lastLoginOlder') },
+                    ]}
+                  />
+                </FilterSection>
+              </FilterButton>
 
               <button
                 type="button"

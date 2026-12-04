@@ -46,7 +46,7 @@ import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './state
 import { StudentLearningProfileCard } from './profile/StudentLearningProfileCard';
 import { ProfilePictureSection } from './profile/ProfilePictureSection';
 import { NotificationSettingsSection } from './notifications/NotificationSettingsSection';
-import { Select } from './ui/controls';
+import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 
 // ==========================================
 // 1. USER SETTINGS VIEW
@@ -1087,22 +1087,40 @@ export const AuditLogsView: React.FC = () => {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={catFilter}
-            onChange={(e) => setCatFilter(e.target.value)}
-            aria-label={t('audit.filterAria')}
-            className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
+          <FilterButton
+            size="sm"
+            label={t('files.filter.button')}
+            headerTitle={t('audit.filterAria')}
+            ariaLabel={t('audit.filterAria')}
+            activeCount={catFilter !== 'all' ? 1 : 0}
+            resetLabel={t('files.filter.reset')}
+            onReset={() => setCatFilter('all')}
+            panelClassName="w-[250px] p-3.5"
           >
-            <option value="all">{t('audit.category.all')}</option>
-            <option value="auth">{t('audit.category.auth')}</option>
-            <option value="roster">{t('audit.category.roster')}</option>
-            <option value="grades">{t('audit.category.grades')}</option>
-            <option value="ai">{t('audit.category.ai')}</option>
-            <option value="support">{t('audit.category.support')}</option>
-            <option value="live_class">{t('audit.category.liveClass')}</option>
-            <option value="admin">{t('audit.category.admin')}</option>
-            <option value="impersonation">{t('audit.category.impersonation')}</option>
-          </Select>
+            {({ close }) => (
+              <FilterSection label={t('audit.filterAria')}>
+                <FilterOptionList
+                  layout="list"
+                  value={catFilter}
+                  onChange={(val) => {
+                    setCatFilter(val);
+                    close();
+                  }}
+                  options={[
+                    { value: 'all', label: t('audit.category.all') },
+                    { value: 'auth', label: t('audit.category.auth') },
+                    { value: 'roster', label: t('audit.category.roster') },
+                    { value: 'grades', label: t('audit.category.grades') },
+                    { value: 'ai', label: t('audit.category.ai') },
+                    { value: 'support', label: t('audit.category.support') },
+                    { value: 'live_class', label: t('audit.category.liveClass') },
+                    { value: 'admin', label: t('audit.category.admin') },
+                    { value: 'impersonation', label: t('audit.category.impersonation') },
+                  ]}
+                />
+              </FilterSection>
+            )}
+          </FilterButton>
           <button
             type="button"
             onClick={() => void loadLogs()}

@@ -26,7 +26,7 @@ import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, LessonType, Submission } from '../types/lms';
 import { useI18n } from '../i18n';
 import { AnimatedAccordion } from './motion';
-import { Select } from './ui/controls';
+import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
 import { useWorkspaceMinWidth } from './workspace/tokens';
 import {
@@ -880,31 +880,39 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   )
                 )}
 
-                {/* Filter Chips */}
-                <div
-                  role="group"
-                  aria-label={t('weeklyOv.filterLabel')}
-                  className="inline-flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full py-0.5"
+                {/* Unified Filter Button */}
+                <FilterButton
+                  size="sm"
+                  align="start"
+                  label={
+                    activeFilter === 'all'
+                      ? t('files.filter.button')
+                      : t(FILTER_CHIPS.find((c) => c.id === activeFilter)?.labelKey ?? 'weeklyOv.filter.all')
+                  }
+                  headerTitle={t('weeklyOv.filterLabel')}
+                  ariaLabel={t('weeklyOv.filterLabel')}
+                  activeCount={activeFilter !== 'all' ? 1 : 0}
+                  resetLabel={t('files.filter.reset')}
+                  onReset={() => setActiveFilter('all')}
+                  panelClassName="w-[240px] p-3.5"
                 >
-                  {FILTER_CHIPS.map((chip) => {
-                    const active = activeFilter === chip.id;
-                    return (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setActiveFilter(chip.id)}
-                        className={`h-7 px-2.5 rounded-full text-xs font-medium border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
-                          active
-                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]/45 font-semibold'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
-                        }`}
-                      >
-                        {t(chip.labelKey)}
-                      </button>
-                    );
-                  })}
-                </div>
+                  {({ close }) => (
+                    <FilterSection label={t('weeklyOv.filterLabel')}>
+                      <FilterOptionList
+                        layout="list"
+                        value={activeFilter}
+                        onChange={(val) => {
+                          setActiveFilter(val as WeeklyFilterChip);
+                          close();
+                        }}
+                        options={FILTER_CHIPS.map((chip) => ({
+                          value: chip.id,
+                          label: t(chip.labelKey),
+                        }))}
+                      />
+                    </FilterSection>
+                  )}
+                </FilterButton>
               </div>
             </div>
           </div>

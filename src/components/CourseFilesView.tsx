@@ -73,7 +73,7 @@ import {
   WS_CONTROL_H,
   WS_CONTROL_RADIUS,
 } from './workspace';
-import { Select } from './ui/controls';
+import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 
 interface CourseFilesViewProps {
   filterCourseId?: string;
@@ -1608,40 +1608,100 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   className="w-36 shrink-0 xl:w-44 2xl:w-48"
                 />
 
-                <button
-                  ref={filterBtnRef}
-                  type="button"
-                  aria-label={t('files.sort.openAria')}
-                  aria-expanded={Boolean(filterPopover)}
+                <FilterButton
+                  size="sm"
+                  compactLabelBelow="xl"
+                  label={t('files.filter.button')}
+                  headerTitle={t('files.sort.sheetTitle')}
+                  ariaLabel={t('files.sort.openAria')}
                   title={t('files.sort.sheetTitle')}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCreateMenu(null);
-                    if (filterPopover) {
-                      setFilterPopover(null);
-                      return;
-                    }
-                    const rect = filterBtnRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    setFilterPopover({
-                      top: rect.bottom + 6,
-                      right: Math.max(12, window.innerWidth - rect.right),
-                    });
+                  activeCount={activeFilterCount}
+                  hasCustomSort={sortKey !== 'name' || !sortAsc}
+                  resetLabel={t('files.filter.reset')}
+                  onReset={() => {
+                    setVisibilityFilter('any');
+                    setKindFilter('any');
+                    setSortKey('name');
+                    setSortAsc(true);
                   }}
-                  className={`relative inline-flex items-center justify-center gap-1.5 ${WS_CONTROL_H} px-2.5 ${WS_CONTROL_RADIUS} border text-xs font-medium transition-colors shrink-0 ${
-                    filterPopover || activeFilterCount > 0 || sortKey !== 'name' || !sortAsc
-                      ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
-                  }`}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) setCreateMenu(null);
+                  }}
+                  panelClassName="w-72 p-3.5"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden xl:inline">{t('files.filter.button')}</span>
-                  {activeFilterCount > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-semibold tabular-nums">
-                      {activeFilterCount}
-                    </span>
+                  {isLecturer && location.kind !== 'trash' && (
+                    <FilterSection label={t('files.visibility.label')}>
+                      <FilterOptionList
+                        value={visibilityFilter}
+                        onChange={(val) => setVisibilityFilter(val as 'any' | CourseFileVisibility)}
+                        options={[
+                          { value: 'any', label: t('files.visibility.filterAll') },
+                          { value: 'all', label: t('files.visibility.badgeAll') },
+                          { value: 'sections', label: t('files.visibility.optionSections') },
+                          { value: 'activities_only', label: t('files.visibility.badgeActivitiesOnly') },
+                          { value: 'lecturer_only', label: t('files.visibility.badgeLecturerOnly') },
+                        ]}
+                      />
+                    </FilterSection>
                   )}
-                </button>
+
+                  <FilterSection label={t('files.filter.kind')}>
+                    <FilterOptionList
+                      value={kindFilter}
+                      onChange={(val) => setKindFilter(val as 'any' | CourseFileKind)}
+                      options={[
+                        { value: 'any', label: t('files.filter.allKinds') },
+                        ...FILE_KIND_OPTIONS.map((k) => ({
+                          value: k,
+                          label: t(FILE_KIND_LABEL_KEYS[k]),
+                        })),
+                      ]}
+                    />
+                  </FilterSection>
+
+                  <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                        {t('files.sort.by')}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSortAsc((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+                      >
+                        {sortAsc ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+                        <span>{sortAsc ? t('files.sort.asc') : t('files.sort.desc')}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'name', label: t('files.col.name') },
+                          { id: 'date', label: t('files.col.modified') },
+                          { id: 'size', label: t('files.col.size') },
+                          { id: 'kind', label: t('files.col.kind') },
+                        ] as const
+                      ).map((opt) => {
+                        const active = sortKey === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSortClick(opt.id)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium text-left flex items-center justify-between transition-colors ${
+                              active
+                                ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)] font-semibold'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            {active && (sortAsc ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </FilterButton>
 
                 {isLecturer && location.kind !== 'trash' && (
                   <button

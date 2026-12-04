@@ -20,7 +20,7 @@ import {
 } from './states';
 import { useI18n } from '../i18n';
 import { CourseCatalogPanel } from './courses/CourseCatalogPanel';
-import { Select } from './ui/controls';
+import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 import {
   attendanceSummary,
   courseNeedsAttention,
@@ -766,34 +766,46 @@ export const CoursesDirectoryView: React.FC = () => {
                 )}
               </div>
 
-              {termOptions.length > 1 && (
-                <Select
-                  sizeVariant="comfortable"
-                  aria-label={t('coursesDir.filter.termLabel')}
-                  value={lecturerTermFilter}
-                  onChange={(e) => setLecturerTermFilter(e.target.value)}
-                  className="min-h-[44px] sm:min-h-[34px] min-w-[140px]"
-                >
-                  <option value="all">{t('coursesDir.filter.allTerms')}</option>
-                  {termOptions.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-              )}
-
-              <Select
-                sizeVariant="comfortable"
-                aria-label={t('coursesDir.sort.label')}
-                value={lecturerSort}
-                onChange={(e) => setLecturerSort(e.target.value as LecturerSortKey)}
-                className="min-h-[44px] sm:min-h-[34px] min-w-[145px]"
+              <FilterButton
+                size="sm"
+                label={t('files.filter.button')}
+                headerTitle={t('files.filter.button')}
+                activeCount={termOptions.length > 1 && lecturerTermFilter !== 'all' ? 1 : 0}
+                hasCustomSort={lecturerSort !== 'next_class'}
+                resetLabel={t('files.filter.reset')}
+                onReset={() => {
+                  setLecturerTermFilter('all');
+                  setLecturerSort('next_class');
+                }}
+                panelClassName="w-[270px] p-3.5"
               >
-                <option value="next_class">{t('coursesDir.sort.nextClass')}</option>
-                <option value="most_to_grade">{t('coursesDir.sort.mostToGrade')}</option>
-                <option value="az">{t('coursesDir.sort.az')}</option>
-              </Select>
+                {termOptions.length > 1 && (
+                  <FilterSection label={t('coursesDir.filter.termLabel')}>
+                    <FilterOptionList
+                      layout="list"
+                      value={lecturerTermFilter}
+                      onChange={setLecturerTermFilter}
+                      options={[
+                        { value: 'all', label: t('coursesDir.filter.allTerms') },
+                        ...termOptions.map((opt) => ({ value: opt.key, label: opt.label })),
+                      ]}
+                    />
+                  </FilterSection>
+                )}
+
+                <FilterSection label={t('coursesDir.sort.label')}>
+                  <FilterOptionList
+                    layout="list"
+                    value={lecturerSort}
+                    onChange={(val) => setLecturerSort(val as LecturerSortKey)}
+                    options={[
+                      { value: 'next_class', label: t('coursesDir.sort.nextClass') },
+                      { value: 'most_to_grade', label: t('coursesDir.sort.mostToGrade') },
+                      { value: 'az', label: t('coursesDir.sort.az') },
+                    ]}
+                  />
+                </FilterSection>
+              </FilterButton>
             </div>
           </div>
 

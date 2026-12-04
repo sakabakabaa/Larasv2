@@ -19,7 +19,7 @@ import {
 import { ConfirmDialog, EmptyState } from './states';
 import { useT, type TKey } from '../i18n';
 import { AnimatedAccordion, AnimatedProgressBar } from './motion';
-import { Select } from './ui/controls';
+import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 
 export interface LiveClassListItem {
   id: string;
@@ -448,9 +448,9 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
 
   return (
     <section aria-label={t('tugas.liveClass.listAria')} className="space-y-3">
-      {/* Toolbar: Search + Course + Status + Sort (matches TugasList) */}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative w-full md:flex-1 md:min-w-[200px] md:max-w-md">
+      {/* Toolbar: Search + Unified FilterButton */}
+      <div className="flex items-center justify-between gap-2">
+        <label className="relative flex-1 min-w-0 max-w-md">
           <span className="sr-only">{t('tugas.liveClass.searchLabel')}</span>
           <Search
             className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
@@ -465,47 +465,64 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
           />
         </label>
 
-        <div className="flex items-center gap-2 w-full md:w-auto md:contents overflow-x-auto no-scrollbar pb-0.5 md:pb-0">
-          <Select
-            aria-label={t('tugas.filterCourseAria')}
-            value={courseFilter}
-            onChange={(e) => onCourseFilterChange(e.target.value)}
-            className={selectClass}
-          >
-            <option value="all">{t('tugas.allCourses')}</option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code}
-              </option>
-            ))}
-          </Select>
+        <FilterButton
+          label={t('files.filter.button')}
+          headerTitle={t('files.filter.button')}
+          activeCount={(courseFilter !== 'all' ? 1 : 0) + (status !== 'all' ? 1 : 0)}
+          hasCustomSort={sort !== 'grouped'}
+          resetLabel={t('tugas.resetFilter')}
+          onReset={() => {
+            resetFilters();
+            setSort('grouped');
+          }}
+          panelClassName="w-[300px] p-3.5"
+        >
+          {courses.length > 0 && (
+            <FilterSection label={t('tugas.filterCourseAria')}>
+              {courses.length <= 6 ? (
+                <FilterOptionList
+                  value={courseFilter}
+                  onChange={onCourseFilterChange}
+                  options={[
+                    { value: 'all', label: t('tugas.allCourses') },
+                    ...courses.map((c) => ({ value: c.id, label: c.code })),
+                  ]}
+                />
+              ) : (
+                <Select
+                  aria-label={t('tugas.filterCourseAria')}
+                  value={courseFilter}
+                  onChange={(e) => onCourseFilterChange(e.target.value)}
+                  className="w-full h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs"
+                >
+                  <option value="all">{t('tugas.allCourses')}</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </FilterSection>
+          )}
 
-          <Select
-            aria-label={t('tugas.filterStatusAria')}
-            value={status}
-            onChange={(e) => setStatus(e.target.value as LiveStatusFilter)}
-            className={selectClass}
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {t(o.labelKey)}
-              </option>
-            ))}
-          </Select>
+          <FilterSection label={t('tugas.filterStatusAria')}>
+            <FilterOptionList
+              value={status}
+              onChange={(val) => setStatus(val as LiveStatusFilter)}
+              options={STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+            />
+          </FilterSection>
 
-          <Select
-            aria-label={t('tugas.sortAria')}
-            value={sort}
-            onChange={(e) => setSort(e.target.value as LiveSortKey)}
-            className={`${selectClass} md:ml-auto`}
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {t('tugas.sortPrefix', { label: t(o.labelKey) })}
-              </option>
-            ))}
-          </Select>
-        </div>
+          <FilterSection label={t('tugas.sortAria')}>
+            <FilterOptionList
+              layout="list"
+              value={sort}
+              onChange={(val) => setSort(val as LiveSortKey)}
+              options={SORT_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+            />
+          </FilterSection>
+        </FilterButton>
       </div>
 
       {/* Count & summary row */}
