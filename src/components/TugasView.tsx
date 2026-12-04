@@ -68,6 +68,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     getStudentSubmission,
     getNeedsGradingQueue,
     addAssignment,
+    deleteLiveSession,
     navigate,
     route,
     pushToast,
@@ -610,6 +611,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
               targetId: item.id,
             })
           }
+          onDeleteSession={(item) => deleteLiveSession(item.id)}
         />
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />

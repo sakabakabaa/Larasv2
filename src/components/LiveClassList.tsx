@@ -7,6 +7,7 @@ import {
   MoreVertical,
   Radio,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { LiveClassSession } from '../types/lms';
@@ -15,7 +16,7 @@ import {
   formatJakartaDateShort,
   formatJakartaTime24,
 } from '../shared/liveClassHelpers';
-import { EmptyState } from './states';
+import { ConfirmDialog, EmptyState } from './states';
 import { useT, type TKey } from '../i18n';
 import { AnimatedAccordion, AnimatedProgressBar } from './motion';
 import { Select } from './ui/controls';
@@ -47,6 +48,7 @@ interface LiveClassListProps {
   onOpenGrading: (item: LiveClassListItem) => void;
   onOpenSession: (item: LiveClassListItem) => void;
   onOpenBuilder: (item: LiveClassListItem) => void;
+  onDeleteSession?: (item: LiveClassListItem) => Promise<boolean | void> | void;
 }
 
 const INITIAL_VISIBLE = 15;
@@ -135,6 +137,7 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
   onOpenGrading,
   onOpenSession,
   onOpenBuilder,
+  onDeleteSession,
 }) => {
   const t = useT();
   const [query, setQuery] = useState('');
@@ -145,6 +148,8 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
   });
   const [visible, setVisible] = useState<Partial<Record<LiveGroupKey | 'flat', number>>>({});
   const [openMenu, setOpenMenu] = useState<{ id: string; top: number; right: number } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<LiveClassListItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -402,7 +407,7 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
                 return;
               }
               const rect = e.currentTarget.getBoundingClientRect();
-              const menuHeight = 128;
+              const menuHeight = onDeleteSession ? 176 : 128;
               const openUp = rect.bottom + menuHeight > window.innerHeight - 16;
               setOpenMenu({
                 id: item.id,
@@ -647,8 +652,50 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
             <LayoutGrid className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
             <span>{t('tugas.liveClass.actionBuilder')}</span>
           </button>
+          {onDeleteSession && (
+            <>
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = activeMenuItem;
+                  setOpenMenu(null);
+                  setDeleteTarget(target);
+                }}
+                className="w-full px-3 py-2 text-left font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center gap-2"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('common.delete')}</span>
+              </button>
+            </>
+          )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        destructive
+        busy={deleting}
+        title="Hapus sesi kelas live?"
+        itemName={deleteTarget?.session.title ?? ''}
+        description={
+          deleteTarget && deleteTarget.submittedCount > 0
+            ? `Sesi ini sudah memiliki ${deleteTarget.submittedCount} pengumpulan mahasiswa. Menghapus sesi akan menghapus seluruh jawaban dan nilai sesi ini secara permanen.`
+            : 'Sesi kelas live dan seluruh aktivitas di dalamnya akan dihapus secara permanen.'
+        }
+        confirmLabel={t('common.delete')}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget || !onDeleteSession || deleting) return;
+          setDeleting(true);
+          try {
+            await onDeleteSession(deleteTarget);
+            setDeleteTarget(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </section>
   );
 };

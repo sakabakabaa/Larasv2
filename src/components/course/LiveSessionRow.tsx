@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Clock,
   Radio,
+  Trash2,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import { studentsInSection } from '../../shared/liveSessionAudience';
 import { sectionNameOf } from './useCourseSections';
 import { useI18n } from '../../i18n';
 import { DateField, Select, TimeField } from '../ui/controls';
+import { ConfirmDialog } from '../states';
 
 const DURATION_PRESETS = [45, 60, 90, 120] as const;
 
@@ -59,6 +61,7 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
     academicTerms,
     academicCalendarEvents,
     updateLiveSessionMeta,
+    deleteLiveSession,
     checkInLiveSession,
     navigate,
   } = useLMS();
@@ -91,6 +94,8 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
     session.durationMinutes ?? 60
   );
   const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingSession, setDeletingSession] = useState(false);
 
   const editWarnings = useMemo(
     () =>
@@ -317,6 +322,15 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                 {t('courseLive.monitor')}
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                aria-label={`${t('common.delete')} ${session.title}`}
+                title={t('common.delete')}
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:border-[var(--semantic-danger)]/40 hover:bg-[var(--semantic-danger-tint)] transition-colors shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </>
           ) : (
             <div className="inline-flex items-center gap-2">
@@ -487,6 +501,31 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
           )}
         </form>
       )}
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        destructive
+        busy={deletingSession}
+        title="Hapus sesi kelas live?"
+        itemName={session.title}
+        description={
+          checkedInCount > 0
+            ? `Sesi ini sudah diikuti ${checkedInCount} mahasiswa. Menghapus sesi akan menghapus seluruh jawaban dan nilai sesi ini secara permanen.`
+            : 'Sesi kelas live dan seluruh aktivitas di dalamnya akan dihapus secara permanen.'
+        }
+        confirmLabel={t('common.delete')}
+        onCancel={() => !deletingSession && setConfirmDeleteOpen(false)}
+        onConfirm={async () => {
+          if (deletingSession) return;
+          setDeletingSession(true);
+          try {
+            const ok = await deleteLiveSession(session.id);
+            if (ok) setConfirmDeleteOpen(false);
+          } finally {
+            setDeletingSession(false);
+          }
+        }}
+      />
     </div>
   );
 };
