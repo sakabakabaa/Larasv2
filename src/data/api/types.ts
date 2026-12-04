@@ -93,6 +93,14 @@ import type {
   TicketSource,
 } from '../../shared/adminCrm';
 import type { V1CalendarJsonPayload } from '../../shared/academicSchedule';
+import type {
+  ExecutedLecturerActionResult,
+  LecturerActionPayload,
+  LecturerActionProposal,
+  LecturerActionType,
+  LecturerActivePageContext,
+  LecturerChatHistoryItem,
+} from '../../shared/lecturerAssistant';
 
 export type {
   DirectoryRoleFilter,
@@ -2443,7 +2451,14 @@ export interface AiApi {
     requestId: string
   ): Promise<Result<{ ok: boolean }>>;
   lecturerAssistant(
-    payload: { message: string; toolAction: string; courseId: string },
+    payload: {
+      message: string;
+      toolAction: string;
+      courseId: string;
+      history?: LecturerChatHistoryItem[];
+      agentMode?: boolean;
+      activeContext?: LecturerActivePageContext;
+    },
     requestId: string
   ): Promise<
     Result<{
@@ -2451,8 +2466,18 @@ export interface AiApi {
       modelUsed: string;
       toolAction: string;
       sources?: AISourceRef[];
+      toolsUsed?: string[];
+      proposedActions?: LecturerActionProposal[];
     }>
   >;
+  executeLecturerAction(
+    payload: {
+      courseId: string;
+      actionType: LecturerActionType;
+      payload: LecturerActionPayload | Record<string, unknown>;
+    },
+    requestId: string
+  ): Promise<Result<ExecutedLecturerActionResult>>;
   draftEvaluation(
     payload: { submissionId: string },
     requestId: string,

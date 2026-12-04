@@ -166,6 +166,36 @@ export function createMockAiApi(store: MockStore): AiApi {
           modelUsed: 'mock-ai-studio',
           toolAction: payload.toolAction,
           sources,
+          toolsUsed: [],
+          proposedActions: [],
+        };
+      });
+    },
+    executeLecturerAction(payload, requestId) {
+      return store.runMutation('ai.executeLecturerAction', requestId, () => {
+        store.assertDosen();
+        const raw = (payload.payload ?? {}) as Record<string, unknown>;
+        const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : 'AI Created Item';
+        const entityKind =
+          payload.actionType === 'create_assignment'
+            ? 'assignment'
+            : payload.actionType === 'create_live_session'
+            ? 'live_session'
+            : payload.actionType === 'create_announcement'
+            ? 'announcement'
+            : payload.actionType === 'create_exam'
+            ? 'exam'
+            : payload.actionType === 'update_rps_week'
+            ? 'rps'
+            : 'attendance';
+        return {
+          ok: true as const,
+          actionType: payload.actionType,
+          courseId: payload.courseId,
+          createdId: `mock-${entityKind}-${Date.now().toString(36)}`,
+          title,
+          entityKind,
+          draft: entityKind === 'assignment' || entityKind === 'live_session',
         };
       });
     },

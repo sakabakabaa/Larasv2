@@ -294,6 +294,334 @@ export async function generateTextWithAI(options: {
   }
 }
 
+export interface AgentToolDeclaration {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface AgentChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export async function runAgenticChatWithAI(
+  options: {
+    feature: keyof FeatureModelRouting;
+    systemInstruction: string;
+    messages: AgentChatMessage[];
+    tools: AgentToolDeclaration[];
+    onToolCall: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    maxSteps?: number;
+    lecturerId?: string;
+    signal?: AbortSignal;
+    countRequest?: boolean;
+  },
+  transportDeps: { fetch?: typeof fetch; lookup?: ProviderDnsLookup; timeoutMs?: number } = {}
+): Promise<{ text: string; modelUsed: string; providerName: string; toolsUsed: string[] }> {
+  const aiRoute = `ai:${options.feature}`;
+  let resolvedProviderId: string | null = null;
+  const maxSteps = Math.max(1, Math.min(8, options.maxSteps ?? 5));
+  const timeoutSignal = AbortSignal.timeout(transportDeps.timeoutMs ?? 60_000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+  const toolsUsed: string[] = [];
+
+  const totalInputChars =
+    options.systemInstruction.length +
+    options.messages.reduce((sum, m) => sum + m.text.length, 0);
+
+  try {
+    const { providers, routing, defaultProviderId } = await getAiSettingsState();
+    const activeProviders = providers.filter((p) => p.active !== false);
+    const route = routing[options.feature];
+    const choice = resolveAiRoute({
+      featureChoice: route,
+      providers: activeProviders.map((p) => ({
+        id: p.id,
+        model: p.model,
+        isDefault: p.id === defaultProviderId,
+        incompatible: p.kind === 'codex',
+      })),
+      deploymentDefault: { id: 'builtin-gemini', model: 'gemini-4-hydrogen' },
+    });
+    if ('error' in choice) throw new Error(choice.error);
+    const provider = activeProviders.find((p) => p.id === choice.providerId) ?? activeProviders[0];
+    if (!provider) throw new Error('No compatible AI provider is configured.');
+    resolvedProviderId = provider.id;
+    const usageActorId = options.lecturerId ?? 'system';
+    const model = choice.model || provider.model;
+
+    if (provider.kind === 'openai-compatible' && provider.baseUrl) {
+      const apiKey = await getAiProviderSecret(provider.id);
+      if (!apiKey) throw new Error(`API key for "${provider.name}" is not configured.`);
+      const providerEndpoint = /\/chat\/completions\/?$/.test(provider.baseUrl)
+        ? provider.baseUrl
+        : `${provider.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+
+      const openAiMessages: Array<Record<string, unknown>> = [
+        { role: 'system', content: options.systemInstruction },
+        ...options.messages.map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.text,
+        })),
+      ];
+      const openAiTools =
+        options.tools.length > 0
+          ? options.tools.map((t) => ({
+              type: 'function',
+              function: {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+              },
+            }))
+          : undefined;
+
+      let finalText = '';
+      for (let step = 0; step < maxSteps; step += 1) {
+        const payload = JSON.stringify({
+          model,
+          messages: openAiMessages,
+          ...(openAiTools ? { tools: openAiTools, tool_choice: 'auto' } : {}),
+          max_tokens: 4096,
+        });
+
+        let resp: Response | null = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            resp = await fetchWithProviderGuard(
+              providerEndpoint,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+                body: payload,
+                signal,
+              },
+              transportDeps
+            );
+            if (!resp) throw new Error('Provider endpoint is unsafe or unavailable.');
+            if ((resp.status === 429 || resp.status >= 500) && attempt < 2) {
+              await resp.body?.cancel();
+              await delay(250 * 2 ** attempt, signal);
+              continue;
+            }
+            break;
+          } catch (error) {
+            if (signal.aborted || attempt === 2 || !transientAiError(error)) throw error;
+            await delay(250 * 2 ** attempt, signal);
+          }
+        }
+        if (!resp) throw new Error('Provider endpoint is unsafe or unavailable.');
+        if (!resp.ok) {
+          throw new AiProviderCallError(
+            `Custom provider returned HTTP ${resp.status}`,
+            resp.status,
+            'AI_PROVIDER_FAILURE',
+            `Custom provider returned HTTP ${resp.status}`
+          );
+        }
+
+        const rawBody = await readResponseLimited(resp, signal);
+        let data: {
+          choices?: Array<{
+            message?: {
+              content?: unknown;
+              tool_calls?: Array<{
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }>;
+            };
+          }>;
+        };
+        try {
+          data = JSON.parse(rawBody);
+        } catch {
+          throw new AiProviderCallError(
+            'AI provider returned invalid JSON output.',
+            502,
+            'AI_INVALID_OUTPUT',
+            'AI provider returned invalid JSON output.'
+          );
+        }
+
+        const msg = data?.choices?.[0]?.message;
+        const toolCalls = Array.isArray(msg?.tool_calls) ? msg!.tool_calls : [];
+        const contentStr = typeof msg?.content === 'string' ? msg.content.trim() : '';
+
+        if (toolCalls.length === 0 || step === maxSteps - 1) {
+          finalText = contentStr;
+          break;
+        }
+
+        openAiMessages.push({
+          role: 'assistant',
+          content: contentStr || null,
+          tool_calls: toolCalls,
+        });
+
+        for (const call of toolCalls) {
+          const toolName = call.function?.name ?? '';
+          let parsedArgs: Record<string, unknown> = {};
+          if (call.function?.arguments) {
+            try {
+              const parsed = JSON.parse(call.function.arguments);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                parsedArgs = parsed as Record<string, unknown>;
+              }
+            } catch {
+              parsedArgs = {};
+            }
+          }
+          if (toolName && !toolsUsed.includes(toolName)) toolsUsed.push(toolName);
+          let toolResult: Record<string, unknown>;
+          try {
+            toolResult = await options.onToolCall(toolName, parsedArgs);
+          } catch (err) {
+            toolResult = { error: err instanceof Error ? err.message : 'Tool execution failed.' };
+          }
+          openAiMessages.push({
+            role: 'tool',
+            tool_call_id: call.id ?? `call-${Date.now()}`,
+            content: JSON.stringify(toolResult),
+          });
+        }
+      }
+
+      const out = finalText.slice(0, 250_000);
+      await incrementAiUsageRecord(
+        usageActorId,
+        options.feature,
+        totalInputChars,
+        out.length,
+        options.countRequest
+      );
+      return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
+    }
+
+    // Built-in Gemini (@google/genai) multi-turn + function calling loop
+    const ai = getGeminiClient(signal);
+    const geminiContents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> =
+      options.messages.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.text }],
+      }));
+
+    const geminiTools =
+      options.tools.length > 0
+        ? [
+            {
+              functionDeclarations: options.tools.map((t) => ({
+                name: t.name,
+                description: t.description,
+                parametersJsonSchema: t.parameters,
+              })),
+            },
+          ]
+        : undefined;
+
+    let finalText = '';
+    for (let step = 0; step < maxSteps; step += 1) {
+      let response;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents: geminiContents,
+            config: {
+              systemInstruction: options.systemInstruction,
+              ...(geminiTools ? { tools: geminiTools } : {}),
+              maxOutputTokens: 4096,
+            },
+          });
+          break;
+        } catch (error) {
+          if (attempt >= 2 || signal.aborted || !transientAiError(error)) throw error;
+          await delay(250 * 2 ** attempt, signal);
+        }
+      }
+
+      const functionCalls = response.functionCalls ?? [];
+      const textChunk = (response.text ?? '').trim();
+
+      if (functionCalls.length === 0 || step === maxSteps - 1) {
+        finalText = textChunk;
+        break;
+      }
+
+      const modelParts = response.candidates?.[0]?.content?.parts as
+        | Array<Record<string, unknown>>
+        | undefined;
+      geminiContents.push({
+        role: 'model',
+        parts:
+          modelParts && modelParts.length > 0
+            ? modelParts
+            : functionCalls.map((fc) => ({
+                functionCall: {
+                  id: fc.id,
+                  name: fc.name,
+                  args: fc.args ?? {},
+                },
+              })),
+      });
+
+      const responseParts: Array<Record<string, unknown>> = [];
+      for (const fc of functionCalls) {
+        const toolName = fc.name ?? '';
+        const args =
+          fc.args && typeof fc.args === 'object' && !Array.isArray(fc.args)
+            ? (fc.args as Record<string, unknown>)
+            : {};
+        if (toolName && !toolsUsed.includes(toolName)) toolsUsed.push(toolName);
+        let toolResult: Record<string, unknown>;
+        try {
+          toolResult = await options.onToolCall(toolName, args);
+        } catch (err) {
+          toolResult = { error: err instanceof Error ? err.message : 'Tool execution failed.' };
+        }
+        responseParts.push({
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: toolName,
+            response: toolResult,
+          },
+        });
+      }
+
+      geminiContents.push({
+        role: 'user',
+        parts: responseParts,
+      });
+    }
+
+    const out = finalText.slice(0, 250_000);
+    await incrementAiUsageRecord(
+      usageActorId,
+      options.feature,
+      totalInputChars,
+      out.length,
+      options.countRequest
+    );
+    return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
+  } catch (error) {
+    const callerCancelled = Boolean(options.signal?.aborted && !timeoutSignal.aborted);
+    if (!callerCancelled) {
+      const classified = classifyAiFailure(error, timeoutSignal.aborted);
+      logServerError({
+        err: error,
+        status: classified.status,
+        source: 'server',
+        route: aiRoute,
+        method: 'POST',
+        errorCode: classified.errorCode,
+        summaryOverride: classified.summary,
+        aiProviderId: resolvedProviderId,
+      });
+    }
+    throw error;
+  }
+}
+
 export const DRAFT_ASSIGNMENT_SCHEMA = {
   type: Type.OBJECT,
   properties: {

@@ -194,6 +194,15 @@ import {
   QUIZ_DRAFT_SCHEMA,
 } from './server/aiService.ts';
 import {
+  executeLecturerAction,
+  runLecturerAssistantAgent,
+} from './server/ai/lecturerAgent.ts';
+import type {
+  LecturerActionType,
+  LecturerActivePageContext,
+  LecturerChatHistoryItem,
+} from './src/shared/lecturerAssistant.ts';
+import {
   extractPaperSubmissionText,
   matchExtractedTextToEnrolledStudents,
   MAX_PAPER_BASE64_CHARS,
@@ -10903,20 +10912,65 @@ app.patch('/api/ai/routing', requireAuth, requireAdmin, async (req: AuthedReques
 
 app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { message, toolAction, courseId } = req.body as {
+  const { message, toolAction, courseId, history, agentMode, activeContext } = req.body as {
     message?: string;
     toolAction?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
     courseId?: string;
+    history?: LecturerChatHistoryItem[];
+    agentMode?: boolean;
+    activeContext?: LecturerActivePageContext;
   };
   if (!message?.trim()) return res.status(400).json({ error: 'Message is required.' });
 
   const actionType = toolAction ?? 'chat';
   try {
-    let sources: Array<{ fileId: string; fileName: string; section: string }> = [];
     if (courseId) {
       const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
       if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
-      sources = (await filesRepo.listCourseContextFiles(courseId)).filter((file) => file.extractedText.trim()).map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
+    }
+
+    // Agentic multi-turn mode with course read tools and confirm-first write proposals
+    if (agentMode && courseId) {
+      const agentResult = await runLecturerAssistantAgent({
+        lecturer: { id: lecturer.id, name: lecturer.name },
+        courseId,
+        message: message.trim(),
+        toolAction: actionType,
+        history,
+        activeContext,
+        signal: disconnectSignal(res),
+      });
+
+      const audit = await auditRepo.appendAudit({
+        category: 'ai',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        action: `AI Assistant: ${actionType}`,
+        target: agentResult.modelUsed,
+        targetId: actionType,
+        courseId,
+        details: `Generated via ${agentResult.providerName}${agentResult.toolsUsed.length ? ` (tools: ${agentResult.toolsUsed.join(', ')})` : ''}${agentResult.proposedActions.length ? ` · ${agentResult.proposedActions.length} action proposal(s)` : ''}.`,
+      });
+
+      return res.json({
+        draft: true,
+        toolAction: actionType,
+        output: agentResult.output,
+        modelUsed: agentResult.modelUsed,
+        auditEntry: audit,
+        sources: agentResult.sources,
+        toolsUsed: agentResult.toolsUsed,
+        proposedActions: agentResult.proposedActions,
+      });
+    }
+
+    // Legacy single-turn mode (preserves AssignmentAiDraftModal raw JSON contract)
+    let sources: Array<{ fileId: string; fileName: string; section: string }> = [];
+    if (courseId) {
+      sources = (await filesRepo.listCourseContextFiles(courseId))
+        .filter((file) => file.extractedText.trim())
+        .map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
     }
     const courseContext = sources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
     let result;
@@ -10972,6 +11026,32 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
     });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI generation failed.' });
+  }
+});
+
+app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
+  const lecturer = req.authUser!;
+  const { courseId, actionType, payload } = req.body as {
+    courseId?: string;
+    actionType?: LecturerActionType;
+    payload?: Record<string, unknown>;
+  };
+  if (!courseId?.trim()) return res.status(400).json({ error: 'courseId is required.' });
+  if (!actionType) return res.status(400).json({ error: 'actionType is required.' });
+
+  const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
+  if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+
+  try {
+    const result = await executeLecturerAction({
+      lecturer: { id: lecturer.id, name: lecturer.name },
+      courseId,
+      actionType,
+      payload: payload ?? {},
+    });
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to execute action.' });
   }
 });
 

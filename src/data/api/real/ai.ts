@@ -75,6 +75,17 @@ export function createRealAiApi(): AiApi {
         })
       );
     },
+    executeLecturerAction(payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>('/api/ai/lecturer-assistant/execute-action', {
+          method: 'POST',
+          body: payload,
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     draftEvaluation(payload, requestId, signal) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>('/api/ai/draft-evaluation', {

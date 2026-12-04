@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
   Play,
+  RotateCcw,
   Send,
   Sparkles,
+  Wrench,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
@@ -31,6 +33,15 @@ import {
   shouldAnimateAppendedMessage,
 } from '../shared/chatMotionHelpers';
 import { Select } from './ui/controls';
+import { SimpleMarkdown } from './ai/SimpleMarkdown';
+import { LecturerActionCard, type ProposalUiStatus } from './ai/LecturerActionCard';
+import type {
+  ExecutedLecturerActionResult,
+  LecturerActionPayload,
+  LecturerActionProposal,
+  LecturerActivePageContext,
+  LecturerChatHistoryItem,
+} from '../shared/lecturerAssistant';
 
 const TASK_STATUS_KEY: Record<string, TKey> = {
   running: 'aiStudio.taskStatus.running',
@@ -51,6 +62,29 @@ const REC_STATUS_KEY: Record<string, TKey> = {
   dismissed: 'aiStudio.recStatus.dismissed',
 };
 
+const TOOL_LABEL_MAP: Record<string, string> = {
+  get_course_overview: 'Ringkasan kelas & RPS',
+  list_assignments: 'Daftar tugas',
+  list_live_sessions: 'Sesi live',
+  get_attendance_summary: 'Presensi',
+  get_course_students: 'Daftar mahasiswa',
+  search_course_files: 'Berkas kelas',
+  propose_create_assignment: 'Usulan draf tugas',
+  propose_create_live_session: 'Usulan draf live',
+  propose_create_announcement: 'Usulan pengumuman',
+  propose_create_exam: 'Usulan jadwal ujian',
+  propose_create_attendance_session: 'Usulan sesi presensi',
+  propose_update_attendance_cells: 'Usulan update presensi',
+  propose_update_rps_week: 'Usulan perubahan RPS',
+};
+
+interface ProposalTurnItem {
+  proposal: LecturerActionProposal;
+  status: ProposalUiStatus;
+  executedResult?: ExecutedLecturerActionResult;
+  errorMessage?: string;
+}
+
 interface ChatTurn {
   id: string;
   role: 'dosen' | 'ai';
@@ -58,12 +92,84 @@ interface ChatTurn {
   text: string;
   modelUsed?: string;
   sources?: AISourceRef[];
+  toolsUsed?: string[];
+  proposals?: ProposalTurnItem[];
+  isError?: boolean;
 }
+
+function getStorageKey(userId: string | undefined, courseId: string): string {
+  return `laras:ai-chat:v1:${userId ?? 'anon'}:${courseId}`;
+}
+
+function loadSavedTurns(storageKey: string, introText: string): ChatTurn[] {
+  const defaultTurn: ChatTurn = {
+    id: 'init-1',
+    role: 'ai',
+    text: introText,
+  };
+  if (typeof window === 'undefined') return [defaultTurn];
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [defaultTurn];
+    const parsed = JSON.parse(raw) as ChatTurn[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return [defaultTurn];
+    return parsed.slice(-40).map((turn) => ({
+      ...turn,
+      proposals: turn.proposals?.map((p) => ({
+        ...p,
+        status: p.status === 'executing' ? 'pending' : p.status,
+      })),
+    }));
+  } catch {
+    return [defaultTurn];
+  }
+}
+
+const QUICK_PROMPTS: Array<{
+  label: string;
+  prompt: string;
+  toolAction: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
+}> = [
+  {
+    label: 'Ringkas progres kelas',
+    prompt: 'Ringkas progres tugas, sesi live, dan presensi kelas ini beserta 2 saran tindak lanjut.',
+    toolAction: 'summarize_results',
+  },
+  {
+    label: 'Buat draf tugas',
+    prompt: 'Buatkan draf tugas baru untuk kelas ini lengkap dengan instruksi dan rubrik penilaian.',
+    toolAction: 'draft_assignment',
+  },
+  {
+    label: 'Jadwalkan sesi live',
+    prompt: 'Buatkan draf sesi kelas live berdurasi 60 menit untuk pertemuan berikutnya dengan 2 aktivitas pemanasan.',
+    toolAction: 'chat',
+  },
+  {
+    label: 'Buat pengumuman',
+    prompt: 'Buatkan draf pengumuman pengingat tenggat tugas terdekat untuk mahasiswa di kelas ini.',
+    toolAction: 'chat',
+  },
+  {
+    label: 'Update presensi',
+    prompt: 'Cek sesi presensi terbaru kelas ini dan siapkan pembaruan kehadiran (tandai semua hadir).',
+    toolAction: 'chat',
+  },
+  {
+    label: 'Perbarui RPS',
+    prompt: 'Tinjau RPS kelas ini dan usulkan pembaruan topik serta aktivitas untuk minggu berikutnya.',
+    toolAction: 'draft_rps',
+  },
+];
 
 export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const {
+    authUser,
     role,
+    route,
     navigate,
+    setAssistantOpen,
+    refreshWorkspace,
     courses,
     recommendations,
     agentTasks,
@@ -75,32 +181,64 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
   const t = useT();
   const { reducedMotion } = useMotionPreference();
 
+  const routeCourseId = useMemo(() => {
+    if ('courseId' in route && typeof route.courseId === 'string' && route.courseId) {
+      return route.courseId;
+    }
+    return null;
+  }, [route]);
+
   const [activeTab, setActiveTab] = useState<'assistant' | 'agents'>('assistant');
-  const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id ?? 'crs-data');
+  const [selectedCourseId, setSelectedCourseId] = useState(
+    () => routeCourseId ?? courses[0]?.id ?? 'crs-data'
+  );
   const [toolAction, setToolAction] = useState<
     'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results'
   >('chat');
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [aiStatus, setAiStatus] = useState<RedactedAiStatus | null>(null);
-  const [turns, setTurns] = useState<ChatTurn[]>([
-    {
-      id: 'init-1',
-      role: 'ai',
-      text: t('aiStudio.intro'),
-      modelUsed: 'gemini-4-hydrogen',
-    },
-  ]);
 
+  const storageKey = getStorageKey(authUser?.id, selectedCourseId);
+  const introText = t('aiStudio.intro');
+
+  const [turns, setTurns] = useState<ChatTurn[]>(() => loadSavedTurns(storageKey, introText));
   const [agentTitle, setAgentTitle] = useState('');
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [unseenCount, setUnseenCount] = useState(0);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const hydratedIdsRef = useRef<Set<string>>(new Set(['init-1']));
-  const prevTurnCountRef = useRef<number>(1);
+  const hydratedIdsRef = useRef<Set<string>>(new Set(turns.map((turn) => turn.id)));
+  const prevTurnCountRef = useRef<number>(turns.length);
   const isAtBottomRef = useRef<boolean>(true);
+
+  // Auto-sync selected course when navigating into a course/assignment/live session
+  useEffect(() => {
+    if (routeCourseId && courses.some((c) => c.id === routeCourseId)) {
+      setSelectedCourseId(routeCourseId);
+    } else if (!courses.some((c) => c.id === selectedCourseId) && courses[0]?.id) {
+      setSelectedCourseId(courses[0].id);
+    }
+  }, [routeCourseId, courses, selectedCourseId]);
+
+  // Reload persisted conversation whenever selected course or user changes
+  useEffect(() => {
+    const loaded = loadSavedTurns(storageKey, introText);
+    hydratedIdsRef.current = new Set(loaded.map((turn) => turn.id));
+    prevTurnCountRef.current = loaded.length;
+    setTurns(loaded);
+  }, [storageKey, introText]);
+
+  // Persist conversation to localStorage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(turns.slice(-40)));
+    } catch {
+      // ignore quota errors
+    }
+  }, [storageKey, turns]);
 
   const scrollToBottom = useCallback(
     (behavior: ScrollBehavior = 'smooth') => {
@@ -169,12 +307,39 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     return <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />;
   }
 
-  const handleSendAssistant = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!prompt.trim() || busy) return;
-    const msg = prompt.trim();
+  const sendMessage = async (
+    rawMessage: string,
+    overrideTool?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results'
+  ) => {
+    const msg = rawMessage.trim();
+    if (!msg || busy) return;
+    const effectiveTool = overrideTool ?? toolAction;
+    if (overrideTool) setToolAction(overrideTool);
+
+    const history: LecturerChatHistoryItem[] = turns
+      .filter((turn) => turn.id !== 'init-1' && !turn.isError && turn.text.trim().length > 0)
+      .slice(-14)
+      .map((turn) => ({
+        role: turn.role === 'dosen' ? 'user' : 'assistant',
+        text: turn.text,
+      }));
+
+    const activeContext: LecturerActivePageContext = {
+      view: route.view,
+      courseId: selectedCourseId,
+      ...('assignmentId' in route && typeof route.assignmentId === 'string'
+        ? { assignmentId: route.assignmentId }
+        : {}),
+      ...('sessionId' in route && typeof route.sessionId === 'string'
+        ? { sessionId: route.sessionId }
+        : {}),
+    };
+
     setPrompt('');
-    setTurns((prev) => [...prev, { id: `u-${Date.now()}`, role: 'dosen', toolAction, text: msg }]);
+    setTurns((prev) => [
+      ...prev,
+      { id: `u-${Date.now()}`, role: 'dosen', toolAction: effectiveTool, text: msg },
+    ]);
     setBusy(true);
 
     try {
@@ -182,12 +347,23 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         await api.ai.lecturerAssistant(
           {
             message: msg,
-            toolAction,
+            toolAction: effectiveTool,
             courseId: selectedCourseId,
+            history,
+            agentMode: true,
+            activeContext,
           },
           generateRequestId()
         )
       );
+      const proposals: ProposalTurnItem[] | undefined =
+        Array.isArray(data.proposedActions) && data.proposedActions.length > 0
+          ? data.proposedActions.map((proposal) => ({
+              proposal,
+              status: 'pending',
+            }))
+          : undefined;
+
       setTurns((prev) => [
         ...prev,
         {
@@ -197,26 +373,132 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           text: data.output,
           modelUsed: data.modelUsed,
           sources: data.sources,
+          toolsUsed: data.toolsUsed,
+          proposals,
         },
       ]);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : t('aiStudio.requestFailed');
-      setTurns((prev) => [...prev, { id: `e-${Date.now()}`, role: 'ai', text: t('aiStudio.errorTurn', { message: errMsg }) }]);
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `e-${Date.now()}`,
+          role: 'ai',
+          text: t('aiStudio.errorTurn', { message: errMsg }),
+          isError: true,
+        },
+      ]);
       pushToast(errMsg, 'error');
     } finally {
       setBusy(false);
     }
   };
 
+  const handleSendAssistant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendMessage(prompt);
+  };
+
+  const handleResetChat = () => {
+    const fresh: ChatTurn[] = [{ id: 'init-1', role: 'ai', text: introText }];
+    hydratedIdsRef.current = new Set(['init-1']);
+    prevTurnCountRef.current = 1;
+    setTurns(fresh);
+  };
+
+  const updateProposalInTurns = (
+    turnId: string,
+    proposalId: string,
+    updater: (item: ProposalTurnItem) => ProposalTurnItem
+  ) => {
+    setTurns((prev) =>
+      prev.map((turn) => {
+        if (turn.id !== turnId || !turn.proposals) return turn;
+        return {
+          ...turn,
+          proposals: turn.proposals.map((item) =>
+            item.proposal.id === proposalId ? updater(item) : item
+          ),
+        };
+      })
+    );
+  };
+
+  const handleConfirmProposal = async (
+    turnId: string,
+    proposal: LecturerActionProposal,
+    editedPayload: LecturerActionPayload
+  ) => {
+    updateProposalInTurns(turnId, proposal.id, (item) => ({
+      ...item,
+      status: 'executing',
+      errorMessage: undefined,
+    }));
+
+    try {
+      const res = unwrapResult(
+        await api.ai.executeLecturerAction(
+          {
+            courseId: proposal.courseId,
+            actionType: proposal.actionType,
+            payload: editedPayload,
+          },
+          generateRequestId()
+        )
+      );
+
+      updateProposalInTurns(turnId, proposal.id, (item) => ({
+        ...item,
+        proposal: { ...item.proposal, payload: editedPayload },
+        status: 'executed',
+        executedResult: res,
+      }));
+      pushToast(`Berhasil dibuat: ${res.title}`, 'success');
+      void refreshWorkspace();
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menjalankan tindakan.';
+      updateProposalInTurns(turnId, proposal.id, (item) => ({
+        ...item,
+        status: 'pending',
+        errorMessage: errMsg,
+      }));
+      pushToast(errMsg, 'error');
+    }
+  };
+
+  const handleDiscardProposal = (turnId: string, proposalId: string) => {
+    updateProposalInTurns(turnId, proposalId, (item) => ({
+      ...item,
+      status: 'discarded',
+    }));
+  };
+
+  const handleOpenCreated = (result: ExecutedLecturerActionResult) => {
+    if (result.entityKind === 'assignment') {
+      navigate({ view: 'assignment', courseId: result.courseId, assignmentId: result.createdId });
+    } else if (result.entityKind === 'live_session') {
+      navigate({ view: 'live_class', courseId: result.courseId, sessionId: result.createdId });
+    } else if (result.entityKind === 'announcement') {
+      navigate({ view: 'course', courseId: result.courseId, tab: 'overview' });
+    } else if (result.entityKind === 'exam') {
+      navigate({ view: 'calendar' });
+    } else if (result.entityKind === 'attendance') {
+      navigate({ view: 'course', courseId: result.courseId, tab: 'roster' });
+    } else if (result.entityKind === 'rps') {
+      navigate({ view: 'course', courseId: result.courseId, tab: 'overview' });
+    }
+    if (embedded) {
+      setAssistantOpen(false);
+    }
+  };
+
   const handleLaunchAgent = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!agentTitle.trim()) return;
-    launchAgentTask(
-      selectedCourseId,
-      agentTitle.trim(),
-      t('aiStudio.agentSummary')
-    );
+    const taskPrompt = agentTitle.trim();
+    if (!taskPrompt) return;
     setAgentTitle('');
+    setActiveTab('assistant');
+    void sendMessage(taskPrompt, 'chat');
   };
 
   return (
@@ -325,9 +607,21 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 </button>
               ))}
             </div>
-            <span className="text-[11px] text-[var(--text-ink-3)]">
-              {t('aiStudio.loggedNote')}
-            </span>
+            <div className="flex items-center gap-2">
+              {turns.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleResetChat}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  Obrolan baru
+                </button>
+              )}
+              <span className="text-[11px] text-[var(--text-ink-3)]">
+                {t('aiStudio.loggedNote')}
+              </span>
+            </div>
           </div>
 
           <div className="relative">
@@ -359,9 +653,48 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                         {turn.modelUsed ?? ''}
                       </span>
                     </div>
-                    <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
-                      {turn.text}
-                    </p>
+
+                    {!isOwn && turn.toolsUsed && turn.toolsUsed.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                        <Wrench className="w-3 h-3 text-[var(--text-ink-3)]" aria-hidden="true" />
+                        {turn.toolsUsed.map((toolName) => (
+                          <span
+                            key={toolName}
+                            className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-ink-3)]"
+                          >
+                            {TOOL_LABEL_MAP[toolName] ?? toolName}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {isOwn ? (
+                      <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
+                        {turn.text}
+                      </p>
+                    ) : (
+                      <SimpleMarkdown content={turn.text} />
+                    )}
+
+                    {turn.proposals && turn.proposals.length > 0 && (
+                      <div className="space-y-2.5">
+                        {turn.proposals.map((item) => (
+                          <LecturerActionCard
+                            key={item.proposal.id}
+                            proposal={item.proposal}
+                            status={item.status}
+                            executedResult={item.executedResult}
+                            errorMessage={item.errorMessage}
+                            onConfirm={(edited) =>
+                              handleConfirmProposal(turn.id, item.proposal, edited)
+                            }
+                            onDiscard={() => handleDiscardProposal(turn.id, item.proposal.id)}
+                            onOpenCreated={handleOpenCreated}
+                          />
+                        ))}
+                      </div>
+                    )}
+
                     {turn.sources && turn.sources.length > 0 && (
                       <p className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
                         {t('aiStudio.sources', { files: turn.sources.map((s) => s.fileName).join(', ') })}
@@ -370,6 +703,21 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                   </ChatBubbleMotion>
                 );
               })}
+
+              {turns.length <= 1 && !busy && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {QUICK_PROMPTS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => void sendMessage(item.prompt, item.toolAction)}
+                      className="px-3 py-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] hover:border-[var(--brand-action)]/40 text-xs font-medium text-[var(--text-ink-2)] transition-colors"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <ChatTypingWave open={busy} label={t('chat.aiThinking')} className="mr-8" />
               <div ref={messagesEndRef} />
