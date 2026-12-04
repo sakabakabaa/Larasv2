@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
   ClipboardCheck,
   FileText,
   GraduationCap,
@@ -23,15 +22,12 @@ import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { GradingQueueView } from './GradingQueueView';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
+import { LiveClassList, buildLiveClassListItems } from './LiveClassList';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
 import { resolvePenilaianReturnRoute, routeToPath } from '../shared/navigationHistory';
 import { liveGradingRoute } from '../shared/navigation';
-import {
-  computeLiveSessionGradingStats,
-  formatJakartaDateShort,
-  summarizeLecturerLiveSessions,
-} from '../shared/liveClassHelpers';
+import { summarizeLecturerLiveSessions } from '../shared/liveClassHelpers';
 import { GlobalGradesView } from './GlobalGradesView';
 import {
   ErrorState,
@@ -64,6 +60,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
   const {
     role,
     courses,
+    courseSectionsByCourse,
     assignments,
     submissions,
     liveSessions,
@@ -221,21 +218,26 @@ export const TugasView: React.FC<TugasViewProps> = ({
     courseFilter === 'all' ? undefined : courseFilter
   ).length;
 
-  const filteredLiveSessions = useMemo(() => {
-    if (role !== 'dosen') return [];
-    return liveSessions
-      .filter((s) => courseFilter === 'all' || s.courseId === courseFilter)
-      .slice()
-      .sort((a, b) => {
-        const dateCmp = (b.scheduledDate ?? '').localeCompare(a.scheduledDate ?? '');
-        if (dateCmp !== 0) return dateCmp;
-        return (b.startTime ?? '').localeCompare(a.startTime ?? '');
-      });
-  }, [role, liveSessions, courseFilter]);
+  const liveListItems = useMemo(
+    () =>
+      role === 'dosen'
+        ? buildLiveClassListItems({
+            sessions: liveSessions,
+            getCourseById,
+            sectionsByCourse: courseSectionsByCourse,
+          })
+        : [],
+    [role, liveSessions, getCourseById, courseSectionsByCourse]
+  );
 
   const liveGradingSummary = useMemo(
-    () => (role === 'dosen' ? summarizeLecturerLiveSessions(filteredLiveSessions) : null),
-    [role, filteredLiveSessions]
+    () =>
+      role === 'dosen'
+        ? summarizeLecturerLiveSessions(
+            liveSessions.filter((s) => courseFilter === 'all' || s.courseId === courseFilter)
+          )
+        : null,
+    [role, liveSessions, courseFilter]
   );
   const liveAttentionBadge =
     (liveGradingSummary?.needsReviewTotal ?? 0) + (liveGradingSummary?.awaitingReleaseTotal ?? 0);
@@ -581,123 +583,34 @@ export const TugasView: React.FC<TugasViewProps> = ({
           />
         )
       ) : activeTab === 'live_class' && role === 'dosen' ? (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-[var(--text-ink-2)]">
-              {t('tugas.liveClassSubtitle', {
-                waitingRelease: liveGradingSummary?.awaitingReleaseTotal ?? 0,
-                needsReview: liveGradingSummary?.needsReviewTotal ?? 0,
-              })}
-            </p>
-            {courses.length > 1 && (
-              <Select
-                aria-label={t('tugas.form.course')}
-                value={courseFilter}
-                onChange={(e) => setCourseFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink)]"
-              >
-                <option value="all">{t('gradingQueue.filter.all')}</option>
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} · {c.title}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </div>
-
-          {filteredLiveSessions.length === 0 ? (
-            <div className="bento-card p-10 text-center space-y-2">
-              <p className="text-sm font-semibold text-[var(--text-ink)]">
-                {t('tugas.liveClassEmptyTitle')}
-              </p>
-              <p className="text-xs text-[var(--text-ink-3)]">
-                {t('tugas.liveClassEmptyDesc')}
-              </p>
-            </div>
-          ) : (
-            <div className="bento-card divide-y divide-[var(--border-subtle)] overflow-hidden">
-              {filteredLiveSessions.map((session) => {
-                const course = getCourseById(session.courseId);
-                const stats = computeLiveSessionGradingStats(session);
-                const isReleased = Boolean(session.resultsReleasedAt);
-                const waitingRelease = stats.awaitingReleaseCount;
-                const returnToPath = routeToPath({
+        <LiveClassList
+          items={liveListItems}
+          courses={courses.map((c) => ({ id: c.id, code: c.code }))}
+          courseFilter={courseFilter}
+          onCourseFilterChange={setCourseFilter}
+          onOpenGrading={(item) =>
+            navigate(
+              liveGradingRoute(item.courseId, item.id, {
+                returnTo: routeToPath({
                   view: 'tugas',
                   tab: 'live_class',
                   ...(courseFilter !== 'all' ? { courseId: courseFilter } : {}),
-                });
-                return (
-                  <button
-                    key={session.id}
-                    type="button"
-                    onClick={() =>
-                      navigate(
-                        liveGradingRoute(session.courseId, session.id, {
-                          returnTo: returnToPath,
-                        })
-                      )
-                    }
-                    className="w-full text-left px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--bg-surface-2)]/70 transition-colors"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-ink-3)]">
-                        {course && (
-                          <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
-                            {course.code}
-                          </span>
-                        )}
-                        <span>·</span>
-                        <span className="font-mono-tabular">
-                          {formatJakartaDateShort(session.scheduledDate, 'id')}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-semibold ${
-                            isReleased
-                              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                              : session.status === 'completed'
-                              ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                              : session.status === 'live'
-                              ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                              : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
-                          }`}
-                        >
-                          {isReleased
-                            ? t('liveGrading.sessionStatus.released')
-                            : session.status === 'completed'
-                            ? t('liveGrading.sessionStatus.completed')
-                            : session.status === 'live'
-                            ? t('liveGrading.sessionStatus.live')
-                            : t('liveGrading.sessionStatus.scheduled')}
-                        </span>
-                      </div>
-                      <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
-                        {session.title}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {stats.needsReviewCount > 0 && (
-                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono-tabular">
-                          {t('tugas.liveClassNeedsReviewChip', { count: stats.needsReviewCount })}
-                        </span>
-                      )}
-                      {waitingRelease > 0 && (
-                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono-tabular">
-                          {t('tugas.liveClassWaitingReleaseChip', { count: waitingRelease })}
-                        </span>
-                      )}
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] font-mono-tabular">
-                        {t('tugas.liveClassSubmittedChip', { count: stats.submittedCount })}
-                      </span>
-                      <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                }),
+              })
+            )
+          }
+          onOpenSession={(item) =>
+            navigate({ view: 'live_class', courseId: item.courseId, sessionId: item.id })
+          }
+          onOpenBuilder={(item) =>
+            navigate({
+              view: 'builder',
+              courseId: item.courseId,
+              targetType: 'live_class',
+              targetId: item.id,
+            })
+          }
+        />
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />
       ) : workspaceLoading && assignments.length === 0 ? (
