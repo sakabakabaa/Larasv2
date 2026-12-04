@@ -1728,6 +1728,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           ? t('files.visibility.badgeAll')
                           : visibilityFilter === 'sections'
                           ? t('files.visibility.optionSections')
+                          : visibilityFilter === 'activities_only'
+                          ? t('files.visibility.badgeActivitiesOnly')
                           : t('files.visibility.badgeLecturerOnly')}
                       </span>
                       <button
@@ -2826,6 +2828,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       { id: 'any', label: t('files.visibility.filterAll') },
                       { id: 'all', label: t('files.visibility.badgeAll') },
                       { id: 'sections', label: t('files.visibility.optionSections') },
+                      { id: 'activities_only', label: t('files.visibility.badgeActivitiesOnly') },
                       { id: 'lecturer_only', label: t('files.visibility.badgeLecturerOnly') },
                     ] as const
                   ).map((opt) => {
@@ -3543,10 +3546,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     <label className="block text-xs font-medium text-[var(--text-ink-2)]">
                       {t('files.visibility.label')}
                     </label>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-2 gap-1.5">
                       {(
                         [
                           { id: 'lecturer_only', label: t('files.visibility.badgeLecturerOnly'), icon: Lock },
+                          { id: 'activities_only', label: t('files.visibility.badgeActivitiesOnly'), icon: BookOpen },
                           { id: 'all', label: t('files.visibility.badgeAll'), icon: Globe },
                           { id: 'sections', label: t('files.visibility.optionSections'), icon: Users },
                         ] as const

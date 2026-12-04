@@ -599,7 +599,7 @@ export type FileTagColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'pur
 
 export type CourseFileKind = 'pdf' | 'doc' | 'slides' | 'dataset' | 'image' | 'audio';
 
-export type CourseFileVisibility = 'all' | 'sections' | 'lecturer_only';
+export type CourseFileVisibility = 'all' | 'sections' | 'activities_only' | 'lecturer_only';
 
 export interface CourseFolder {
   id: string;

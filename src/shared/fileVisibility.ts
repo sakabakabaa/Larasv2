@@ -5,11 +5,17 @@ export type { CourseFileVisibility };
 export const COURSE_FILE_VISIBILITIES: readonly CourseFileVisibility[] = [
   'all',
   'sections',
+  'activities_only',
   'lecturer_only',
 ] as const;
 
 export function isValidCourseFileVisibility(value: unknown): value is CourseFileVisibility {
-  return value === 'all' || value === 'sections' || value === 'lecturer_only';
+  return (
+    value === 'all' ||
+    value === 'sections' ||
+    value === 'activities_only' ||
+    value === 'lecturer_only'
+  );
 }
 
 export interface FileVisibilityCheckInput {
@@ -20,14 +26,16 @@ export interface FileVisibilityCheckInput {
 }
 
 /**
- * Single authoritative predicate controlling whether a student may see, download,
- * preview, or receive AI context from a course file.
+ * Single authoritative predicate controlling whether a student may see a course file
+ * in the Berkas library, Home "New Materials", or Student AI context.
  *
  * Rules:
  * - Trashed / soft-deleted files are never visible to students.
  * - 'all' (default for legacy rows): every enrolled student in the course.
  * - 'sections': only students actively assigned to one of `visibleSectionIds`.
  *   Students with no section assignment (`sectionId == null`) only see 'all' files.
+ * - 'activities_only': hidden from Berkas, Home, and Student AI; downloadable/viewable
+ *   only when referenced by a student-accessible lesson, published assignment, or live session.
  * - 'lecturer_only' (or any unrecognized value): never visible to students.
  */
 export function canStudentSeeFile(
@@ -40,7 +48,7 @@ export function canStudentSeeFile(
 
   const visibility = file.visibility ?? 'all';
   if (visibility === 'all') return true;
-  if (visibility === 'lecturer_only') return false;
+  if (visibility === 'lecturer_only' || visibility === 'activities_only') return false;
   if (visibility === 'sections') {
     if (!sectionId) return false;
     const allowed = Array.isArray(file.visibleSectionIds) ? file.visibleSectionIds : [];

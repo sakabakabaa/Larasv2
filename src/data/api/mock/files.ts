@@ -44,6 +44,26 @@ export function getMockStudentSectionId(store: MockStore, courseId: string): str
   return store.workspace.studentSections?.[courseId]?.[userId]?.sectionId ?? null;
 }
 
+function canStudentAccessMockFile(store: MockStore, sectionId: string | null, file: CourseFile): boolean {
+  if (canStudentSeeFile(store.currentUser, sectionId, file)) return true;
+  if (file.visibility !== 'activities_only' || file.trashed || file.deletedAt) return false;
+  const refs = collectCourseFileUsageReferences({
+    targetFileIds: [file.id],
+    lessons: store.workspace.lessons.filter((l) => l.courseId === file.courseId),
+    assignments: store.workspace.assignments.filter(
+      (a) => a.courseId === file.courseId && a.published
+    ),
+    liveSessions: store.workspace.liveSessions.filter(
+      (s) =>
+        s.courseId === file.courseId &&
+        s.status !== 'draft' &&
+        s.status !== 'cancelled' &&
+        (!s.sectionId || s.sectionId === sectionId)
+    ),
+  });
+  return refs.length > 0;
+}
+
 export function createMockFilesApi(store: MockStore): FilesApi {
   const mockSnapshots: CourseFolderSnapshot[] = [];
 
@@ -161,7 +181,7 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         }
         if (store.currentUser?.role === 'mahasiswa') {
           const sectionId = getMockStudentSectionId(store, file.courseId);
-          if (!canStudentSeeFile(store.currentUser, sectionId, file)) {
+          if (!canStudentAccessMockFile(store, sectionId, file)) {
             throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
           }
         }
@@ -190,7 +210,7 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         }
         if (store.currentUser?.role === 'mahasiswa') {
           const sectionId = getMockStudentSectionId(store, file.courseId);
-          if (!canStudentSeeFile(store.currentUser, sectionId, file)) {
+          if (!canStudentAccessMockFile(store, sectionId, file)) {
             throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
           }
         }

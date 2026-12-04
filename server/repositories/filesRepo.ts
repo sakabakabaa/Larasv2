@@ -488,6 +488,79 @@ export async function findCourseFileUsageReferences(
   });
 }
 
+/**
+ * Checks whether a single file is referenced by at least one activity that an enrolled
+ * student in `studentSectionId` can actually access (any lesson in the course, any
+ * published non-archived assignment, or any non-draft/non-cancelled live session for
+ * the whole course or the student's section).
+ */
+export async function isFileReferencedInStudentAccessibleActivity(
+  courseId: string,
+  fileId: string,
+  studentSectionId: string | null
+): Promise<boolean> {
+  if (!fileId) return false;
+  const db = getDb();
+  const [lessonRows, assignmentRows, liveSessionRows] = await Promise.all([
+    db
+      .select({
+        id: lessons.id,
+        title: lessons.title,
+        contentBlocks: lessons.contentBlocks,
+        slides: lessons.slides,
+        attachments: lessons.attachments,
+        elements: lessons.elements,
+        activities: lessons.activities,
+      })
+      .from(lessons)
+      .where(eq(lessons.courseId, courseId)),
+    db
+      .select({
+        id: assignments.id,
+        title: assignments.title,
+        brief: assignments.brief,
+        instructions: assignments.instructions,
+        attachments: assignments.attachments,
+        elements: assignments.elements,
+        activities: assignments.activities,
+      })
+      .from(assignments)
+      .where(
+        and(
+          eq(assignments.courseId, courseId),
+          eq(assignments.published, true),
+          isNull(assignments.archivedAt)
+        )
+      ),
+    db
+      .select({
+        id: liveSessions.id,
+        title: liveSessions.title,
+        status: liveSessions.status,
+        sectionId: liveSessions.sectionId,
+        elements: liveSessions.elements,
+        activities: liveSessions.activities,
+      })
+      .from(liveSessions)
+      .where(eq(liveSessions.courseId, courseId)),
+  ]);
+
+  const accessibleLiveSessions = liveSessionRows.filter(
+    (s) =>
+      s.status !== 'draft' &&
+      s.status !== 'cancelled' &&
+      (!s.sectionId || s.sectionId === studentSectionId)
+  );
+
+  const refs = collectCourseFileUsageReferences({
+    targetFileIds: [fileId],
+    lessons: lessonRows,
+    assignments: assignmentRows,
+    liveSessions: accessibleLiveSessions,
+  });
+  return refs.length > 0;
+}
+
 export async function softDeleteFileRecord(fileId: string): Promise<StoredFileRecord | null> {
   const db = getDb();
   const now = new Date();

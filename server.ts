@@ -9213,7 +9213,16 @@ async function resolveDownloadableFile(
   if (user.role === 'mahasiswa') {
     const sectionId = await courseSectionsRepo.getActiveStudentSectionId(file.courseId, user.id);
     if (!canStudentSeeFile(user, sectionId, file)) {
-      return { ok: false, status: 404, error: 'File not found.' };
+      const allowedViaActivity =
+        file.visibility === 'activities_only' &&
+        (await filesRepo.isFileReferencedInStudentAccessibleActivity(
+          file.courseId,
+          file.id,
+          sectionId
+        ));
+      if (!allowedViaActivity) {
+        return { ok: false, status: 404, error: 'File not found.' };
+      }
     }
   }
   return { ok: true, file };
@@ -9343,7 +9352,16 @@ app.get('/api/files/signed/:token', async (req, res, next) => {
           verified.studentUserId
         );
         if (!canStudentSeeFile({ id: verified.studentUserId }, sectionId, file)) {
-          return res.status(404).json({ error: 'File not found.' });
+          const allowedViaActivity =
+            file.visibility === 'activities_only' &&
+            (await filesRepo.isFileReferencedInStudentAccessibleActivity(
+              file.courseId,
+              file.id,
+              sectionId
+            ));
+          if (!allowedViaActivity) {
+            return res.status(404).json({ error: 'File not found.' });
+          }
         }
       }
     }

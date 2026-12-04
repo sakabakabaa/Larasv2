@@ -1,5 +1,5 @@
 import React from 'react';
-import { Globe, Lock, Users } from 'lucide-react';
+import { BookOpen, Globe, Lock, Users } from 'lucide-react';
 import type { CourseFileVisibility, WorkspaceCourseSection } from '../../types/lms';
 import { useT, type TranslateFn } from '../../i18n';
 
@@ -49,16 +49,27 @@ export const FileVisibilityBadge: React.FC<FileVisibilityBadgeProps> = ({
   const label =
     visibility === 'lecturer_only'
       ? t('files.visibility.badgeLecturerOnly')
+      : visibility === 'activities_only'
+      ? t('files.visibility.badgeActivitiesOnly')
       : visibility === 'sections'
       ? formatSectionVisibilityLabel(visibleSectionIds, sections, t)
       : t('files.visibility.badgeAll');
 
-  const Icon = visibility === 'lecturer_only' ? Lock : visibility === 'sections' ? Users : Globe;
+  const Icon =
+    visibility === 'lecturer_only'
+      ? Lock
+      : visibility === 'activities_only'
+      ? BookOpen
+      : visibility === 'sections'
+      ? Users
+      : Globe;
 
   const toneClass = selected
     ? 'bg-white/15 border-white/25 text-white'
     : visibility === 'lecturer_only'
     ? 'bg-[var(--semantic-warning-tint)] border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]'
+    : visibility === 'activities_only'
+    ? 'bg-[var(--semantic-info-tint)] border-[var(--semantic-info)]/30 text-[var(--semantic-info)]'
     : visibility === 'sections'
     ? 'bg-[var(--brand-tint-soft)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
     : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-ink-2)]';

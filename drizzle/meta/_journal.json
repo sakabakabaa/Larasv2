@@ -302,6 +302,13 @@
       "when": 1796123000000,
       "tag": "0042_course_files_ownership_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796124000000,
+      "tag": "0043_course_files_activities_only_visibility",
+      "breakpoints": true
     }
   ]
 }

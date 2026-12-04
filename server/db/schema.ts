@@ -897,7 +897,7 @@ export const courseFiles = pgTable(
     ),
     check(
       'course_files_visibility_check',
-      sql`${table.visibility} IN ('all', 'sections', 'lecturer_only')`
+      sql`${table.visibility} IN ('all', 'sections', 'activities_only', 'lecturer_only')`
     ),
   ]
 );

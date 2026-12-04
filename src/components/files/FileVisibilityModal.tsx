@@ -120,8 +120,8 @@ export const FileVisibilityModal: React.FC<FileVisibilityModalProps> = ({
     e.preventDefault();
     if (!target || !canSave || submitting) return;
 
-    // Non-blocking in-use check when restricting visibility away from 'all'
-    if (visibility !== 'all' && step === 'select') {
+    // Non-blocking in-use check when restricting visibility in a way that blocks activities
+    if ((visibility === 'lecturer_only' || visibility === 'sections') && step === 'select') {
       setSubmitting(true);
       try {
         const payload =
@@ -180,6 +180,12 @@ export const FileVisibilityModal: React.FC<FileVisibilityModalProps> = ({
       label: t('files.visibility.optionSections'),
       helper: t('files.visibility.helperSections'),
       icon: <Users className="w-4 h-4 text-[var(--brand-text)] shrink-0" />,
+    },
+    {
+      id: 'activities_only',
+      label: t('files.visibility.optionActivitiesOnly'),
+      helper: t('files.visibility.helperActivitiesOnly'),
+      icon: <BookOpen className="w-4 h-4 text-[var(--semantic-info)] shrink-0" />,
     },
     {
       id: 'lecturer_only',

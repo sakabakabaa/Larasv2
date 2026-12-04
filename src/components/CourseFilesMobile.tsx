@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
+  BookOpen,
   Check,
   CheckSquare,
   ChevronLeft,
@@ -901,6 +902,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                       ? t('files.visibility.optionAll')
                       : visibilityFilter === 'sections'
                       ? t('files.visibility.optionSections')
+                      : visibilityFilter === 'activities_only'
+                      ? t('files.visibility.badgeActivitiesOnly')
                       : t('files.visibility.optionLecturerOnly')
                   }`
                 : ''}
@@ -1306,6 +1309,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                       { id: 'any', label: t('files.visibility.filterAll') },
                       { id: 'all', label: t('files.visibility.optionAll') },
                       { id: 'sections', label: t('files.visibility.optionSections') },
+                      { id: 'activities_only', label: t('files.visibility.badgeActivitiesOnly') },
                       { id: 'lecturer_only', label: t('files.visibility.optionLecturerOnly') },
                     ] as const
                   ).map((opt) => {
@@ -1746,6 +1750,11 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           value: 'lecturer_only',
                           label: t('files.visibility.optionLecturerOnly'),
                           icon: Lock,
+                        },
+                        {
+                          value: 'activities_only',
+                          label: t('files.visibility.optionActivitiesOnly'),
+                          icon: BookOpen,
                         },
                         {
                           value: 'all',
