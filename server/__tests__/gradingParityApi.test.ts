@@ -185,11 +185,11 @@ test('Milestone 1 Grading Parity API integration (G9, G1, G2, G3, G4, G5)', asyn
     assert.equal(badRecReopen.status, 409);
 
     // ---------------------------------------------------------
-    // G1: Live session grade bounds check (0..30)
+    // G1: Live session grade bounds check (0..100 normalized scale)
     // ---------------------------------------------------------
     const liveOverMax = await req(sessLecA.token, 'POST', '/api/live-sessions/gp-live-a/grade', {
       studentId: 'gp-stu-1',
-      score: 45,
+      score: 105,
       feedback: 'Too high',
     });
     assert.equal(liveOverMax.status, 400);

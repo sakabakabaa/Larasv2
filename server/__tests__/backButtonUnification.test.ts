@@ -63,6 +63,9 @@ const ALLOWED_LEFT_ICON_FILES: Record<string, string> = {
   'src/components/GuestSupportMessenger.tsx': 'Guest support flow step-back (change NIM), not route navigation',
   'src/components/penilaian/GradebookImportModal.tsx': 'Import wizard previous-step button inside a modal',
   'src/components/penilaian/PenilaianSpreadsheet.tsx': 'Gradebook table scroll-left edge arrow',
+  'src/components/UserMenu.tsx': 'Language selector sub-panel back-to-menu button (in-popover navigation, not route back)',
+  'src/components/grading/LiveClassGradingView.tsx': 'Participant pagination previous-student chevron and unsaved-guarded dense-toolbar return control',
+  'src/components/preview/PdfCanvasViewer.tsx': 'PDF preview previous-page pagination chevron',
 };
 
 test('BackButton component exists, uses goBack, ChevronLeft, 44px touch target, and data-back-button', () => {

@@ -87,14 +87,31 @@ test('all four workspace screens use shared WorkspaceShell + WorkspaceToolbar an
   for (const rel of WORKSPACE_SCREENS) {
     const src = readRel(rel);
 
+    const delegatesToFrame = /<GradingWorkspaceFrame\b/.test(src);
+    const shellSource = delegatesToFrame
+      ? readRel('src/components/grading/GradingWorkspaceFrame.tsx')
+      : src;
+
     assert.match(
       src,
       /from\s*['"]\.\/workspace['"]/,
       `${rel} must import shared primitives from ./workspace`
     );
-    assert.match(src, /<WorkspaceShell\b/, `${rel} must render <WorkspaceShell`);
-    assert.match(src, /<WorkspaceToolbar\b/, `${rel} must render <WorkspaceToolbar`);
-    assert.match(src, /<PanelToggle\b/, `${rel} must render shared <PanelToggle`);
+    assert.match(
+      shellSource,
+      /<WorkspaceShell\b/,
+      `${rel} (or its GradingWorkspaceFrame) must render <WorkspaceShell`
+    );
+    assert.match(
+      shellSource,
+      /<WorkspaceToolbar\b/,
+      `${rel} (or its GradingWorkspaceFrame) must render <WorkspaceToolbar`
+    );
+    assert.match(
+      shellSource,
+      /<PanelToggle\b/,
+      `${rel} (or its GradingWorkspaceFrame) must render shared <PanelToggle`
+    );
     assert.match(src, /<ToolbarPrimaryButton\b/, `${rel} must render shared <ToolbarPrimaryButton`);
 
     assert.doesNotMatch(

@@ -313,9 +313,21 @@ test('rawTextRequest shares token rotation, offline error mapping, and API error
     assert.equal(csv, 'col1,col2\na,b\n');
     assert.equal(getMemoryToken(), 'rotated-token');
 
-    // Rotated token broadcasts across tabs via in-memory BroadcastChannel
-    const receivedTokens: string[] = [];
-    const unsubToken = subscribeTokenRotationSync((tok) => receivedTokens.push(tok));
+    // Rotated token broadcasts across tabs via in-memory BroadcastChannel while ignoring same-tab self-delivery
+    const receivedFromOtherTabs: string[] = [];
+    const observedBroadcasts: Array<{ token?: unknown; senderTabId?: unknown }> = [];
+    const probeChannel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel('larasv2-session-token-sync')
+        : null;
+    if (probeChannel) {
+      probeChannel.onmessage = (ev) => {
+        if (ev.data && typeof ev.data === 'object') {
+          observedBroadcasts.push(ev.data as { token?: unknown; senderTabId?: unknown });
+        }
+      };
+    }
+    const unsubToken = subscribeTokenRotationSync((tok) => receivedFromOtherTabs.push(tok));
     try {
       globalThis.fetch = (async () =>
         new Response('ok', {
@@ -326,10 +338,28 @@ test('rawTextRequest shares token rotation, offline error mapping, and API error
       await new Promise((r) => setTimeout(r, 25));
       assert.equal(getMemoryToken(), 'rotated-token-2');
       if (typeof BroadcastChannel !== 'undefined') {
-        assert.deepEqual(receivedTokens, ['rotated-token-2']);
+        assert.deepEqual(receivedFromOtherTabs, []);
+        assert.equal(observedBroadcasts.length, 1);
+        assert.equal(observedBroadcasts[0]?.token, 'rotated-token-2');
+        assert.equal(typeof observedBroadcasts[0]?.senderTabId, 'string');
+
+        const foreignChannel = new BroadcastChannel('larasv2-session-token-sync');
+        try {
+          foreignChannel.postMessage({
+            token: 'rotated-token-from-other-tab',
+            at: Date.now(),
+            nonce: 'cross-tab-test-nonce',
+            senderTabId: 'other-tab-id',
+          });
+          await new Promise((r) => setTimeout(r, 25));
+          assert.deepEqual(receivedFromOtherTabs, ['rotated-token-from-other-tab']);
+        } finally {
+          foreignChannel.close();
+        }
       }
     } finally {
       unsubToken();
+      probeChannel?.close();
     }
 
     globalThis.fetch = (async () => {
