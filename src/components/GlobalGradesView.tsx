@@ -7,6 +7,8 @@ import {
   percentToIndonesianGrade,
   type CourseGradebookLedger,
 } from '../shared/gradebook';
+import { resolveCurrentTerm } from '../shared/academicSchedule';
+import { formatCourseTerm, normalizeSemesterLabel, todayIsoLocal } from '../shared/courseOverview';
 import { EmptyState, ForbiddenState } from './states';
 import { useStudentReportCardPrint } from './gradebook/useStudentReportCardPrint';
 
@@ -14,6 +16,7 @@ export const GlobalGradesView: React.FC = () => {
   const {
     role,
     courses,
+    academicTerms,
     students,
     assignments,
     submissions,
@@ -27,6 +30,16 @@ export const GlobalGradesView: React.FC = () => {
     navigate,
   } = useLMS();
   const t = useT();
+  const today = useMemo(() => todayIsoLocal(), []);
+  const termsById = useMemo(
+    () => new Map(academicTerms.map((term) => [term.id, term])),
+    [academicTerms]
+  );
+  const currentTermLabel = useMemo(() => {
+    const active = resolveCurrentTerm(academicTerms, today);
+    if (active) return normalizeSemesterLabel(active, null);
+    return t('grades.term');
+  }, [academicTerms, today, t]);
   const {
     busyCourseId,
     getPrintAvailability,
@@ -102,7 +115,7 @@ export const GlobalGradesView: React.FC = () => {
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            {t('grades.term')}
+            {currentTermLabel}
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-ink)] mt-1">
             {t('grades.titleMine')}
@@ -166,7 +179,7 @@ export const GlobalGradesView: React.FC = () => {
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-mono text-[var(--text-ink-3)]">
-                      {course.code} · {course.semester}
+                      {course.code} · {formatCourseTerm(course, termsById)}
                     </p>
                     <h2 className="text-base font-semibold text-[var(--text-ink)] truncate">{course.title}</h2>
                     {unreadFeedback > 0 && (

@@ -2,6 +2,7 @@ import React, { useId, useState } from 'react';
 import { ChevronDown, Lock } from 'lucide-react';
 import type { AcademicTerm, CourseDetails, WorkloadDetails } from '../../types/lms';
 import { useI18n } from '../../i18n';
+import { isCurriculumSemesterParityMismatch } from '../../shared/academicSchedule';
 import { FieldShell, NumberField, RPS_INPUT_CLASS, TextField } from './rpsFields';
 import { Select } from '../ui/controls';
 
@@ -13,6 +14,8 @@ interface RpsDetailsPanelProps {
   selectedTermId?: string | null;
   savingTerm?: boolean;
   onChangeTerm?: (termId: string | null) => Promise<void> | void;
+  curriculumSemester?: number | null;
+  onChangeCurriculumSemester?: (curriculumSemester: number | null) => Promise<void> | void;
 }
 
 const Group: React.FC<{ title: string; defaultOpen?: boolean; children: React.ReactNode }> = ({
@@ -45,15 +48,22 @@ export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({
   selectedTermId = null,
   savingTerm = false,
   onChangeTerm,
+  curriculumSemester = null,
+  onChangeCurriculumSemester,
 }) => {
   const { t } = useI18n();
   const termSelectId = useId();
+  const currSemSelectId = useId();
   const workload = details.workload ?? {};
   const patchWorkload = (patch: Partial<WorkloadDetails>) => onChange({ workload: { ...workload, ...patch } });
   const partSum =
     (workload.lecture ?? 0) + (workload.tutorial ?? 0) + (workload.practice ?? 0) + (workload.independent ?? 0);
 
   const selectedTerm = selectedTermId ? terms.find((item) => item.id === selectedTermId) ?? null : null;
+  const parityMismatch =
+    curriculumSemester && selectedTerm
+      ? isCurriculumSemesterParityMismatch(curriculumSemester, selectedTerm.semester)
+      : false;
 
   return (
     <div data-rps-details="">
@@ -88,6 +98,43 @@ export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({
               {terms.map((term) => (
                 <option key={term.id} value={term.id}>
                   {term.name}
+                  {term.isCurrent ? ` (${t('academicCalendar.term.currentBadge')})` : ''}
+                </option>
+              ))}
+            </Select>
+          </FieldShell>
+        )}
+
+        {onChangeCurriculumSemester && (
+          <FieldShell
+            htmlFor={currSemSelectId}
+            label={t('coursesDir.curriculumSemester')}
+            hint={
+              parityMismatch && curriculumSemester
+                ? t('coursesDir.curriculumSemesterParityHint', {
+                    n: curriculumSemester,
+                    expected:
+                      curriculumSemester % 2 === 1
+                        ? t('academicCalendar.semester.ganjil')
+                        : t('academicCalendar.semester.genap'),
+                  })
+                : undefined
+            }
+          >
+            <Select
+              id={currSemSelectId}
+              value={curriculumSemester ? String(curriculumSemester) : ''}
+              disabled={savingTerm}
+              onChange={(event) => {
+                const raw = event.target.value.trim();
+                void onChangeCurriculumSemester(raw ? Number(raw) : null);
+              }}
+              className={`${RPS_INPUT_CLASS} disabled:opacity-60`}
+            >
+              <option value="">{t('coursesDir.curriculumSemesterNone')}</option>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <option key={n} value={String(n)}>
+                  {t('coursesDir.curriculumSemesterOption', { n })}
                 </option>
               ))}
             </Select>

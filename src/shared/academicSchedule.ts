@@ -95,6 +95,52 @@ export function isDateBlocked(
   return getBlockingEventsOnDate(dateIso, events, termId).length > 0;
 }
 
+export const ACADEMIC_YEAR_RE = /^(\d{4})\/(\d{4})$/;
+
+/**
+ * Validates academic year string in strict `YYYY/YYYY` format where endYear = startYear + 1
+ * (e.g. `2026/2027`).
+ */
+export function validateAcademicYearFormat(
+  raw: unknown
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'academicYear must be a string in YYYY/YYYY format (e.g. 2026/2027).' };
+  }
+  const trimmed = raw.trim();
+  const match = ACADEMIC_YEAR_RE.exec(trimmed);
+  if (!match) {
+    return { ok: false, error: 'academicYear must be in YYYY/YYYY format (e.g. 2026/2027).' };
+  }
+  const startYear = Number(match[1]);
+  const endYear = Number(match[2]);
+  if (startYear < 2000 || startYear > 2100 || endYear !== startYear + 1) {
+    return {
+      ok: false,
+      error: 'academicYear must be consecutive years in YYYY/YYYY format (e.g. 2026/2027).',
+    };
+  }
+  return { ok: true, value: `${startYear}/${endYear}` };
+}
+
+export function isValidCurriculumSemester(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 8;
+}
+
+/**
+ * True when curriculumSemester parity conflicts with term semester:
+ * ganjil = odd (1, 3, 5, 7); genap = even (2, 4, 6, 8).
+ */
+export function isCurriculumSemesterParityMismatch(
+  curriculumSemester: number | null | undefined,
+  termSemester: AcademicSemester | null | undefined
+): boolean {
+  if (!isValidCurriculumSemester(curriculumSemester) || !termSemester) return false;
+  return termSemester === 'ganjil'
+    ? curriculumSemester % 2 === 0
+    : curriculumSemester % 2 === 1;
+}
+
 /** Find the academic term whose `[startDate, endDate]` covers `dateIso`. */
 export function findActiveTermForDate(
   dateIso: string,
@@ -112,6 +158,41 @@ export function findActiveTermForDate(
     }
   }
   return null;
+}
+
+/**
+ * Resolves the institution's current academic term deterministically:
+ * 1. Explicit admin-pinned `isCurrent === true` term
+ * 2. Term whose `[startDate, endDate]` covers `today`
+ * 3. Nearest upcoming term (`startDate > today`, earliest startDate)
+ * 4. Most recent past term (`endDate < today`, latest endDate)
+ * 5. First available term, or `null` when none exist.
+ */
+export function resolveCurrentTerm(
+  terms: readonly AcademicTerm[],
+  today: string
+): AcademicTerm | null {
+  if (!terms || terms.length === 0) return null;
+
+  const pinned = terms.find((t) => Boolean(t.isCurrent));
+  if (pinned) return pinned;
+
+  if (isValidIsoDate(today)) {
+    const active = findActiveTermForDate(today, [...terms]);
+    if (active) return active;
+
+    const upcoming = terms
+      .filter((t) => isValidIsoDate(t.startDate) && t.startDate > today)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+    if (upcoming.length > 0) return upcoming[0];
+
+    const past = terms
+      .filter((t) => isValidIsoDate(t.endDate) && t.endDate < today)
+      .sort((a, b) => b.endDate.localeCompare(a.endDate));
+    if (past.length > 0) return past[0];
+  }
+
+  return terms[0] ?? null;
 }
 
 /**

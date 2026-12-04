@@ -309,6 +309,13 @@
       "when": 1796124000000,
       "tag": "0043_course_files_activities_only_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796125000000,
+      "tag": "0044_academic_term_current_and_curriculum_semester",
+      "breakpoints": true
     }
   ]
 }

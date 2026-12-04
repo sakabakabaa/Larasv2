@@ -317,7 +317,9 @@ export interface WorkspacePayload {
 export interface NewCourseInput {
   code: string;
   title: string;
-  semester: string;
+  termId: string;
+  curriculumSemester?: number | null;
+  semester?: string;
   scheduleLabel: string;
   room: string;
   accentColor: string;
@@ -854,6 +856,8 @@ export interface AdminCourseRowDTO {
   code: string;
   title: string;
   semester: string;
+  termId: string | null;
+  curriculumSemester: number | null;
   lecturer: { id: string; name: string; email: string };
   studentCount: number;
   sections: Array<{ id: string; name: string; studentCount: number }>;
@@ -1334,6 +1338,7 @@ export interface CoursesApi {
   getRpsCoverage(courseId: string): Promise<Result<{ coverage: RpsCoverageRow[] }>>;
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
+  setCourseCurriculumSemester(courseId: string, curriculumSemester: number | null, requestId: string): Promise<Result<{ course: Course }>>;
   setEmptyCellMode(courseId: string, mode: 'skip' | 'zero', requestId: string): Promise<Result<{ course: Course }>>;
   setCourseArchived(courseId: string, archived: boolean, requestId: string): Promise<Result<{ course: Course }>>;
   setCourseMeeting(
@@ -2458,6 +2463,8 @@ export interface AiApi {
       history?: LecturerChatHistoryItem[];
       agentMode?: boolean;
       activeContext?: LecturerActivePageContext;
+      pinnedFileIds?: string[];
+      pinnedRpsWeeks?: number[];
     },
     requestId: string
   ): Promise<
@@ -2549,6 +2556,7 @@ export interface AcademicTermInput {
   startDate: string;
   endDate: string;
   teachingWeeks?: number;
+  isCurrent?: boolean;
 }
 
 export interface AcademicCalendarEventInput {
@@ -2589,6 +2597,12 @@ export interface AcademicCalendarImportResult {
   createdEvents: AcademicCalendarEvent[];
 }
 
+export interface CloseAcademicTermResult {
+  term: AcademicTerm;
+  closedEnrollmentCount: number;
+  archivedCount: number;
+}
+
 export interface AcademicCalendarApi {
   listTerms(): Promise<Result<{ terms: AcademicTerm[] }>>;
   createTerm(input: AcademicTermInput, requestId: string): Promise<Result<{ term: AcademicTerm }>>;
@@ -2597,6 +2611,12 @@ export interface AcademicCalendarApi {
     patch: Partial<AcademicTermInput>,
     requestId: string
   ): Promise<Result<{ term: AcademicTerm }>>;
+  setCurrentTerm(termId: string, requestId: string): Promise<Result<{ term: AcademicTerm }>>;
+  closeTerm(
+    termId: string,
+    options: { closeSelfEnrollment: boolean; archiveCourses: boolean },
+    requestId: string
+  ): Promise<Result<CloseAcademicTermResult>>;
   deleteTerm(termId: string, requestId: string): Promise<Result<{ deleted: boolean; termId: string }>>;
   listEvents(): Promise<Result<{ events: AcademicCalendarEvent[] }>>;
   createEvent(

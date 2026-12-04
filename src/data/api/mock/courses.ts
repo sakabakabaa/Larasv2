@@ -68,12 +68,18 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
     create(input, requestId) {
       return store.runMutation('courses.create', requestId, () => {
         store.assertDosen();
+        const term = (store.workspace.academicTerms ?? []).find((t) => t.id === input.termId);
+        if (!term) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Selected academic term was not found.' });
+        }
         const course: Course = {
           id: `crs-${Date.now().toString(36)}`,
           code: input.code,
           title: input.title,
           instructor: store.currentUser?.name ?? 'Dr. Elena Rostova',
-          semester: input.semester,
+          semester: term.name,
+          termId: term.id,
+          curriculumSemester: input.curriculumSemester ?? null,
           accentColor: input.accentColor || '#1e40af',
           coverImage: input.coverImage ?? '',
           scheduleLabel: input.scheduleLabel,
@@ -163,9 +169,22 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         const nextCourse: Course = {
           ...current,
           termId: termId ?? null,
+          ...(term ? { semester: term.name } : {}),
           courseDetails: term
             ? { ...(current.courseDetails ?? {}), academicYear: term.academicYear }
             : current.courseDetails,
+        };
+        store.workspace.courses[idx] = nextCourse;
+        return { course: nextCourse };
+      });
+    },
+    setCourseCurriculumSemester(courseId, curriculumSemester, requestId) {
+      return store.runMutation('courses.setCourseCurriculumSemester', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const nextCourse: Course = {
+          ...store.workspace.courses[idx],
+          curriculumSemester: curriculumSemester ?? null,
         };
         store.workspace.courses[idx] = nextCourse;
         return { course: nextCourse };

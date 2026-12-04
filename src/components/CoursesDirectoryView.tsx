@@ -35,7 +35,10 @@ import {
 } from '../shared/courseOverview';
 import { getCourseStatus } from '../shared/courseStatus';
 import { hasConfiguredMeeting } from '../shared/calendarLayout';
-import { findActiveTermForDate } from '../shared/academicSchedule';
+import {
+  isCurriculumSemesterParityMismatch,
+  resolveCurrentTerm,
+} from '../shared/academicSchedule';
 import type { Course } from '../types/lms';
 import {
   LecturerCourseCards,
@@ -111,7 +114,8 @@ export const CoursesDirectoryView: React.FC = () => {
   const [createOpen, setCreateOpen] = useState(false);
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
-  const [semester, setSemester] = useState('Ganjil 2026/2027');
+  const [selectedTermId, setSelectedTermId] = useState('');
+  const [curriculumSemester, setCurriculumSemester] = useState<string>('');
   const [scheduleLabel, setScheduleLabel] = useState('Mon, Wed · 09:00');
   const [room, setRoom] = useState('Hall 204');
   const [accentIdx, setAccentIdx] = useState(0);
@@ -158,16 +162,27 @@ export const CoursesDirectoryView: React.FC = () => {
     [academicTerms]
   );
 
-  // Header term label: active academic term -> first course's linked term or normalized semester -> i18n fallback
+  const currentTerm = useMemo(
+    () => resolveCurrentTerm(academicTerms, today),
+    [academicTerms, today]
+  );
+
+  useEffect(() => {
+    if (!createOpen) return;
+    if (!selectedTermId || !termsById.has(selectedTermId)) {
+      setSelectedTermId(currentTerm?.id ?? academicTerms[0]?.id ?? '');
+    }
+  }, [createOpen, selectedTermId, termsById, currentTerm, academicTerms]);
+
+  // Header term label: current academic term -> first course's linked term or normalized semester -> i18n fallback
   const headerTermLabel = useMemo(() => {
-    const activeTerm = findActiveTermForDate(today, academicTerms);
-    if (activeTerm) return normalizeSemesterLabel(activeTerm, null);
+    if (currentTerm) return normalizeSemesterLabel(currentTerm, null);
     for (const c of courses) {
       const opt = getCourseTermOption(c, termsById);
       if (opt?.label) return opt.label;
     }
     return t('coursesDir.semester');
-  }, [academicTerms, courses, termsById, today, t]);
+  }, [currentTerm, courses, termsById, t]);
 
   // Distinct terms for lecturer Term Select (hidden automatically when <= 1)
   const termOptions = useMemo(() => {
@@ -504,12 +519,14 @@ export const CoursesDirectoryView: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!code.trim() || !title.trim()) return;
+    if (!code.trim() || !title.trim() || !selectedTermId) return;
     const picked = ACCENT_CHOICES[accentIdx] ?? ACCENT_CHOICES[0];
+    const parsedCurriculumSem = curriculumSemester ? Number(curriculumSemester) : null;
     const created = await createCourse({
       code,
       title,
-      semester,
+      termId: selectedTermId,
+      curriculumSemester: parsedCurriculumSem,
       scheduleLabel,
       room,
       accentColor: picked.color,
@@ -519,6 +536,7 @@ export const CoursesDirectoryView: React.FC = () => {
     setCreateOpen(false);
     setCode('');
     setTitle('');
+    setCurriculumSemester('');
     navigate({ view: 'course', courseId: created.id, tab: 'materi' });
   };
 
@@ -1075,17 +1093,74 @@ export const CoursesDirectoryView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    {t('coursesDir.term')}
+                    {t('coursesDir.term')} *
                   </label>
-                  <input
-                    value={semester}
-                    onChange={(e) => setSemester(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
-                  />
+                  {academicTerms.length === 0 ? (
+                    <p className="text-xs text-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] px-3 py-2 rounded-lg">
+                      {t('coursesDir.noTermsError')}
+                    </p>
+                  ) : (
+                    <Select
+                      required
+                      value={selectedTermId}
+                      onChange={(e) => setSelectedTermId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
+                    >
+                      <option value="" disabled>
+                        {t('coursesDir.selectTermPlaceholder')}
+                      </option>
+                      {academicTerms.map((term) => (
+                        <option key={term.id} value={term.id}>
+                          {term.name}
+                          {term.isCurrent ? ` (${t('academicCalendar.term.currentBadge')})` : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    {t('coursesDir.curriculumSemester')}
+                  </label>
+                  <Select
+                    value={curriculumSemester}
+                    onChange={(e) => setCurriculumSemester(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
+                  >
+                    <option value="">{t('coursesDir.curriculumSemesterNone')}</option>
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                      <option key={n} value={String(n)}>
+                        {t('coursesDir.curriculumSemesterOption', { n })}
+                      </option>
+                    ))}
+                  </Select>
+                  {(() => {
+                    const pickedTerm = selectedTermId ? termsById.get(selectedTermId) : null;
+                    const csNum = curriculumSemester ? Number(curriculumSemester) : null;
+                    if (
+                      csNum &&
+                      pickedTerm &&
+                      isCurriculumSemesterParityMismatch(csNum, pickedTerm.semester)
+                    ) {
+                      const expected =
+                        csNum % 2 === 1
+                          ? t('academicCalendar.semester.ganjil')
+                          : t('academicCalendar.semester.genap');
+                      return (
+                        <p className="mt-1 text-[11px] text-[var(--semantic-warning)]">
+                          {t('coursesDir.curriculumSemesterParityHint', { n: csNum, expected })}
+                        </p>
+                      );
+                    }
+                    return null;
+                  })()}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                     {t('coursesDir.scheduleLabel')}
@@ -1141,7 +1216,8 @@ export const CoursesDirectoryView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="btn-brand min-h-[40px] sm:min-h-[34px] px-5 py-2 rounded-lg text-xs font-semibold"
+                  disabled={!selectedTermId || academicTerms.length === 0}
+                  className="btn-brand min-h-[40px] sm:min-h-[34px] px-5 py-2 rounded-lg text-xs font-semibold disabled:opacity-50"
                 >
                   {t('coursesDir.create')}
                 </button>

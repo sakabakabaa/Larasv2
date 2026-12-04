@@ -6,6 +6,7 @@ import { courseFlags, daysSince, filterAndSortCourses } from '../adminCourses.ts
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const row = (over: Partial<AdminCourseRowDTO>): AdminCourseRowDTO => ({
   id: 'c1', code: 'JR241', title: 'Verstehen A1', semester: 'Ganjil 2026/2027',
+  termId: null, curriculumSemester: null,
   lecturer: { id: 'l1', name: 'Dr. Ana', email: 'ana@example.test' },
   studentCount: 10, sections: [{ id: 's1', name: 'A', studentCount: 10 }], unassignedStudentCount: 0,
   enrollment: { mode: 'closed', closesAt: null, codeSet: false },

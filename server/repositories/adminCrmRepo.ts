@@ -638,6 +638,8 @@ export interface AdminCourseRowDTO {
   code: string;
   title: string;
   semester: string;
+  termId: string | null;
+  curriculumSemester: number | null;
   lecturer: { id: string; name: string; email: string };
   studentCount: number;
   sections: Array<{ id: string; name: string; studentCount: number }>;
@@ -663,6 +665,8 @@ export async function listAdminCourses(): Promise<AdminCourseRowDTO[]> {
         code: courses.code,
         title: courses.title,
         semester: courses.semester,
+        termId: courses.termId,
+        curriculumSemester: courses.curriculumSemester,
         lecturerId: courses.lecturerId,
         lecturerName: users.name,
         lecturerEmail: users.email,
@@ -723,6 +727,8 @@ export async function listAdminCourses(): Promise<AdminCourseRowDTO[]> {
       code: c.code,
       title: c.title,
       semester: c.semester,
+      termId: c.termId ?? null,
+      curriculumSemester: c.curriculumSemester ?? null,
       lecturer: { id: c.lecturerId, name: c.lecturerName, email: c.lecturerEmail },
       studentCount,
       sections,

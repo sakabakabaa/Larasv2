@@ -835,6 +835,7 @@ export interface AcademicTerm {
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
   teachingWeeks: number; // 1..24
+  isCurrent?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -873,6 +874,7 @@ export interface Course {
   instructor: string;
   semester: string;
   termId?: string | null;
+  curriculumSemester?: number | null;
   accentColor: string;
   coverImage: string;
   scheduleLabel: string;
@@ -1080,6 +1082,7 @@ export interface CourseCatalogItem {
   instructor: string;
   semester: string;
   termId: string | null;
+  curriculumSemester?: number | null;
   scheduleLabel: string;
   selfEnrollMode: SelfEnrollMode;
   enrollClosesAt: string | null;

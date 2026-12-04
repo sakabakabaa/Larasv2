@@ -112,6 +112,22 @@ export function getCourseTermOption(
 }
 
 /**
+ * Formats a course's display semester/term label from its linked AcademicTerm when available,
+ * falling back to normalized `course.semester`.
+ */
+export function formatCourseTerm(
+  course: Pick<Course, 'termId' | 'semester'>,
+  terms: ReadonlyMap<string, AcademicTerm> | readonly AcademicTerm[]
+): string {
+  const linked = course.termId
+    ? terms instanceof Map
+      ? terms.get(course.termId) ?? null
+      : (terms as readonly AcademicTerm[]).find((t) => t.id === course.termId) ?? null
+    : null;
+  return normalizeSemesterLabel(linked, course.semester);
+}
+
+/**
  * Returns local calendar date as YYYY-MM-DD for browser callers.
  * Pure functions in this module always take `today` explicitly.
  */

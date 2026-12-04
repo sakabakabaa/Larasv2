@@ -37,6 +37,9 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
           });
         }
         const now = new Date().toISOString();
+        if (input.isCurrent) {
+          store.workspace.academicTerms = terms.map((t) => ({ ...t, isCurrent: false }));
+        }
         const term: AcademicTerm = {
           id: `term-${Date.now().toString(36)}`,
           name: input.name.trim(),
@@ -45,10 +48,11 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
           startDate: input.startDate,
           endDate: input.endDate,
           teachingWeeks: input.teachingWeeks ?? 16,
+          isCurrent: Boolean(input.isCurrent),
           createdAt: now,
           updatedAt: now,
         };
-        store.workspace.academicTerms = [...terms, term].sort((a, b) =>
+        store.workspace.academicTerms = [...(store.workspace.academicTerms ?? []), term].sort((a, b) =>
           a.startDate.localeCompare(b.startDate)
         );
         return { term };
@@ -60,13 +64,59 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
         const terms = store.workspace.academicTerms!;
         const idx = terms.findIndex((t) => t.id === termId);
         if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Academic term not found.' });
+        if (patch.isCurrent === true) {
+          for (let i = 0; i < terms.length; i += 1) {
+            if (i !== idx) terms[i] = { ...terms[i], isCurrent: false };
+          }
+        }
         const next: AcademicTerm = {
           ...terms[idx],
           ...patch,
           updatedAt: new Date().toISOString(),
         };
         terms[idx] = next;
+        store.workspace.courses = store.workspace.courses.map((c) =>
+          c.termId === termId
+            ? {
+                ...c,
+                semester: next.name,
+                courseDetails: { ...(c.courseDetails ?? {}), academicYear: next.academicYear },
+              }
+            : c
+        );
         return { term: next };
+      });
+    },
+    setCurrentTerm(termId, requestId) {
+      return store.runMutation('academicCalendar.setCurrentTerm', requestId, () => {
+        ensureArrays();
+        const terms = store.workspace.academicTerms!;
+        const idx = terms.findIndex((t) => t.id === termId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Academic term not found.' });
+        store.workspace.academicTerms = terms.map((t) => ({
+          ...t,
+          isCurrent: t.id === termId,
+        }));
+        return { term: store.workspace.academicTerms[idx] };
+      });
+    },
+    closeTerm(termId, options, requestId) {
+      return store.runMutation('academicCalendar.closeTerm', requestId, () => {
+        ensureArrays();
+        const term = (store.workspace.academicTerms ?? []).find((t) => t.id === termId);
+        if (!term) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Academic term not found.' });
+        let archivedCount = 0;
+        const now = new Date().toISOString();
+        if (options.archiveCourses) {
+          store.workspace.courses = store.workspace.courses.map((c) => {
+            if (c.termId === termId && !c.archivedAt) {
+              archivedCount += 1;
+              return { ...c, archivedAt: now };
+            }
+            return c;
+          });
+        }
+        return { term, closedEnrollmentCount: 0, archivedCount };
       });
     },
     deleteTerm(termId, requestId) {

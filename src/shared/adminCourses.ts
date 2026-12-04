@@ -32,11 +32,25 @@ export function daysSince(iso: string | null, now: number = Date.now()): number 
 
 export function filterAndSortCourses(
   rows: ReadonlyArray<AdminCourseRowDTO>,
-  options: { query: string; filter: AdminCourseFilter; sort: AdminCourseSort; now?: number }
+  options: {
+    query: string;
+    filter: AdminCourseFilter;
+    sort: AdminCourseSort;
+    termId?: string;
+    now?: number;
+  }
 ): AdminCourseRowDTO[] {
   const now = options.now ?? Date.now();
   const q = options.query.trim().toLowerCase();
+  const termFilter = options.termId && options.termId !== 'all' ? options.termId : null;
   const out = rows.filter((c) => {
+    if (termFilter) {
+      if (termFilter === 'unlinked') {
+        if (c.termId) return false;
+      } else if (c.termId !== termFilter) {
+        return false;
+      }
+    }
     if (q) {
       const haystack = [c.code, c.title, c.lecturer.name, c.lecturer.email, c.semester, ...c.sections.map((s) => s.name)]
         .join(' ')

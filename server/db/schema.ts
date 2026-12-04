@@ -236,10 +236,14 @@ export const academicTerms = pgTable(
     startDate: text('start_date').notNull(),
     endDate: text('end_date').notNull(),
     teachingWeeks: integer('teaching_weeks').notNull().default(16),
+    isCurrent: boolean('is_current').notNull().default(false),
     ...timestamps,
   },
   (table) => [
     uniqueIndex('academic_terms_year_semester_uq').on(table.academicYear, table.semester),
+    uniqueIndex('academic_terms_single_current_uq')
+      .on(table.isCurrent)
+      .where(sql`${table.isCurrent} = true`),
     check('academic_terms_semester_check', sql`${table.semester} IN ('ganjil', 'genap')`),
     check(
       'academic_terms_weeks_check',
@@ -293,6 +297,7 @@ export const courses = pgTable(
     title: text('title').notNull(),
     instructor: text('instructor').notNull(),
     semester: text('semester').notNull(),
+    curriculumSemester: integer('curriculum_semester'),
     accentColor: text('accent_color').notNull().default('#3730A3'),
     coverImage: text('cover_image').notNull(),
     coverImageStoragePath: text('cover_image_storage_path'),
@@ -319,6 +324,10 @@ export const courses = pgTable(
     index('courses_lecturer_id_idx').on(table.lecturerId),
     index('courses_term_id_idx').on(table.termId),
     check('courses_empty_cell_mode_check', sql`${table.emptyCellMode} IN ('skip', 'zero')`),
+    check(
+      'courses_curriculum_semester_check',
+      sql`${table.curriculumSemester} IS NULL OR (${table.curriculumSemester} >= 1 AND ${table.curriculumSemester} <= 8)`
+    ),
   ]
 );
 

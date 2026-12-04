@@ -23,6 +23,7 @@ function mapTermRow(row: typeof academicTerms.$inferSelect): AcademicTerm {
     startDate: row.startDate,
     endDate: row.endDate,
     teachingWeeks: row.teachingWeeks,
+    isCurrent: Boolean(row.isCurrent),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -46,6 +47,13 @@ function mapEventRow(row: typeof academicCalendarEvents.$inferSelect): AcademicC
   };
 }
 
+function formatTermDisplayLabel(term: Pick<AcademicTerm, 'name' | 'semester' | 'academicYear'>): string {
+  const trimmed = term.name.trim();
+  if (trimmed) return trimmed;
+  const sem = term.semester === 'genap' ? 'Genap' : 'Ganjil';
+  return `${sem} ${term.academicYear.trim()}`.trim();
+}
+
 export async function listAcademicTerms(): Promise<AcademicTerm[]> {
   const db = getDb();
   const rows = await db
@@ -61,6 +69,16 @@ export async function findAcademicTermById(termId: string): Promise<AcademicTerm
     .select()
     .from(academicTerms)
     .where(eq(academicTerms.id, termId))
+    .limit(1);
+  return row ? mapTermRow(row) : null;
+}
+
+export async function findCurrentAcademicTerm(): Promise<AcademicTerm | null> {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(academicTerms)
+    .where(eq(academicTerms.isCurrent, true))
     .limit(1);
   return row ? mapTermRow(row) : null;
 }
@@ -91,24 +109,35 @@ export async function createAcademicTerm(params: {
   startDate: string;
   endDate: string;
   teachingWeeks: number;
+  isCurrent?: boolean;
 }): Promise<AcademicTerm> {
   const db = getDb();
   const now = new Date();
   const id = `term-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const [row] = await db
-    .insert(academicTerms)
-    .values({
-      id,
-      name: params.name,
-      academicYear: params.academicYear,
-      semester: params.semester,
-      startDate: params.startDate,
-      endDate: params.endDate,
-      teachingWeeks: params.teachingWeeks,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
+  const row = await db.transaction(async (tx) => {
+    if (params.isCurrent) {
+      await tx
+        .update(academicTerms)
+        .set({ isCurrent: false, updatedAt: now })
+        .where(eq(academicTerms.isCurrent, true));
+    }
+    const [inserted] = await tx
+      .insert(academicTerms)
+      .values({
+        id,
+        name: params.name,
+        academicYear: params.academicYear,
+        semester: params.semester,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        teachingWeeks: params.teachingWeeks,
+        isCurrent: Boolean(params.isCurrent),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    return inserted;
+  });
   return mapTermRow(row);
 }
 
@@ -121,23 +150,121 @@ export async function updateAcademicTerm(
     startDate?: string;
     endDate?: string;
     teachingWeeks?: number;
+    isCurrent?: boolean;
   }
 ): Promise<AcademicTerm | null> {
   const db = getDb();
-  const [row] = await db
-    .update(academicTerms)
-    .set({
-      ...(patch.name !== undefined ? { name: patch.name } : {}),
-      ...(patch.academicYear !== undefined ? { academicYear: patch.academicYear } : {}),
-      ...(patch.semester !== undefined ? { semester: patch.semester } : {}),
-      ...(patch.startDate !== undefined ? { startDate: patch.startDate } : {}),
-      ...(patch.endDate !== undefined ? { endDate: patch.endDate } : {}),
-      ...(patch.teachingWeeks !== undefined ? { teachingWeeks: patch.teachingWeeks } : {}),
-      updatedAt: new Date(),
-    })
-    .where(eq(academicTerms.id, termId))
-    .returning();
+  const now = new Date();
+  const row = await db.transaction(async (tx) => {
+    if (patch.isCurrent === true) {
+      await tx
+        .update(academicTerms)
+        .set({ isCurrent: false, updatedAt: now })
+        .where(and(eq(academicTerms.isCurrent, true), ne(academicTerms.id, termId)));
+    }
+    const [updated] = await tx
+      .update(academicTerms)
+      .set({
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.academicYear !== undefined ? { academicYear: patch.academicYear } : {}),
+        ...(patch.semester !== undefined ? { semester: patch.semester } : {}),
+        ...(patch.startDate !== undefined ? { startDate: patch.startDate } : {}),
+        ...(patch.endDate !== undefined ? { endDate: patch.endDate } : {}),
+        ...(patch.teachingWeeks !== undefined ? { teachingWeeks: patch.teachingWeeks } : {}),
+        ...(patch.isCurrent !== undefined ? { isCurrent: patch.isCurrent } : {}),
+        updatedAt: now,
+      })
+      .where(eq(academicTerms.id, termId))
+      .returning();
+
+    if (!updated) return null;
+
+    // Keep linked courses' cached semester label and RPS academicYear synchronized
+    if (
+      patch.name !== undefined ||
+      patch.academicYear !== undefined ||
+      patch.semester !== undefined
+    ) {
+      const displayLabel = formatTermDisplayLabel({
+        name: updated.name,
+        semester: updated.semester as AcademicSemester,
+        academicYear: updated.academicYear,
+      });
+      const linkedCourses = await tx
+        .select({ id: courses.id, courseDetails: courses.courseDetails })
+        .from(courses)
+        .where(eq(courses.termId, termId));
+
+      for (const c of linkedCourses) {
+        const prevDetails =
+          c.courseDetails && typeof c.courseDetails === 'object' && !Array.isArray(c.courseDetails)
+            ? (c.courseDetails as Record<string, unknown>)
+            : {};
+        await tx
+          .update(courses)
+          .set({
+            semester: displayLabel,
+            courseDetails: { ...prevDetails, academicYear: updated.academicYear },
+            updatedAt: now,
+          })
+          .where(eq(courses.id, c.id));
+      }
+    }
+
+    return updated;
+  });
   return row ? mapTermRow(row) : null;
+}
+
+export async function setCurrentAcademicTerm(termId: string): Promise<AcademicTerm | null> {
+  return updateAcademicTerm(termId, { isCurrent: true });
+}
+
+export async function closeAcademicTerm(
+  termId: string,
+  options: { closeSelfEnrollment: boolean; archiveCourses: boolean }
+): Promise<{
+  term: AcademicTerm;
+  closedEnrollmentCount: number;
+  archivedCount: number;
+} | null> {
+  const db = getDb();
+  const now = new Date();
+  return db.transaction(async (tx) => {
+    const [termRow] = await tx
+      .select()
+      .from(academicTerms)
+      .where(eq(academicTerms.id, termId))
+      .limit(1);
+    if (!termRow) return null;
+
+    let closedEnrollmentCount = 0;
+    let archivedCount = 0;
+
+    if (options.closeSelfEnrollment) {
+      const closedRows = await tx
+        .update(courses)
+        .set({ selfEnrollMode: 'closed', updatedAt: now })
+        .where(and(eq(courses.termId, termId), ne(courses.selfEnrollMode, 'closed')))
+        .returning({ id: courses.id });
+      closedEnrollmentCount = closedRows.length;
+    }
+
+    if (options.archiveCourses) {
+      const archivedRows = await tx
+        .update(courses)
+        .set({ archivedAt: now, updatedAt: now })
+        .where(and(eq(courses.termId, termId), isNull(courses.archivedAt)))
+        .returning({ id: courses.id });
+      archivedCount = archivedRows.length;
+    }
+
+    return {
+      term: mapTermRow(termRow),
+      closedEnrollmentCount,
+      archivedCount,
+    };
+  });
 }
 
 export async function countCoursesReferencingTerm(termId: string): Promise<number> {

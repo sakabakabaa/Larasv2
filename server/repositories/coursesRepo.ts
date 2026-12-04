@@ -119,6 +119,7 @@ export function mapCourseRow(row: typeof courses.$inferSelect, enrolledCount: nu
     instructor: row.instructor,
     semester: row.semester,
     termId: row.termId ?? null,
+    curriculumSemester: row.curriculumSemester ?? null,
     accentColor: row.accentColor,
     coverImage: row.coverImage,
     scheduleLabel: row.scheduleLabel,
@@ -145,6 +146,9 @@ export async function createCourseRecord(params: {
   code: string;
   title: string;
   semester: string;
+  termId?: string | null;
+  academicYear?: string;
+  curriculumSemester?: number | null;
   scheduleLabel?: string;
   room?: string;
   accentColor?: string;
@@ -161,10 +165,13 @@ export async function createCourseRecord(params: {
     .values({
       id,
       lecturerId: params.lecturerId,
+      termId: params.termId ?? null,
       code: params.code.trim().toUpperCase(),
       title: params.title.trim(),
       instructor: params.instructorName,
-      semester: params.semester.trim() || 'Ganjil 2026/2027',
+      semester: params.semester.trim(),
+      curriculumSemester: params.curriculumSemester ?? null,
+      ...(params.academicYear ? { courseDetails: { academicYear: params.academicYear } } : {}),
       accentColor: accent,
       coverImage:
         params.coverImage || '/src/assets/images/course_data_science_1795599364191.jpg',
@@ -275,20 +282,28 @@ export async function updateCourseAssessmentComponents(
 export async function updateCourseTerm(
   courseId: string,
   termId: string | null,
-  academicYear?: string
+  options?: {
+    academicYear?: string;
+    semesterLabel?: string;
+    curriculumSemester?: number | null;
+  }
 ): Promise<Course | null> {
   const db = getDb();
   const existing = await findCourseRowById(courseId);
   if (!existing) return null;
   const nextDetails =
-    academicYear !== undefined
-      ? mergeCourseDetails(existing.courseDetails, { academicYear })
+    options?.academicYear !== undefined
+      ? mergeCourseDetails(existing.courseDetails, { academicYear: options.academicYear })
       : existing.courseDetails;
   const [row] = await db
     .update(courses)
     .set({
       termId,
-      ...(academicYear !== undefined ? { courseDetails: nextDetails } : {}),
+      ...(options?.semesterLabel !== undefined ? { semester: options.semesterLabel } : {}),
+      ...(options?.academicYear !== undefined ? { courseDetails: nextDetails } : {}),
+      ...(options?.curriculumSemester !== undefined
+        ? { curriculumSemester: options.curriculumSemester }
+        : {}),
       updatedAt: new Date(),
     })
     .where(eq(courses.id, courseId))

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
+  academicTerms,
   attendanceRecords,
   attendanceSessions,
   courses,
@@ -9,6 +10,11 @@ import {
   enrollments,
   submissions,
 } from '../db/schema.ts';
+import { isValidIsoDate } from '../../src/shared/calendarLayout.ts';
+
+function todayIsoUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 import type {
   CourseCatalogItem,
   CourseEnrollmentSettings,
@@ -38,7 +44,26 @@ export async function listCourseCatalogForStudent(
     ? and(ne(courses.selfEnrollMode, 'closed'), isNull(courses.archivedAt), eq(courses.termId, termId))
     : and(ne(courses.selfEnrollMode, 'closed'), isNull(courses.archivedAt));
 
-  const openCourses = await db.select().from(courses).where(whereClause);
+  const rawCourses = await db.select().from(courses).where(whereClause);
+  if (rawCourses.length === 0) return [];
+
+  const linkedTermIds = Array.from(
+    new Set(rawCourses.map((c) => c.termId).filter((id): id is string => Boolean(id)))
+  );
+  const termRows =
+    linkedTermIds.length > 0
+      ? await db.select().from(academicTerms).where(inArray(academicTerms.id, linkedTermIds))
+      : [];
+  const termById = new Map(termRows.map((t) => [t.id, t]));
+  const today = todayIsoUtc();
+
+  // Hide courses whose linked academic term has already ended
+  const openCourses = rawCourses.filter((c) => {
+    if (!c.termId) return true;
+    const term = termById.get(c.termId);
+    if (!term || !isValidIsoDate(term.endDate)) return true;
+    return term.endDate >= today;
+  });
   if (openCourses.length === 0) return [];
 
   const courseIds = openCourses.map((c) => c.id);
@@ -67,6 +92,7 @@ export async function listCourseCatalogForStudent(
   }
 
   return openCourses.map((c) => {
+    const linkedTerm = c.termId ? termById.get(c.termId) ?? null : null;
     const cSections = sectionRows
       .filter((s) => s.courseId === c.id)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
@@ -90,8 +116,9 @@ export async function listCourseCatalogForStudent(
       code: c.code,
       title: c.title,
       instructor: c.instructor,
-      semester: c.semester,
+      semester: linkedTerm?.name?.trim() || c.semester,
       termId: c.termId ?? null,
+      curriculumSemester: c.curriculumSemester ?? null,
       scheduleLabel: c.scheduleLabel,
       selfEnrollMode: VALID_MODES.has(c.selfEnrollMode as SelfEnrollMode)
         ? (c.selfEnrollMode as SelfEnrollMode)
@@ -133,6 +160,21 @@ export async function selfEnrollStudentInCourse(params: {
         code: 'course_archived',
         error: 'This course has been archived and is closed for self-enrollment.',
       };
+    }
+    if (course.termId) {
+      const [linkedTerm] = await tx
+        .select({ endDate: academicTerms.endDate })
+        .from(academicTerms)
+        .where(eq(academicTerms.id, course.termId))
+        .limit(1);
+      if (linkedTerm && isValidIsoDate(linkedTerm.endDate) && linkedTerm.endDate < todayIsoUtc()) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'term_ended',
+          error: 'The academic term for this course has ended and self-enrollment is closed.',
+        };
+      }
     }
     if (course.selfEnrollMode === 'closed') {
       return {

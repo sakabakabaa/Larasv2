@@ -1,38 +1,59 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, KeyRound, LockOpen, Users } from 'lucide-react';
 import { generateRequestId, getApi } from '../../data/api';
 import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
+import { resolveCurrentTerm } from '../../shared/academicSchedule';
+import { todayIsoLocal } from '../../shared/courseOverview';
 import type { CourseCatalogItem } from '../../types/lms';
 import { Select } from '../ui/controls';
 import { LoadingSkeleton } from '../states';
 
 export const CourseCatalogPanel: React.FC = () => {
-  const { refreshWorkspace, pushToast } = useLMS();
+  const { academicTerms, refreshWorkspace, pushToast } = useLMS();
   const { t } = useI18n();
+  const today = useMemo(() => todayIsoLocal(), []);
+  const currentTerm = useMemo(
+    () => resolveCurrentTerm(academicTerms, today),
+    [academicTerms, today]
+  );
+  const [selectedTermId, setSelectedTermId] = useState<string>(() => currentTerm?.id ?? 'all');
+  const [termInitialized, setTermInitialized] = useState(false);
   const [courses, setCourses] = useState<CourseCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSection, setSelectedSection] = useState<Record<string, string>>({});
   const [enrollCodes, setEnrollCodes] = useState<Record<string, string>>({});
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
 
-  const loadCatalog = async () => {
-    setLoading(true);
-    try {
-      const res = await getApi().courses.listCatalog();
-      if (res.ok) {
-        setCourses(res.data.courses);
-      } else {
-        pushToast(res.error.message, 'error');
-      }
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!termInitialized && currentTerm) {
+      setSelectedTermId(currentTerm.id);
+      setTermInitialized(true);
     }
-  };
+  }, [termInitialized, currentTerm]);
+
+  const loadCatalog = useCallback(
+    async (termIdFilter: string) => {
+      setLoading(true);
+      try {
+        const res = await getApi().courses.listCatalog(
+          termIdFilter && termIdFilter !== 'all' ? termIdFilter : null
+        );
+        if (res.ok) {
+          setCourses(res.data.courses);
+        } else {
+          pushToast(res.error.message, 'error');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [pushToast]
+  );
 
   useEffect(() => {
-    void loadCatalog();
-  }, []);
+    void loadCatalog(selectedTermId);
+  }, [selectedTermId, loadCatalog]);
 
   const handleEnroll = async (course: CourseCatalogItem) => {
     setEnrollingId(course.id);
@@ -69,7 +90,7 @@ export const CourseCatalogPanel: React.FC = () => {
       } else {
         pushToast(t('selfEnroll.enrolledToast'), 'success');
       }
-      await Promise.all([refreshWorkspace(), loadCatalog()]);
+      await Promise.all([refreshWorkspace(), loadCatalog(selectedTermId)]);
     } finally {
       setEnrollingId(null);
     }
@@ -77,7 +98,7 @@ export const CourseCatalogPanel: React.FC = () => {
 
   return (
     <section className="bento-card p-5 space-y-4">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold text-[var(--text-ink)] flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
@@ -87,6 +108,22 @@ export const CourseCatalogPanel: React.FC = () => {
             {t('selfEnroll.catalogSubtitle')}
           </p>
         </div>
+        {academicTerms.length > 0 && (
+          <Select
+            aria-label={t('adminCourses.filterTermLabel')}
+            value={selectedTermId}
+            onChange={(e) => setSelectedTermId(e.target.value)}
+            className="h-9 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--text-ink)]"
+          >
+            <option value="all">{t('selfEnroll.termFilterAll')}</option>
+            {academicTerms.map((term) => (
+              <option key={term.id} value={term.id}>
+                {term.name}
+                {term.isCurrent ? ` (${t('academicCalendar.term.currentBadge')})` : ''}
+              </option>
+            ))}
+          </Select>
+        )}
       </div>
 
       {loading ? (
@@ -107,9 +144,16 @@ export const CourseCatalogPanel: React.FC = () => {
               >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono-tabular font-semibold text-[var(--brand-text)]">
-                      {course.code}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[11px] font-mono-tabular font-semibold text-[var(--brand-text)]">
+                        {course.code}
+                      </span>
+                      {course.curriculumSemester ? (
+                        <span className="inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
+                          {t('selfEnroll.semesterBadge', { n: course.curriculumSemester })}
+                        </span>
+                      ) : null}
+                    </div>
                     {course.alreadyEnrolled ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]">
                         <CheckCircle2 className="w-3 h-3" aria-hidden="true" />

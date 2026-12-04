@@ -70,7 +70,7 @@ export const RpsEditorView: React.FC<RpsEditorViewProps> = ({ courseId }) => {
 };
 
 const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
-  const { academicTerms, academicCalendarEvents, setCourseTerm } = useLMS();
+  const { academicTerms, academicCalendarEvents, setCourseTerm, setCourseCurriculumSemester } = useLMS();
   const { t } = useI18n();
   const { plan, status, update, flush } = useRpsDraft(course);
   const [tab, setTab] = useState<RpsTab>('plan');
@@ -125,6 +125,15 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
           patchDetails({ academicYear: nextTerm.academicYear });
         }
       }
+    } finally {
+      setSavingTerm(false);
+    }
+  };
+
+  const handleChangeCurriculumSemester = async (nextSemester: number | null) => {
+    setSavingTerm(true);
+    try {
+      await setCourseCurriculumSemester(course.id, nextSemester);
     } finally {
       setSavingTerm(false);
     }
@@ -272,6 +281,8 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
                   selectedTermId={course.termId ?? null}
                   savingTerm={savingTerm}
                   onChangeTerm={handleChangeTerm}
+                  curriculumSemester={course.curriculumSemester ?? null}
+                  onChangeCurriculumSemester={handleChangeCurriculumSemester}
                 />
               ) : (
                 <RpsChecksPanel issues={issues} coverage={coverage} onGo={goToIssue} />

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   Calendar,
   CalendarDays,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   Plus,
   Search,
   ShieldAlert,
+  Star,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ import {
   ACADEMIC_EXAM_KINDS,
   ACADEMIC_SEMESTERS,
   defaultBlocksTeachingForCategory,
+  validateAcademicYearFormat,
   type V1CalendarJsonPayload,
 } from '../../shared/academicSchedule';
 import { EmptyState, ForbiddenState, LogoLoader } from '../states';
@@ -67,6 +70,7 @@ interface TermFormState {
   startDate: string;
   endDate: string;
   teachingWeeks: string;
+  isCurrent: boolean;
 }
 
 interface EventFormState {
@@ -91,6 +95,7 @@ const EMPTY_TERM_FORM: TermFormState = {
   startDate: '',
   endDate: '',
   teachingWeeks: '16',
+  isCurrent: false,
 };
 
 const EMPTY_EVENT_FORM: EventFormState = {
@@ -121,6 +126,8 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     academicCalendarEvents,
     createAcademicTerm,
     updateAcademicTerm,
+    setCurrentAcademicTerm,
+    closeAcademicTerm,
     deleteAcademicTerm,
     createAcademicCalendarEvent,
     updateAcademicCalendarEvent,
@@ -133,6 +140,12 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
   const { t } = useI18n();
 
   const [tab, setTab] = useState<'terms' | 'events'>(initialTab);
+  const [settingCurrentId, setSettingCurrentId] = useState<string | null>(null);
+  const [closeTermTarget, setCloseTermTarget] = useState<AcademicTerm | null>(null);
+  const [closeSelfEnrollOpt, setCloseSelfEnrollOpt] = useState(true);
+  const [archiveCoursesOpt, setArchiveCoursesOpt] = useState(false);
+  const [closeTermBusy, setCloseTermBusy] = useState(false);
+  const [closeTermError, setCloseTermError] = useState<string | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
@@ -232,9 +245,48 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
       startDate: term.startDate,
       endDate: term.endDate,
       teachingWeeks: String(term.teachingWeeks),
+      isCurrent: Boolean(term.isCurrent),
     });
     setTermError(null);
     setTermModalOpen(true);
+  };
+
+  const handleSetCurrentTerm = async (term: AcademicTerm) => {
+    setSettingCurrentId(term.id);
+    try {
+      const res = await setCurrentAcademicTerm(term.id);
+      if (!res.ok) {
+        pushToast(res.error.message, 'error');
+      }
+    } finally {
+      setSettingCurrentId(null);
+    }
+  };
+
+  const openCloseTerm = (term: AcademicTerm) => {
+    setCloseTermTarget(term);
+    setCloseSelfEnrollOpt(true);
+    setArchiveCoursesOpt(false);
+    setCloseTermError(null);
+  };
+
+  const handleConfirmCloseTerm = async () => {
+    if (!closeTermTarget) return;
+    setCloseTermBusy(true);
+    setCloseTermError(null);
+    try {
+      const res = await closeAcademicTerm(closeTermTarget.id, {
+        closeSelfEnrollment: closeSelfEnrollOpt,
+        archiveCourses: archiveCoursesOpt,
+      });
+      if (!res.ok) {
+        setCloseTermError(res.error.message);
+        return;
+      }
+      setCloseTermTarget(null);
+    } finally {
+      setCloseTermBusy(false);
+    }
   };
 
   const handleSaveTerm = async (e: React.FormEvent) => {
@@ -243,6 +295,11 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     const weeks = Number.parseInt(termForm.teachingWeeks, 10);
     if (!termForm.name.trim() || !termForm.academicYear.trim() || !termForm.startDate || !termForm.endDate) {
       setTermError(t('academicCalendar.validation.requiredFields'));
+      return;
+    }
+    const yearCheck = validateAcademicYearFormat(termForm.academicYear);
+    if (!yearCheck.ok) {
+      setTermError(yearCheck.error);
       return;
     }
     if (termForm.endDate < termForm.startDate) {
@@ -258,11 +315,12 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     try {
       const payload = {
         name: termForm.name.trim(),
-        academicYear: termForm.academicYear.trim(),
+        academicYear: yearCheck.value,
         semester: termForm.semester,
         startDate: termForm.startDate,
         endDate: termForm.endDate,
         teachingWeeks: weeks,
+        isCurrent: termForm.isCurrent,
       };
       const res = termForm.id
         ? await updateAcademicTerm(termForm.id, payload)
@@ -595,7 +653,15 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
                   {academicTerms.map((term) => (
                     <tr key={term.id} className="hover:bg-[var(--bg-surface-2)]/40 transition-colors">
                       <td className="py-3 px-4 font-semibold text-[var(--text-ink)]">
-                        {term.name}
+                        <div className="flex items-center gap-2">
+                          <span>{term.name}</span>
+                          {term.isCurrent && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]">
+                              <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                              {t('academicCalendar.term.currentBadge')}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono-tabular text-[var(--text-ink-2)]">
                         {term.academicYear}
@@ -613,6 +679,27 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {!term.isCurrent && (
+                            <button
+                              type="button"
+                              disabled={settingCurrentId === term.id}
+                              onClick={() => void handleSetCurrentTerm(term)}
+                              title={t('academicCalendar.term.setCurrent')}
+                              aria-label={t('academicCalendar.term.setCurrent')}
+                              className="p-1.5 rounded-lg text-[var(--text-ink-2)] hover:text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] transition-colors disabled:opacity-50"
+                            >
+                              <Star className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openCloseTerm(term)}
+                            title={t('academicCalendar.term.closeAction')}
+                            aria-label={t('academicCalendar.term.closeAction')}
+                            className="p-1.5 rounded-lg text-[var(--text-ink-2)] hover:text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] transition-colors"
+                          >
+                            <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditTerm(term)}
@@ -858,6 +945,9 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
                 placeholder="2026/2027"
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
               />
+              <p className="mt-1 text-[11px] text-[var(--text-ink-3)]">
+                {t('academicCalendar.term.academicYearHint')}
+              </p>
             </div>
 
             <div>
@@ -917,6 +1007,18 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-ink-2)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={termForm.isCurrent}
+                  onChange={(e) => setTermForm((p) => ({ ...p, isCurrent: e.target.checked }))}
+                  className="rounded border-[var(--border-subtle)]"
+                />
+                <span>{t('academicCalendar.term.isCurrentCheckbox')}</span>
+              </label>
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">
@@ -937,6 +1039,67 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
             </button>
           </div>
         </form>
+      </AnimatedModal>
+
+      {/* CLOSE TERM MODAL */}
+      <AnimatedModal
+        open={Boolean(closeTermTarget)}
+        onBackdropClick={() => !closeTermBusy && setCloseTermTarget(null)}
+        ariaLabelledBy="close-term-title"
+        panelClassName="bento-card w-full max-w-md p-5 bg-[var(--bg-surface)] space-y-4"
+      >
+        <h2 id="close-term-title" className="text-base font-bold text-[var(--text-ink)]">
+          {t('academicCalendar.modal.closeTermTitle')}
+        </h2>
+        <p className="text-xs text-[var(--text-ink-2)]">
+          {t('academicCalendar.modal.closeTermDesc', { name: closeTermTarget?.name ?? '' })}
+        </p>
+        {closeTermError && (
+          <p
+            role="alert"
+            className="text-xs font-medium text-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] px-3 py-2 rounded-xl"
+          >
+            {closeTermError}
+          </p>
+        )}
+        <div className="space-y-2.5">
+          <label className="flex items-start gap-2.5 text-xs text-[var(--text-ink)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={closeSelfEnrollOpt}
+              onChange={(e) => setCloseSelfEnrollOpt(e.target.checked)}
+              className="mt-0.5 rounded border-[var(--border-subtle)]"
+            />
+            <span>{t('academicCalendar.modal.closeSelfEnroll')}</span>
+          </label>
+          <label className="flex items-start gap-2.5 text-xs text-[var(--text-ink)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={archiveCoursesOpt}
+              onChange={(e) => setArchiveCoursesOpt(e.target.checked)}
+              className="mt-0.5 rounded border-[var(--border-subtle)]"
+            />
+            <span>{t('academicCalendar.modal.archiveCourses')}</span>
+          </label>
+        </div>
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={closeTermBusy}
+            onClick={() => setCloseTermTarget(null)}
+            className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={closeTermBusy || (!closeSelfEnrollOpt && !archiveCoursesOpt)}
+            onClick={() => void handleConfirmCloseTerm()}
+            className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+          >
+            {closeTermBusy ? t('common.saving') : t('academicCalendar.modal.closeConfirm')}
+          </button>
+        </div>
       </AnimatedModal>
 
       {/* DELETE TERM CONFIRM */}

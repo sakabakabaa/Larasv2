@@ -35,6 +35,31 @@ export function createRealAcademicCalendarApi(): AcademicCalendarApi {
         return res;
       });
     },
+    setCurrentTerm(termId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ term: AcademicTerm }>(
+          `/api/academic-calendar/terms/${encodeURIComponent(termId)}/set-current`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    closeTerm(termId, options, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          term: AcademicTerm;
+          closedEnrollmentCount: number;
+          archivedCount: number;
+        }>(`/api/academic-calendar/terms/${encodeURIComponent(termId)}/close`, {
+          method: 'POST',
+          body: options,
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     deleteTerm(termId, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<{ deleted: boolean; termId: string }>(

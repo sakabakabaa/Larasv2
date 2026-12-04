@@ -145,6 +145,8 @@ import {
   ACADEMIC_SEMESTERS,
   defaultBlocksTeachingForCategory,
   exportAcademicEventsToV1Json,
+  isValidCurriculumSemester,
+  validateAcademicYearFormat,
 } from './src/shared/academicSchedule.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
@@ -1940,10 +1942,20 @@ app.patch('/api/courses/:courseId/enrollment-settings', requireAuth, requireDose
 app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const lecturer = req.authUser!;
-    const { code, title, semester, scheduleLabel, room, accentColor, coverImage } = req.body as {
+    const {
+      code,
+      title,
+      termId: rawTermId,
+      curriculumSemester: rawCurriculumSemester,
+      scheduleLabel,
+      room,
+      accentColor,
+      coverImage,
+    } = req.body as {
       code?: string;
       title?: string;
-      semester?: string;
+      termId?: unknown;
+      curriculumSemester?: unknown;
       scheduleLabel?: string;
       room?: string;
       accentColor?: string;
@@ -1953,12 +1965,37 @@ app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, r
       return res.status(400).json({ error: 'Course code and title are required.' });
     }
 
+    const termId = typeof rawTermId === 'string' ? rawTermId.trim() : '';
+    if (!termId) {
+      return res.status(400).json({ error: 'Academic term (termId) is required.' });
+    }
+    const linkedTerm = await academicCalendarRepo.findAcademicTermById(termId);
+    if (!linkedTerm) {
+      return res.status(404).json({ error: 'Selected academic term was not found.' });
+    }
+
+    let curriculumSemester: number | null = null;
+    if (rawCurriculumSemester !== undefined && rawCurriculumSemester !== null && rawCurriculumSemester !== '') {
+      const parsed = typeof rawCurriculumSemester === 'number' ? rawCurriculumSemester : Number(rawCurriculumSemester);
+      if (!isValidCurriculumSemester(parsed)) {
+        return res.status(400).json({ error: 'curriculumSemester must be an integer between 1 and 8.' });
+      }
+      curriculumSemester = parsed;
+    }
+
+    const semesterLabel =
+      linkedTerm.name.trim() ||
+      `${linkedTerm.semester === 'genap' ? 'Genap' : 'Ganjil'} ${linkedTerm.academicYear}`;
+
     const course = await coursesRepo.createCourseRecord({
       lecturerId: lecturer.id,
       instructorName: lecturer.name,
       code,
       title,
-      semester: semester || 'Ganjil 2026/2027',
+      semester: semesterLabel,
+      termId: linkedTerm.id,
+      academicYear: linkedTerm.academicYear,
+      curriculumSemester,
       scheduleLabel,
       room,
       accentColor,
@@ -2449,25 +2486,55 @@ app.patch('/api/courses/:courseId/term', requireAuth, requireDosen, async (req: 
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    const rawTermId = (req.body as { termId?: unknown }).termId;
-    let termId: string | null = null;
-    if (rawTermId !== null && rawTermId !== undefined && rawTermId !== '') {
-      if (typeof rawTermId !== 'string' || rawTermId.trim().length > 100) {
+    const body = req.body as { termId?: unknown; curriculumSemester?: unknown };
+    const existingCourse = await coursesRepo.findCourseRowById(courseId);
+    if (!existingCourse) return res.status(404).json({ error: 'Course not found.' });
+
+    let nextTermId: string | null = existingCourse.termId ?? null;
+    let termAcademicYear: string | undefined;
+    let semesterLabel: string | undefined;
+
+    if ('termId' in body) {
+      const rawTermId = body.termId;
+      if (rawTermId === null || rawTermId === undefined || rawTermId === '') {
+        nextTermId = null;
+      } else if (typeof rawTermId === 'string' && rawTermId.trim().length <= 100) {
+        nextTermId = rawTermId.trim();
+      } else {
         return res.status(400).json({ error: 'termId must be a valid string or null.' });
       }
-      termId = rawTermId.trim();
-    }
 
-    let termAcademicYear: string | undefined;
-    if (termId) {
-      const term = await academicCalendarRepo.findAcademicTermById(termId);
-      if (!term) {
-        return res.status(404).json({ error: 'Academic term not found.' });
+      if (nextTermId) {
+        const term = await academicCalendarRepo.findAcademicTermById(nextTermId);
+        if (!term) {
+          return res.status(404).json({ error: 'Academic term not found.' });
+        }
+        termAcademicYear = term.academicYear;
+        semesterLabel =
+          term.name.trim() ||
+          `${term.semester === 'genap' ? 'Genap' : 'Ganjil'} ${term.academicYear}`;
       }
-      termAcademicYear = term.academicYear;
     }
 
-    const updated = await coursesRepo.updateCourseTerm(courseId, termId, termAcademicYear);
+    let curriculumSemester: number | null | undefined;
+    if ('curriculumSemester' in body) {
+      const rawCs = body.curriculumSemester;
+      if (rawCs === null || rawCs === undefined || rawCs === '') {
+        curriculumSemester = null;
+      } else {
+        const parsed = typeof rawCs === 'number' ? rawCs : Number(rawCs);
+        if (!isValidCurriculumSemester(parsed)) {
+          return res.status(400).json({ error: 'curriculumSemester must be an integer between 1 and 8.' });
+        }
+        curriculumSemester = parsed;
+      }
+    }
+
+    const updated = await coursesRepo.updateCourseTerm(courseId, nextTermId, {
+      ...(termAcademicYear !== undefined ? { academicYear: termAcademicYear } : {}),
+      ...(semesterLabel !== undefined ? { semesterLabel } : {}),
+      ...(curriculumSemester !== undefined ? { curriculumSemester } : {}),
+    });
     if (!updated) return res.status(404).json({ error: 'Course not found.' });
     res.json({ course: updated });
   } catch (err) {
@@ -10912,13 +10979,24 @@ app.patch('/api/ai/routing', requireAuth, requireAdmin, async (req: AuthedReques
 
 app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { message, toolAction, courseId, history, agentMode, activeContext } = req.body as {
+  const {
+    message,
+    toolAction,
+    courseId,
+    history,
+    agentMode,
+    activeContext,
+    pinnedFileIds,
+    pinnedRpsWeeks,
+  } = req.body as {
     message?: string;
     toolAction?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
     courseId?: string;
     history?: LecturerChatHistoryItem[];
     agentMode?: boolean;
     activeContext?: LecturerActivePageContext;
+    pinnedFileIds?: string[];
+    pinnedRpsWeeks?: number[];
   };
   if (!message?.trim()) return res.status(400).json({ error: 'Message is required.' });
 
@@ -10938,6 +11016,8 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
         toolAction: actionType,
         history,
         activeContext,
+        pinnedFileIds,
+        pinnedRpsWeeks,
         signal: disconnectSignal(res),
       });
 
@@ -12652,7 +12732,7 @@ app.post('/api/academic-calendar/terms', requireAuth, requireAdmin, async (req: 
     const body = req.body as Record<string, unknown>;
     const nameCheck = validateStringField(body.name, 'name', { required: true, minLen: 1, maxLen: 120 });
     if (!nameCheck.ok) return res.status(400).json({ error: nameCheck.error });
-    const yearCheck = validateStringField(body.academicYear, 'academicYear', { required: true, minLen: 4, maxLen: 40 });
+    const yearCheck = validateAcademicYearFormat(body.academicYear);
     if (!yearCheck.ok) return res.status(400).json({ error: yearCheck.error });
 
     const semester = typeof body.semester === 'string' ? body.semester.trim().toLowerCase() : '';
@@ -12682,23 +12762,28 @@ app.post('/api/academic-calendar/terms', requireAuth, requireAdmin, async (req: 
       teachingWeeks = body.teachingWeeks;
     }
 
+    if (body.isCurrent !== undefined && typeof body.isCurrent !== 'boolean') {
+      return res.status(400).json({ error: 'isCurrent must be a boolean.' });
+    }
+
     const dup = await academicCalendarRepo.findAcademicTermByYearSemester(
-      yearCheck.value!,
+      yearCheck.value,
       semester as AcademicSemester
     );
     if (dup) {
       return res.status(409).json({
-        error: `A term for ${yearCheck.value!} (${semester}) already exists.`,
+        error: `A term for ${yearCheck.value} (${semester}) already exists.`,
       });
     }
 
     const term = await academicCalendarRepo.createAcademicTerm({
       name: nameCheck.value!,
-      academicYear: yearCheck.value!,
+      academicYear: yearCheck.value,
       semester: semester as AcademicSemester,
       startDate,
       endDate,
       teachingWeeks,
+      isCurrent: Boolean(body.isCurrent),
     });
 
     await auditRepo.appendAudit({
@@ -12709,7 +12794,7 @@ app.post('/api/academic-calendar/terms', requireAuth, requireAdmin, async (req: 
       action: 'Created Academic Term',
       target: term.name,
       targetId: term.id,
-      details: `${term.academicYear} (${term.semester}), ${term.startDate}..${term.endDate}, ${term.teachingWeeks} weeks.`,
+      details: `${term.academicYear} (${term.semester}), ${term.startDate}..${term.endDate}, ${term.teachingWeeks} weeks${term.isCurrent ? ', set as current' : ''}.`,
     });
 
     return res.status(201).json({ term });
@@ -12737,9 +12822,9 @@ app.patch('/api/academic-calendar/terms/:termId', requireAuth, requireAdmin, asy
       patch.name = nameCheck.value!;
     }
     if (body.academicYear !== undefined) {
-      const yearCheck = validateStringField(body.academicYear, 'academicYear', { required: true, minLen: 4, maxLen: 40 });
+      const yearCheck = validateAcademicYearFormat(body.academicYear);
       if (!yearCheck.ok) return res.status(400).json({ error: yearCheck.error });
-      patch.academicYear = yearCheck.value!;
+      patch.academicYear = yearCheck.value;
     }
     if (body.semester !== undefined) {
       const semester = typeof body.semester === 'string' ? body.semester.trim().toLowerCase() : '';
@@ -12773,6 +12858,12 @@ app.patch('/api/academic-calendar/terms/:termId', requireAuth, requireAdmin, asy
       }
       patch.teachingWeeks = body.teachingWeeks;
     }
+    if (body.isCurrent !== undefined) {
+      if (typeof body.isCurrent !== 'boolean') {
+        return res.status(400).json({ error: 'isCurrent must be a boolean.' });
+      }
+      patch.isCurrent = body.isCurrent;
+    }
 
     const nextStart = patch.startDate ?? existing.startDate;
     const nextEnd = patch.endDate ?? existing.endDate;
@@ -12800,10 +12891,65 @@ app.patch('/api/academic-calendar/terms/:termId', requireAuth, requireAdmin, asy
       action: 'Updated Academic Term',
       target: term.name,
       targetId: term.id,
-      details: `${term.academicYear} (${term.semester}), ${term.startDate}..${term.endDate}, ${term.teachingWeeks} weeks.`,
+      details: `${term.academicYear} (${term.semester}), ${term.startDate}..${term.endDate}, ${term.teachingWeeks} weeks${term.isCurrent ? ', current' : ''}.`,
     });
 
     return res.json({ term });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/academic-calendar/terms/:termId/set-current', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const termId = String(req.params.termId);
+    const term = await academicCalendarRepo.setCurrentAcademicTerm(termId);
+    if (!term) return res.status(404).json({ error: 'Academic term not found.' });
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Set Current Academic Term',
+      target: term.name,
+      targetId: term.id,
+      details: `Marked ${term.name} (${term.academicYear}, ${term.semester}) as the current term.`,
+    });
+
+    return res.json({ term });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/academic-calendar/terms/:termId/close', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const termId = String(req.params.termId);
+    const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};
+    const closeSelfEnrollment = body.closeSelfEnrollment !== false;
+    const archiveCourses = body.archiveCourses === true;
+
+    const result = await academicCalendarRepo.closeAcademicTerm(termId, {
+      closeSelfEnrollment,
+      archiveCourses,
+    });
+    if (!result) return res.status(404).json({ error: 'Academic term not found.' });
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Closed Academic Term',
+      target: result.term.name,
+      targetId: result.term.id,
+      details: `Closed self-enrollment on ${result.closedEnrollmentCount} course(s); archived ${result.archivedCount} course(s).`,
+    });
+
+    return res.json(result);
   } catch (err) {
     next(err);
   }

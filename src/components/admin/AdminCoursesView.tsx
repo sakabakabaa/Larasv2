@@ -11,6 +11,7 @@ import {
   type AdminCourseFlag,
   type AdminCourseSort,
 } from '../../shared/adminCourses';
+import { formatCourseTerm } from '../../shared/courseOverview';
 import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
 import { Select } from '../ui/controls';
 
@@ -29,13 +30,19 @@ const MODE_KEYS: Readonly<Record<string, TranslationKey>> = {
 
 /** Read-only oversight list of every course. No grades, no submission content, no enrollment codes. */
 export const AdminCoursesView: React.FC = () => {
-  const { role, navigate } = useLMS();
+  const { role, academicTerms, navigate } = useLMS();
   const t = useT();
   const [rows, setRows] = useState<AdminCourseRowDTO[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<AdminCourseFilter>('active');
+  const [termFilter, setTermFilter] = useState<string>('all');
   const [sort, setSort] = useState<AdminCourseSort>('code');
+
+  const termsById = useMemo(
+    () => new Map(academicTerms.map((term) => [term.id, term])),
+    [academicTerms]
+  );
 
   const load = useCallback(async () => {
     setError(null);
@@ -52,8 +59,8 @@ export const AdminCoursesView: React.FC = () => {
   }, [role, load]);
 
   const visible = useMemo(
-    () => (rows ? filterAndSortCourses(rows, { query, filter, sort }) : []),
-    [rows, query, filter, sort]
+    () => (rows ? filterAndSortCourses(rows, { query, filter, sort, termId: termFilter }) : []),
+    [rows, query, filter, sort, termFilter]
   );
 
   if (role !== 'admin') {
@@ -115,6 +122,23 @@ export const AdminCoursesView: React.FC = () => {
           <option value="openEnrollment">{t('adminCourses.filter.openEnrollment')}</option>
           <option value="archived">{t('adminCourses.filter.archived')}</option>
         </Select>
+        {academicTerms.length > 0 && (
+          <Select
+            aria-label={t('adminCourses.filterTermLabel')}
+            value={termFilter}
+            onChange={(e) => setTermFilter(e.target.value)}
+            className="h-9 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)]"
+          >
+            <option value="all">{t('adminCourses.filterTermAll')}</option>
+            {academicTerms.map((term) => (
+              <option key={term.id} value={term.id}>
+                {term.name}
+                {term.isCurrent ? ` (${t('academicCalendar.term.currentBadge')})` : ''}
+              </option>
+            ))}
+            <option value="unlinked">{t('adminCourses.filterTermUnlinked')}</option>
+          </Select>
+        )}
         <Select
           aria-label={t('adminCourses.sortLabel')}
           value={sort}
@@ -161,7 +185,10 @@ export const AdminCoursesView: React.FC = () => {
                       <div className="font-mono-tabular text-[11px] font-bold text-[var(--brand-text)]">{c.code}</div>
                       <div className="font-semibold text-[var(--text-ink)]">{c.title}</div>
                       <div className="text-xs text-[var(--text-ink-3)]">
-                        {c.semester}
+                        {formatCourseTerm(c, termsById)}
+                        {c.curriculumSemester
+                          ? ` · ${t('coursesDir.curriculumSemesterOption', { n: c.curriculumSemester })}`
+                          : ''}
                         {c.archivedAt ? ` · ${t('adminCourses.archivedBadge')}` : ''}
                       </div>
                       {flags.length > 0 && (

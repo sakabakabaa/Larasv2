@@ -144,12 +144,28 @@ test('mock API mutations are idempotent for repeated requestId', async () => {
     ? unwrapResult(await mock.courses.list({ limit: 50 })).items.length
     : 0;
 
+  const termRes = await mock.academicCalendar.createTerm(
+    {
+      name: 'Ganjil 2026/2027',
+      academicYear: '2026/2027',
+      semester: 'ganjil',
+      startDate: '2026-09-01',
+      endDate: '2026-12-20',
+      teachingWeeks: 16,
+      isCurrent: true,
+    },
+    'req-term-idempotent-1'
+  );
+  assert.equal(termRes.ok, true);
+  if (!termRes.ok) return;
+
   const reqId = 'req-course-idempotent-1';
   const first = await mock.courses.create(
     {
       code: 'DE-401',
       title: 'Pragmatics',
-      semester: 'Ganjil 2026/2027',
+      termId: termRes.data.term.id,
+      curriculumSemester: 3,
       scheduleLabel: 'Mon 10:00',
       room: 'R.201',
       accentColor: '#1e40af',
@@ -160,7 +176,8 @@ test('mock API mutations are idempotent for repeated requestId', async () => {
     {
       code: 'DE-401',
       title: 'Pragmatics',
-      semester: 'Ganjil 2026/2027',
+      termId: termRes.data.term.id,
+      curriculumSemester: 3,
       scheduleLabel: 'Mon 10:00',
       room: 'R.201',
       accentColor: '#1e40af',
@@ -172,6 +189,8 @@ test('mock API mutations are idempotent for repeated requestId', async () => {
   assert.equal(second.ok, true);
   if (first.ok && second.ok) {
     assert.equal(first.data.course.id, second.data.course.id);
+    assert.equal(first.data.course.termId, termRes.data.term.id);
+    assert.equal(first.data.course.curriculumSemester, 3);
   }
   const afterCount = unwrapResult(await mock.courses.list({ limit: 50 })).items.length;
   assert.equal(afterCount, initialCount + 1);

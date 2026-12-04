@@ -175,7 +175,9 @@ interface NewAssignmentInput {
 interface NewCourseInput {
   code: string;
   title: string;
-  semester: string;
+  termId: string;
+  curriculumSemester?: number | null;
+  semester?: string;
   scheduleLabel: string;
   room: string;
   accentColor: string;
@@ -357,6 +359,7 @@ interface LMSContextValue {
   /** Saves the whole RPS silently (used by autosave). Resolves true when stored. */
   saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
   setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
+  setCourseCurriculumSemester: (courseId: string, curriculumSemester: number | null) => Promise<Course | null>;
   setEmptyCellMode: (courseId: string, mode: 'skip' | 'zero', requestId?: string) => Promise<Result<void>>;
   setCourseArchived: (courseId: string, archived: boolean, requestId?: string) => Promise<Result<Course>>;
   setCourseMeeting: (
@@ -434,6 +437,11 @@ interface LMSContextValue {
     termId: string,
     patch: Partial<AcademicTermInput>
   ) => Promise<Result<{ term: AcademicTerm }>>;
+  setCurrentAcademicTerm: (termId: string) => Promise<Result<{ term: AcademicTerm }>>;
+  closeAcademicTerm: (
+    termId: string,
+    options: { closeSelfEnrollment: boolean; archiveCourses: boolean }
+  ) => Promise<Result<{ term: AcademicTerm; closedEnrollmentCount: number; archivedCount: number }>>;
   deleteAcademicTerm: (termId: string) => Promise<Result<{ deleted: boolean; termId: string }>>;
   createAcademicCalendarEvent: (
     input: AcademicCalendarEventInput
@@ -2589,7 +2597,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             {
               code: input.code.trim().toUpperCase(),
               title: input.title.trim(),
-              semester: input.semester.trim() || 'Ganjil 2026/2027',
+              termId: input.termId.trim(),
+              ...(input.curriculumSemester !== undefined
+                ? { curriculumSemester: input.curriculumSemester }
+                : {}),
               scheduleLabel: input.scheduleLabel,
               room: input.room,
               accentColor: input.accentColor,
@@ -2648,6 +2659,22 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const data = unwrapResult(
           await api.courses.setCourseTerm(courseId, termId, generateRequestId())
+        );
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
+        return data.course;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('academicCalendar.toast.termAssignFailed')), 'error');
+        return null;
+      }
+    },
+    [pushToast]
+  );
+
+  const setCourseCurriculumSemester = useCallback(
+    async (courseId: string, curriculumSemester: number | null): Promise<Course | null> => {
+      try {
+        const data = unwrapResult(
+          await api.courses.setCourseCurriculumSemester(courseId, curriculumSemester, generateRequestId())
         );
         setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
         return data.course;
@@ -3059,11 +3086,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createAcademicTerm = useCallback(async (input: AcademicTermInput) => {
     const res = await api.academicCalendar.createTerm(input, generateRequestId());
     if (res.ok) {
-      setAcademicTerms((prev) =>
-        [...prev.filter((tItem) => tItem.id !== res.data.term.id), res.data.term].sort((a, b) =>
-          a.startDate.localeCompare(b.startDate)
-        )
-      );
+      setAcademicTerms((prev) => {
+        const base = res.data.term.isCurrent
+          ? prev.map((tItem) => ({ ...tItem, isCurrent: false }))
+          : prev;
+        return [...base.filter((tItem) => tItem.id !== res.data.term.id), res.data.term].sort(
+          (a, b) => a.startDate.localeCompare(b.startDate)
+        );
+      });
       pushToast(t('academicCalendar.toast.termSaved'), 'success');
     }
     return res;
@@ -3075,10 +3105,49 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.ok) {
         setAcademicTerms((prev) =>
           prev
-            .map((tItem) => (tItem.id === termId ? res.data.term : tItem))
+            .map((tItem) => {
+              if (tItem.id === termId) return res.data.term;
+              if (res.data.term.isCurrent) return { ...tItem, isCurrent: false };
+              return tItem;
+            })
             .sort((a, b) => a.startDate.localeCompare(b.startDate))
         );
         pushToast(t('academicCalendar.toast.termSaved'), 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const setCurrentAcademicTerm = useCallback(
+    async (termId: string) => {
+      const res = await api.academicCalendar.setCurrentTerm(termId, generateRequestId());
+      if (res.ok) {
+        setAcademicTerms((prev) =>
+          prev.map((tItem) => ({ ...tItem, isCurrent: tItem.id === termId }))
+        );
+        pushToast(t('academicCalendar.toast.currentTermSet', { name: res.data.term.name }), 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const closeAcademicTerm = useCallback(
+    async (
+      termId: string,
+      options: { closeSelfEnrollment: boolean; archiveCourses: boolean }
+    ) => {
+      const res = await api.academicCalendar.closeTerm(termId, options, generateRequestId());
+      if (res.ok) {
+        pushToast(
+          t('academicCalendar.toast.termClosed', {
+            name: res.data.term.name,
+            closed: res.data.closedEnrollmentCount,
+            archived: res.data.archivedCount,
+          }),
+          'success'
+        );
       }
       return res;
     },
@@ -5574,6 +5643,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateCourseRPS,
     saveCourseRpsPlan,
     setCourseTerm,
+    setCourseCurriculumSemester,
     setEmptyCellMode,
     setCourseArchived,
     setCourseMeeting,
@@ -5599,6 +5669,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshAcademicCalendar,
     createAcademicTerm,
     updateAcademicTerm,
+    setCurrentAcademicTerm,
+    closeAcademicTerm,
     deleteAcademicTerm,
     createAcademicCalendarEvent,
     updateAcademicCalendarEvent,

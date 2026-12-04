@@ -28,6 +28,7 @@ import { SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
 import { resolveCoursePrimaryAction } from '../shared/courseWorkspaceHelpers';
 import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
+import { formatCourseTerm } from '../shared/courseOverview';
 
 interface CourseWorkspaceProps {
   courseId: string;
@@ -45,6 +46,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 }) => {
   const {
     role,
+    academicTerms,
     lessons,
     assignments,
     submissions,
@@ -218,7 +220,13 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-ink-3)]">
               <span className="font-semibold text-[var(--text-ink-2)]">{course.code}</span>
               <span>·</span>
-              <span>{course.semester}</span>
+              <span>{formatCourseTerm(course, academicTerms)}</span>
+              {course.curriculumSemester ? (
+                <>
+                  <span>·</span>
+                  <span>{t('coursesDir.curriculumSemesterOption', { n: course.curriculumSemester })}</span>
+                </>
+              ) : null}
 
               {role === 'mahasiswa' ? (
                 <>

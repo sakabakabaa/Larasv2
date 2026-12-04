@@ -81,6 +81,16 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    setCourseCurriculumSemester(courseId, curriculumSemester, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/term`,
+          { method: 'PATCH', body: { curriculumSemester }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     setEmptyCellMode(courseId, mode, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(
