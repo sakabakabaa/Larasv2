@@ -23,6 +23,7 @@ import type {
 } from '../../types/lms';
 import type { ExecutedLecturerActionResult } from '../../shared/lecturerAssistant';
 import type { VisualPreviewDrawerRequest } from '../ai/LecturerActionCard';
+import { AnimatedAccordion, SlidingTabIndicator } from '../motion';
 import { useI18n } from '../../i18n';
 import type { ProposalTurnItem } from './studioTypes';
 
@@ -121,28 +122,40 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
           <button
             type="button"
             onClick={() => onChangeTab('context')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`relative inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'context'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                ? 'text-[var(--text-ink)]'
                 : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isEn ? 'Context' : 'Konteks'}</span>
+            {activeTab === 'context' && (
+              <SlidingTabIndicator
+                layoutId="studio-inspector-tab"
+                className="rounded-lg bg-[var(--bg-surface)] shadow-xs"
+              />
+            )}
+            <Layers className="relative z-10 w-3.5 h-3.5" aria-hidden="true" />
+            <span className="relative z-10">{isEn ? 'Context' : 'Konteks'}</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('queue')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`relative inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'queue'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                ? 'text-[var(--text-ink)]'
                 : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
             }`}
           >
-            <Bot className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isEn ? 'Queue' : 'Antrean'}</span>
+            {activeTab === 'queue' && (
+              <SlidingTabIndicator
+                layoutId="studio-inspector-tab"
+                className="rounded-lg bg-[var(--bg-surface)] shadow-xs"
+              />
+            )}
+            <Bot className="relative z-10 w-3.5 h-3.5" aria-hidden="true" />
+            <span className="relative z-10">{isEn ? 'Queue' : 'Antrean'}</span>
             {queueBadgeCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-mono-tabular">
+              <span className="relative z-10 px-1.5 py-0.2 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-mono-tabular">
                 {queueBadgeCount}
               </span>
             )}
@@ -228,8 +241,8 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
                   aria-hidden="true"
                 />
               </button>
-              {filesOpen &&
-                (filteredFiles.length === 0 ? (
+              <AnimatedAccordion open={filesOpen}>
+                {filteredFiles.length === 0 ? (
                   <p className="text-xs text-[var(--text-ink-3)] py-1">
                     {contextFilter
                       ? isEn
@@ -266,7 +279,8 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
                       );
                     })}
                   </div>
-                ))}
+                )}
+              </AnimatedAccordion>
             </section>
 
             {/* Collapsible RPS Weeks */}
@@ -287,8 +301,8 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
                   aria-hidden="true"
                 />
               </button>
-              {rpsOpen &&
-                (filteredRps.length === 0 ? (
+              <AnimatedAccordion open={rpsOpen}>
+                {filteredRps.length === 0 ? (
                   <p className="text-xs text-[var(--text-ink-3)] py-1">
                     {contextFilter
                       ? isEn
@@ -327,7 +341,8 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
                       );
                     })}
                   </div>
-                ))}
+                )}
+              </AnimatedAccordion>
             </section>
           </>
         ) : (

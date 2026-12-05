@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
+  BarChart3,
   Blocks,
   BookOpen,
   CalendarPlus,
@@ -12,6 +14,7 @@ import {
   MessageSquare,
   Paperclip,
   Pencil,
+  Radio,
   RotateCcw,
   Send,
   Sparkles,
@@ -19,18 +22,22 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
-import type { Course, CourseFile } from '../../types/lms';
+import { AnimatePresence, motion } from 'motion/react';
+import type { Assignment, Course, CourseFile, Lesson, LiveClassSession } from '../../types/lms';
+import type { ActiveRoute } from '../../shared/navigation';
 import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
   LecturerAssistantToolAction,
 } from '../../shared/lecturerAssistant';
 import {
+  AnimatedPopover,
   ChatBubbleMotion,
   ChatJumpToLatestPill,
   ChatTypingWave,
+  CRISP_SPRING,
   IMESSAGE_MICRO_SPRING,
+  StaggerItem,
 } from '../motion';
 import { isNearScrollBottom } from '../../shared/chatMotionHelpers';
 import { useMotionPreference } from '../../context/MotionContext';
@@ -41,6 +48,10 @@ import {
 } from '../ai/LecturerActionCard';
 import { useI18n } from '../../i18n';
 import { TOOL_LABEL_MAP, type StudioChatTurn } from './studioTypes';
+import {
+  extractReferencedEntityCards,
+  type StudioEntityCardKind,
+} from './studioEntityCards';
 
 interface StarterCard {
   id: string;
@@ -149,6 +160,20 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
       'Summarize assignment grading status, live sessions, and student attendance for this course, then suggest 2 next steps.',
     icon: Sparkles,
   },
+  {
+    id: 'cmd-chart',
+    command: '/grafik',
+    labelId: 'Buat grafik data kelas',
+    labelEn: 'Draw a class data chart',
+    descId: 'Visualisasikan distribusi nilai atau tren kehadiran',
+    descEn: 'Visualize score distributions or attendance trends',
+    mode: 'summarize_results',
+    promptId:
+      'Periksa data nilai tugas dan kehadiran kelas ini, lalu buatkan grafik perbandingan rata-rata nilai dan tren kehadiran per pertemuan.',
+    promptEn:
+      'Inspect assignment scores and attendance for this course, then draw a chart comparing average scores and attendance trends.',
+    icon: BarChart3,
+  },
 ];
 
 interface StudioChatCanvasProps {
@@ -161,6 +186,8 @@ interface StudioChatCanvasProps {
   input: string;
   onChangeInput: (val: string) => void;
   onSend: (overrideText?: string, overrideMode?: LecturerAssistantToolAction) => void;
+  onApplyTemplate?: (prompt: string, mode: LecturerAssistantToolAction) => void;
+  focusNonce?: number;
   onStop?: () => void;
   onRetryTurn?: (turnId: string) => void;
   onEditAndResend?: (turnId: string, newText: string) => void;
@@ -173,6 +200,12 @@ interface StudioChatCanvasProps {
   onOpenExecutedEntity: (result: ExecutedLecturerActionResult) => void;
   onOpenInBuilder: (result: ExecutedLecturerActionResult) => void;
   onOpenPreviewDrawer: (req: VisualPreviewDrawerRequest) => void;
+  onOpenMarkdownArtifact?: (turnId: string, kind: 'chart' | 'svg', raw: string) => void;
+  courses?: Course[];
+  assignments?: Assignment[];
+  lessons?: Lesson[];
+  liveSessions?: LiveClassSession[];
+  onNavigateEntity?: (route: ActiveRoute) => void;
   pinnedFiles: CourseFile[];
   pinnedRpsWeeks: number[];
   onUnpinFile: (fileId: string) => void;
@@ -261,6 +294,8 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   input,
   onChangeInput,
   onSend,
+  onApplyTemplate,
+  focusNonce = 0,
   onStop,
   onRetryTurn,
   onEditAndResend,
@@ -269,6 +304,12 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   onOpenExecutedEntity,
   onOpenInBuilder,
   onOpenPreviewDrawer,
+  onOpenMarkdownArtifact,
+  courses = [],
+  assignments = [],
+  lessons = [],
+  liveSessions = [],
+  onNavigateEntity,
   pinnedFiles,
   pinnedRpsWeeks,
   onUnpinFile,
@@ -352,6 +393,16 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
 
+  // Focus composer & move cursor to end when a template/workflow is pasted
+  useEffect(() => {
+    if (focusNonce <= 0) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  }, [focusNonce]);
+
   // Auto-scroll on new turns
   useEffect(() => {
     const el = scrollRef.current;
@@ -407,10 +458,25 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
     }
   };
 
+  const pasteTemplateToComposer = (prompt: string, mode: LecturerAssistantToolAction) => {
+    if (onApplyTemplate) {
+      onApplyTemplate(prompt, mode);
+    } else {
+      onChangeToolAction(mode);
+      onChangeInput(prompt);
+    }
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+  };
+
   const triggerSlashCommand = (item: SlashCommandItem) => {
-    onChangeInput('');
     setSlashDismissed(false);
-    onSend(isEn ? item.promptEn : item.promptId, item.mode);
+    pasteTemplateToComposer(isEn ? item.promptEn : item.promptId, item.mode);
   };
 
   const startEditingTurn = (turn: StudioChatTurn) => {
@@ -575,24 +641,25 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {starterCards.map((card) => {
+                {starterCards.map((card, idx) => {
                   const Icon = card.icon;
                   return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      disabled={loading || !course}
-                      onClick={() => onSend(card.prompt, card.mode)}
-                      className="text-left p-4 rounded-2xl bg-[var(--bg-surface)] shadow-xs hover:ring-1 hover:ring-[var(--brand-action)]/40 hover:bg-[var(--bg-surface)] transition-all space-y-1.5 disabled:opacity-50"
-                    >
-                      <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-ink)]">
-                        <Icon className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
-                        <span>{card.title}</span>
-                      </div>
-                      <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
-                        {card.subtitle}
-                      </p>
-                    </button>
+                    <StaggerItem key={card.id} index={idx}>
+                      <button
+                        type="button"
+                        disabled={loading || !course}
+                        onClick={() => pasteTemplateToComposer(card.prompt, card.mode)}
+                        className="w-full h-full text-left p-4 rounded-2xl bg-[var(--bg-surface)] shadow-xs hover:ring-1 hover:ring-[var(--brand-action)]/40 hover:-translate-y-0.5 transition-all space-y-1.5 disabled:opacity-50"
+                      >
+                        <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-ink)]">
+                          <Icon className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                          <span>{card.title}</span>
+                        </div>
+                        <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
+                          {card.subtitle}
+                        </p>
+                      </button>
+                    </StaggerItem>
                   );
                 })}
               </div>
@@ -695,7 +762,12 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                               {turn.isError ? (
                                 <p className="text-xs sm:text-sm">{turn.text}</p>
                               ) : (
-                                <SimpleMarkdown content={turn.text} />
+                                <SimpleMarkdown
+                                  content={turn.text}
+                                  onOpenArtifact={(art) =>
+                                    onOpenMarkdownArtifact?.(turn.id, art.kind, art.raw)
+                                  }
+                                />
                               )}
                             </div>
 
@@ -719,6 +791,72 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                                 ))}
                               </div>
                             )}
+
+                            {!turn.isError &&
+                              onNavigateEntity &&
+                              course &&
+                              (() => {
+                                const excludeTitles = (turn.proposals ?? []).map((p) => {
+                                  const rec = p.proposal.payload as unknown as { title?: string; targetTitle?: string };
+                                  return rec?.title || rec?.targetTitle || '';
+                                });
+                                const entityCards = extractReferencedEntityCards({
+                                  text: turn.text,
+                                  activeCourseId: course.id,
+                                  courses,
+                                  assignments,
+                                  lessons,
+                                  liveSessions,
+                                  excludeTitles,
+                                });
+                                if (entityCards.length === 0) return null;
+                                const iconForKind: Record<StudioEntityCardKind, React.FC<{ className?: string }>> = {
+                                  course: BookOpen,
+                                  assignment: FileText,
+                                  lesson: Layers,
+                                  live_session: Radio,
+                                };
+                                return (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                    {entityCards.map((card) => {
+                                      const CardIcon = iconForKind[card.kind];
+                                      return (
+                                        <button
+                                          key={`${card.kind}:${card.id}`}
+                                          type="button"
+                                          onClick={() => onNavigateEntity(card.route)}
+                                          className="group text-left rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--brand-action)]/45 hover:bg-[var(--bg-surface-2)]/40 px-3 py-2 flex items-center justify-between gap-2.5 transition-all"
+                                        >
+                                          <div className="flex items-center gap-2.5 min-w-0">
+                                            <span className="w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] inline-flex items-center justify-center shrink-0">
+                                              <CardIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                                            </span>
+                                            <div className="min-w-0">
+                                              <div className="flex items-center gap-1.5">
+                                                {card.badge && (
+                                                  <span className="text-[10px] font-mono-tabular font-semibold text-[var(--brand-text)] shrink-0">
+                                                    {card.badge}
+                                                  </span>
+                                                )}
+                                                <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                                                  {card.title}
+                                                </p>
+                                              </div>
+                                              <p className="text-[10.5px] text-[var(--text-ink-3)] truncate">
+                                                {card.subtitle}
+                                              </p>
+                                            </div>
+                                          </div>
+                                          <ArrowUpRight
+                                            className="w-3.5 h-3.5 text-[var(--text-ink-3)] group-hover:text-[var(--brand-text)] shrink-0 transition-colors"
+                                            aria-hidden="true"
+                                          />
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })()}
 
                             <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-ink-3)]">
                               {!turn.isError && (
@@ -796,91 +934,111 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
       <div className="shrink-0 px-4 sm:px-6 lg:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)] to-transparent">
         <div className="max-w-3xl mx-auto w-full space-y-2 relative">
           {/* Slash-command popover */}
-          {slashOpen && (
-            <div
-              role="listbox"
-              aria-label={isEn ? 'Quick workflow commands' : 'Perintah alur cepat'}
-              className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-30 space-y-0.5"
-            >
-              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                {isEn ? 'Slash workflows (↑↓ Enter)' : 'Perintah cepat (↑↓ Enter)'}
-              </p>
-              {matchingSlashCommands.map((item, idx) => {
-                const Icon = item.icon;
-                const active = idx === slashIndex;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    onMouseEnter={() => setSlashIndex(idx)}
-                    onClick={() => triggerSlashCommand(item)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
-                      active
-                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                        : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono-tabular font-semibold">
-                          {item.command}
-                        </span>
-                        <span className="text-xs font-semibold truncate">
-                          {isEn ? item.labelEn : item.labelId}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                        {isEn ? item.descEn : item.descId}
-                      </p>
+          <AnimatedPopover
+            open={slashOpen}
+            placement="top-left"
+            role="listbox"
+            ariaLabel={isEn ? 'Quick workflow commands' : 'Perintah alur cepat'}
+            className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-30 space-y-0.5"
+          >
+            <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+              {isEn ? 'Slash workflows · pastes to composer (↑↓ Enter)' : 'Perintah cepat · tempel ke input (↑↓ Enter)'}
+            </p>
+            {matchingSlashCommands.map((item, idx) => {
+              const Icon = item.icon;
+              const active = idx === slashIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onMouseEnter={() => setSlashIndex(idx)}
+                  onClick={() => triggerSlashCommand(item)}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                    active
+                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono-tabular font-semibold">
+                        {item.command}
+                      </span>
+                      <span className="text-xs font-semibold truncate">
+                        {isEn ? item.labelEn : item.labelId}
+                      </span>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                      {isEn ? item.descEn : item.descId}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </AnimatedPopover>
 
           {/* Active pinned context pills */}
-          {pinnedTotal > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {pinnedFiles.map((file) => (
-                <span
-                  key={file.id}
-                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-medium max-w-[220px]"
-                >
-                  <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{file.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => onUnpinFile(file.id)}
-                    aria-label={`${isEn ? 'Unpin' : 'Lepas'} ${file.name}`}
-                    className="p-0.5 rounded-full hover:bg-black/10"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-              {pinnedRpsWeeks.map((week) => (
-                <span
-                  key={week}
-                  className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-[11px] font-medium"
-                >
-                  <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>{isEn ? `RPS Week ${week}` : `RPS Minggu ${week}`}</span>
-                  <button
-                    type="button"
-                    onClick={() => onUnpinWeek(week)}
-                    aria-label={`${isEn ? 'Unpin RPS Week' : 'Lepas RPS Minggu'} ${week}`}
-                    className="p-0.5 rounded-full hover:bg-black/10"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {pinnedTotal > 0 && (
+              <motion.div
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                transition={reducedMotion ? { duration: 0.08 } : CRISP_SPRING}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <AnimatePresence initial={false}>
+                  {pinnedFiles.map((file) => (
+                    <motion.span
+                      key={`file-${file.id}`}
+                      layout={!reducedMotion}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                      transition={reducedMotion ? { duration: 0.08 } : CRISP_SPRING}
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-medium max-w-[220px]"
+                    >
+                      <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{file.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => onUnpinFile(file.id)}
+                        aria-label={`${isEn ? 'Unpin' : 'Lepas'} ${file.name}`}
+                        className="p-0.5 rounded-full hover:bg-black/10"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </motion.span>
+                  ))}
+                  {pinnedRpsWeeks.map((week) => (
+                    <motion.span
+                      key={`rps-${week}`}
+                      layout={!reducedMotion}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                      transition={reducedMotion ? { duration: 0.08 } : CRISP_SPRING}
+                      className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-[11px] font-medium"
+                    >
+                      <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>{isEn ? `RPS Week ${week}` : `RPS Minggu ${week}`}</span>
+                      <button
+                        type="button"
+                        onClick={() => onUnpinWeek(week)}
+                        aria-label={`${isEn ? 'Unpin RPS Week' : 'Lepas RPS Minggu'} ${week}`}
+                        className="p-0.5 rounded-full hover:bg-black/10"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </motion.span>
+                  ))}
+                </AnimatePresence>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Unified Floating Composer Card */}
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm px-3.5 pt-2.5 pb-2 focus-within:border-[var(--brand-action)] focus-within:ring-2 focus-within:ring-[var(--brand-action)]/15 transition-all">
@@ -931,44 +1089,44 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     />
                   </button>
 
-                  {modeMenuOpen && (
-                    <div
-                      role="menu"
-                      className="absolute bottom-full left-0 mb-2 w-64 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-30 space-y-0.5"
-                    >
-                      {MODE_OPTIONS.map((opt) => {
-                        const Icon = opt.icon;
-                        const active = toolAction === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              onChangeToolAction(opt.id);
-                              setModeMenuOpen(false);
-                              textareaRef.current?.focus();
-                            }}
-                            className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
-                              active
-                                ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                                : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
-                            }`}
-                          >
-                            <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold leading-tight">
-                                {isEn ? opt.labelEn : opt.labelId}
-                              </p>
-                              <p className="text-[11px] text-[var(--text-ink-3)] leading-snug mt-0.5">
-                                {isEn ? opt.descEn : opt.descId}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <AnimatedPopover
+                    open={modeMenuOpen}
+                    placement="top-left"
+                    role="menu"
+                    className="absolute bottom-full left-0 mb-2 w-64 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-30 space-y-0.5"
+                  >
+                    {MODE_OPTIONS.map((opt) => {
+                      const Icon = opt.icon;
+                      const active = toolAction === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onChangeToolAction(opt.id);
+                            setModeMenuOpen(false);
+                            textareaRef.current?.focus();
+                          }}
+                          className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                            active
+                              ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                              : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold leading-tight">
+                              {isEn ? opt.labelEn : opt.labelId}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-ink-3)] leading-snug mt-0.5">
+                              {isEn ? opt.descEn : opt.descId}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </AnimatedPopover>
                 </div>
 
                 {/* Pin context button */}

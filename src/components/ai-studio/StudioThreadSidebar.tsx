@@ -18,6 +18,7 @@ import {
 import type { Course } from '../../types/lms';
 import type { LecturerAssistantToolAction } from '../../shared/lecturerAssistant';
 import { Select } from '../ui/controls';
+import { AnimatedAccordion } from '../motion';
 import type { LecturerMonthlyUsageSummary } from '../../data/api';
 import { useI18n } from '../../i18n';
 import { bucketThreadsByDate } from './studioThreadStore';
@@ -361,7 +362,7 @@ export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
           />
         </button>
 
-        {workflowsOpen && (
+        <AnimatedAccordion open={workflowsOpen}>
           <div className="px-2.5 pb-2.5 space-y-0.5 max-h-52 overflow-y-auto">
             {QUICK_WORKFLOWS.map((wf) => {
               const Icon = wf.icon;
@@ -369,6 +370,7 @@ export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
                 <button
                   key={wf.id}
                   type="button"
+                  title={isEn ? 'Insert template into composer' : 'Tempel template ke kolom pesan'}
                   onClick={() => {
                     onRunWorkflow(isEn ? wf.promptEn : wf.promptId, wf.mode);
                     setWorkflowsOpen(false);
@@ -381,7 +383,7 @@ export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
               );
             })}
           </div>
-        )}
+        </AnimatedAccordion>
       </div>
 
       {/* Unobtrusive Monthly Usage Metrics */}

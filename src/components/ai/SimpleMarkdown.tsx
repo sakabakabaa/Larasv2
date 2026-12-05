@@ -1,4 +1,6 @@
 import React from 'react';
+import { BarChart3, ExternalLink, Sparkles } from 'lucide-react';
+import { parseChartBlock, sanitizeSvgMarkup } from '../ai-studio/studioArtifacts';
 
 function renderInline(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -58,10 +60,17 @@ function isTableSeparatorLine(line: string): boolean {
   return cells.length >= 2 && cells.every((c) => /^:?-{3,}:?$/.test(c));
 }
 
-export const SimpleMarkdown: React.FC<{ content: string; className?: string }> = ({
-  content,
-  className = '',
-}) => {
+export interface MarkdownArtifactClick {
+  kind: 'chart' | 'svg';
+  raw: string;
+  title: string;
+}
+
+export const SimpleMarkdown: React.FC<{
+  content: string;
+  className?: string;
+  onOpenArtifact?: (artifact: MarkdownArtifactClick) => void;
+}> = ({ content, className = '', onOpenArtifact }) => {
   const lines = content.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -76,8 +85,9 @@ export const SimpleMarkdown: React.FC<{ content: string; className?: string }> =
       continue;
     }
 
-    // Fenced code block
+    // Fenced code block (with special artifact card handling for ```chart and ```svg)
     if (trimmed.startsWith('```')) {
+      const lang = trimmed.slice(3).trim().toLowerCase();
       const codeLines: string[] = [];
       i += 1;
       while (i < lines.length && !lines[i].trim().startsWith('```')) {
@@ -85,6 +95,80 @@ export const SimpleMarkdown: React.FC<{ content: string; className?: string }> =
         i += 1;
       }
       if (i < lines.length) i += 1;
+      const rawBody = codeLines.join('\n').trim();
+
+      if (lang === 'chart') {
+        const spec = parseChartBlock(rawBody);
+        if (spec) {
+          blocks.push(
+            <button
+              key={blockKey++}
+              type="button"
+              onClick={() =>
+                onOpenArtifact?.({ kind: 'chart', raw: rawBody, title: spec.title })
+              }
+              className="w-full text-left rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/45 px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors group"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] inline-flex items-center justify-center shrink-0">
+                  <BarChart3 className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                    {spec.title}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                    {spec.type.toUpperCase()} · {spec.labels.length} points · {spec.series.length} series
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] shrink-0 group-hover:underline">
+                <span>Preview</span>
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </span>
+            </button>
+          );
+          continue;
+        }
+      }
+
+      if (lang === 'svg') {
+        const sanitized = sanitizeSvgMarkup(rawBody);
+        if (sanitized) {
+          const titleMatch = sanitized.match(/<title[^>]*>([^<]{1,120})<\/title>/i);
+          const title = titleMatch?.[1]?.trim() || 'SVG Diagram';
+          blocks.push(
+            <button
+              key={blockKey++}
+              type="button"
+              onClick={() =>
+                onOpenArtifact?.({ kind: 'svg', raw: rawBody, title })
+              }
+              className="w-full text-left rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/45 px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors group"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] inline-flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                    {title}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-ink-3)]">
+                    Interactive SVG Diagram
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] shrink-0 group-hover:underline">
+                <span>Preview</span>
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </span>
+            </button>
+          );
+          continue;
+        }
+      }
+
       blocks.push(
         <pre
           key={blockKey++}

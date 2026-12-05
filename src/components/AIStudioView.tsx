@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  Maximize2,
-  Minimize2,
+  Layers,
   PanelLeft,
   PanelRight,
   Sparkles,
@@ -19,9 +18,8 @@ import {
 } from '../data/api';
 import { ForbiddenState } from './states';
 import { useI18n } from '../i18n';
-import { AnimatedDrawer } from './motion';
+import { AnimatedDrawer, CollapsiblePane } from './motion';
 import { formatCourseTerm } from '../shared/courseOverview';
-import type { ActivityElement, ActivityMeta } from '../types/lms';
 import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
@@ -42,7 +40,8 @@ import {
   StudioInspectorPanel,
   type InspectorTab,
 } from './ai-studio/StudioInspectorPanel';
-import { VisualBlocksPreviewStage } from './ai/VisualBlocksPreviewStage';
+import { StudioArtifactPane } from './ai-studio/StudioArtifactPane';
+import { extractThreadArtifacts } from './ai-studio/studioArtifacts';
 import type { VisualPreviewDrawerRequest } from './ai/LecturerActionCard';
 
 interface AIStudioViewProps {
@@ -55,6 +54,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     authUser,
     route,
     courses,
+    assignments,
+    lessons,
     academicTerms,
     files,
     submissions,
@@ -90,8 +91,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('context');
-  const [previewDrawer, setPreviewDrawer] = useState<VisualPreviewDrawerRequest | null>(null);
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
   const [previewWide, setPreviewWide] = useState(false);
+  const [composerFocusNonce, setComposerFocusNonce] = useState(0);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -238,6 +240,19 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     return list;
   }, [activeThread?.turns]);
 
+  const threadArtifacts = useMemo(
+    () => extractThreadArtifacts(activeThread?.turns ?? []),
+    [activeThread?.turns]
+  );
+
+  const activeArtifact = useMemo(
+    () =>
+      activeArtifactId
+        ? threadArtifacts.find((a) => a.id === activeArtifactId) ?? null
+        : null,
+    [threadArtifacts, activeArtifactId]
+  );
+
   const pendingQueueCount = useMemo(() => {
     const pendingProps = sessionProposals.filter((p) => p.item.status === 'pending').length;
     const pendingRecs = courseRecommendations.filter((r) => r.status === 'pending').length;
@@ -290,18 +305,18 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     setActiveThreadId(fresh.id);
     setToolAction('chat');
     setInput('');
-    setPreviewDrawer(null);
+    setActiveArtifactId(null);
     setMobileLeftOpen(false);
   }, [selectedCourseId, activeThread]);
 
-  // Keyboard shortcuts: Cmd/Ctrl + . toggles inspector, Cmd/Ctrl + Shift + O starts new chat
+  // Keyboard shortcuts: Cmd/Ctrl + . toggles inspector/artifact pane, Cmd/Ctrl + Shift + O starts new chat
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === '.') {
         e.preventDefault();
-        if (previewDrawer) {
-          setPreviewDrawer(null);
+        if (activeArtifactId) {
+          setActiveArtifactId(null);
         } else {
           setRightOpenDesktop((v) => !v);
         }
@@ -312,7 +327,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNewThread, previewDrawer]);
+  }, [handleNewThread, activeArtifactId]);
 
   const handleRenameThread = useCallback((threadId: string, title: string) => {
     setThreads((prev) => prev.map((th) => (th.id === threadId ? { ...th, title } : th)));
@@ -471,26 +486,11 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           )
         );
 
-        // Auto-dock Visual Builder preview side-by-side on desktop XL+ when visual blocks are generated
-        if (proposals && window.innerWidth >= 1280) {
-          const visualProposal = proposals.find((p) => {
-            const rec = p.proposal.payload as unknown as { elements?: ActivityElement[] };
-            return Array.isArray(rec?.elements) && rec.elements.length > 0;
-          });
-          if (visualProposal) {
-            const rec = visualProposal.proposal.payload as unknown as {
-              title?: string;
-              targetTitle?: string;
-              elements: ActivityElement[];
-              activities?: ActivityMeta[];
-            };
-            setPreviewDrawer({
-              title: rec.title || rec.targetTitle || visualProposal.proposal.summary,
-              subtitle: visualProposal.proposal.summary,
-              elements: rec.elements,
-              activities: rec.activities,
-              courseId: visualProposal.proposal.courseId,
-            });
+        // Auto-dock the newest chart, diagram, or drafted activity artifact on desktop XL+
+        if (window.innerWidth >= 1280) {
+          const newArtifacts = extractThreadArtifacts([aiTurn]);
+          if (newArtifacts.length > 0) {
+            setActiveArtifactId(newArtifacts[newArtifacts.length - 1].id);
           }
         }
 
@@ -723,11 +723,43 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     [navigate, handleOpenExecutedEntity]
   );
 
-  const handleRunWorkflow = useCallback(
+  const handleApplyTemplate = useCallback(
     (prompt: string, mode: LecturerAssistantToolAction) => {
-      void handleSend(prompt, mode);
+      setToolAction(mode);
+      setInput(prompt);
+      setMobileLeftOpen(false);
+      setComposerFocusNonce((n) => n + 1);
     },
-    [handleSend]
+    []
+  );
+
+  const handleOpenPreviewDrawer = useCallback(
+    (req: VisualPreviewDrawerRequest) => {
+      const matched =
+        threadArtifacts.find(
+          (a) =>
+            a.kind === 'visual_activity' &&
+            a.title === req.title &&
+            a.elements.length === req.elements.length
+        ) ?? threadArtifacts.find((a) => a.kind === 'visual_activity');
+      if (matched) {
+        setActiveArtifactId(matched.id);
+      }
+    },
+    [threadArtifacts]
+  );
+
+  const handleOpenMarkdownArtifact = useCallback(
+    (turnId: string, kind: 'chart' | 'svg', raw: string) => {
+      const matched =
+        threadArtifacts.find(
+          (a) => a.turnId === turnId && a.kind === kind && a.raw === raw
+        ) ?? threadArtifacts.find((a) => a.turnId === turnId && a.kind === kind);
+      if (matched) {
+        setActiveArtifactId(matched.id);
+      }
+    },
+    [threadArtifacts]
   );
 
   const handleRunAgentTaskFromInspector = useCallback(
@@ -756,7 +788,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         abortControllerRef.current = null;
         setLoading(false);
         setSelectedCourseId(cid);
-        setPreviewDrawer(null);
+        setActiveArtifactId(null);
         setMobileLeftOpen(false);
       }}
       threads={threads}
@@ -766,12 +798,13 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         abortControllerRef.current = null;
         setLoading(false);
         setActiveThreadId(tid);
+        setActiveArtifactId(null);
         setMobileLeftOpen(false);
       }}
       onNewThread={handleNewThread}
       onRenameThread={handleRenameThread}
       onDeleteThread={handleDeleteThread}
-      onRunWorkflow={handleRunWorkflow}
+      onRunWorkflow={handleApplyTemplate}
       monthlyUsage={monthlyUsage}
       usageLoading={usageLoading}
       usageError={usageError}
@@ -796,7 +829,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       sessionProposals={sessionProposals}
       onOpenExecutedEntity={handleOpenExecutedEntity}
       onOpenInBuilder={handleOpenInBuilder}
-      onOpenPreviewDrawer={setPreviewDrawer}
+      onOpenPreviewDrawer={handleOpenPreviewDrawer}
       recommendations={courseRecommendations}
       onUpdateRecommendation={(recId, status) => void updateRecommendationStatus(recId, status)}
       agentTasks={courseAgentTasks}
@@ -864,16 +897,42 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
             </div>
           )}
 
+          {/* Artifacts Preview Toggle */}
+          {threadArtifacts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeArtifact) {
+                  setActiveArtifactId(null);
+                } else {
+                  setActiveArtifactId(threadArtifacts[threadArtifacts.length - 1].id);
+                }
+              }}
+              aria-label={isEn ? 'Toggle artifacts preview' : 'Toggle pratinjau artefak'}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+                activeArtifact
+                  ? 'border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{isEn ? 'Artifacts' : 'Artefak'}</span>
+              <span className="px-1.5 rounded-full bg-[var(--bg-surface-2)] text-[var(--text-ink)] text-[10px] font-mono-tabular">
+                {threadArtifacts.length}
+              </span>
+            </button>
+          )}
+
           {/* Desktop Right Inspector Toggle */}
           <button
             type="button"
             onClick={() => {
-              setPreviewDrawer(null);
+              setActiveArtifactId(null);
               setRightOpenDesktop((v) => !v);
             }}
             aria-label={isEn ? 'Toggle context and queue panel' : 'Toggle panel konteks dan antrean'}
             className={`hidden xl:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
-              rightOpenDesktop && !previewDrawer
+              rightOpenDesktop && !activeArtifact
                 ? 'border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
@@ -906,12 +965,16 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
       {/* 3-Pane Studio Body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Rail (Desktop) */}
-        {leftOpenDesktop && (
-          <div className="hidden lg:block w-[264px] shrink-0 h-full overflow-hidden">
-            {sidebarNode}
-          </div>
-        )}
+        {/* Left Rail (Desktop, animated zero-reflow collapse) */}
+        <CollapsiblePane
+          open={leftOpenDesktop}
+          side="left"
+          as="div"
+          className="hidden lg:block h-full"
+          innerClassName="w-[264px] h-full overflow-hidden"
+        >
+          {sidebarNode}
+        </CollapsiblePane>
 
         {/* Center Chat Canvas */}
         <StudioChatCanvas
@@ -924,6 +987,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           input={input}
           onChangeInput={setInput}
           onSend={(text, mode) => void handleSend(text, mode)}
+          onApplyTemplate={handleApplyTemplate}
+          focusNonce={composerFocusNonce}
           onStop={handleStop}
           onRetryTurn={handleRetryTurn}
           onEditAndResend={handleEditAndResend}
@@ -931,13 +996,19 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           onCancelProposal={handleCancelProposal}
           onOpenExecutedEntity={handleOpenExecutedEntity}
           onOpenInBuilder={handleOpenInBuilder}
-          onOpenPreviewDrawer={setPreviewDrawer}
+          onOpenPreviewDrawer={handleOpenPreviewDrawer}
+          onOpenMarkdownArtifact={handleOpenMarkdownArtifact}
+          courses={courses}
+          assignments={assignments}
+          lessons={lessons}
+          liveSessions={liveSessions}
+          onNavigateEntity={navigate}
           pinnedFiles={pinnedFiles}
           pinnedRpsWeeks={pinnedRpsWeeks}
           onUnpinFile={handleTogglePinFile}
           onUnpinWeek={handleTogglePinWeek}
           onOpenContextPicker={() => {
-            setPreviewDrawer(null);
+            setActiveArtifactId(null);
             setInspectorTab('context');
             if (window.innerWidth >= 1280) {
               setRightOpenDesktop(true);
@@ -949,67 +1020,47 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           upcomingLiveTitle={upcomingLiveTitle}
         />
 
-        {/* Docked Side-by-Side Visual Builder Preview Pane (Desktop XL+) */}
-        {previewDrawer ? (
-          <aside
-            className={`hidden xl:flex shrink-0 h-full flex-col bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] overflow-hidden transition-[width] duration-200 ${
-              previewWide
-                ? 'w-[62%] min-w-[540px] max-w-[920px]'
-                : 'w-[46%] min-w-[440px] max-w-[680px]'
-            }`}
-          >
-            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">
-                  {previewDrawer.title || t('aiStudio.visualBuilder.drawerTitle')}
-                </h2>
-                {previewDrawer.subtitle && (
-                  <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                    {previewDrawer.subtitle}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setPreviewWide((v) => !v)}
-                  aria-label={previewWide ? (isEn ? 'Narrow preview' : 'Perkecil pratinjau') : (isEn ? 'Expand preview' : 'Perlebar pratinjau')}
-                  title={previewWide ? (isEn ? 'Split view' : 'Tampilan bagi') : (isEn ? 'Wide preview' : 'Pratinjau lebar')}
-                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  {previewWide ? (
-                    <Minimize2 className="w-4 h-4" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewDrawer(null)}
-                  aria-label={isEn ? 'Close preview' : 'Tutup pratinjau'}
-                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[var(--bg-canvas)]">
-              <VisualBlocksPreviewStage
-                elements={previewDrawer.elements}
-                activities={previewDrawer.activities}
-                courseId={previewDrawer.courseId}
-                compact={false}
-              />
-            </div>
-          </aside>
-        ) : (
-          /* Right Inspector (Desktop XL+, collapsed by default) */
-          rightOpenDesktop && (
-            <div className="hidden xl:block w-[312px] shrink-0 h-full overflow-hidden">
-              {inspectorNode}
-            </div>
-          )
-        )}
+        {/* Docked Side-by-Side Artifacts Preview Pane (Desktop XL+, animated) */}
+        <CollapsiblePane
+          open={Boolean(activeArtifact)}
+          side="right"
+          as="aside"
+          ariaLabel={isEn ? 'Artifacts preview' : 'Pratinjau artefak'}
+          className="hidden xl:block h-full"
+          innerClassName={`h-full border-l border-[var(--border-subtle)] overflow-hidden transition-[width] duration-200 ${
+            previewWide
+              ? 'w-[58vw] min-w-[540px] max-w-[900px]'
+              : 'w-[44vw] min-w-[440px] max-w-[660px]'
+          }`}
+        >
+          {activeArtifact && (
+            <StudioArtifactPane
+              artifacts={threadArtifacts}
+              activeArtifact={activeArtifact}
+              onSelectArtifact={setActiveArtifactId}
+              onClose={() => setActiveArtifactId(null)}
+              wide={previewWide}
+              onToggleWide={() => setPreviewWide((v) => !v)}
+              showWidthToggle={true}
+              onConfirmProposal={handleConfirmProposal}
+              onDiscardProposal={handleCancelProposal}
+              onOpenExecutedEntity={handleOpenExecutedEntity}
+              onOpenInBuilder={handleOpenInBuilder}
+              onRefineInChat={handleApplyTemplate}
+            />
+          )}
+        </CollapsiblePane>
+
+        {/* Right Inspector (Desktop XL+, animated zero-reflow collapse) */}
+        <CollapsiblePane
+          open={rightOpenDesktop && !activeArtifact}
+          side="right"
+          as="div"
+          className="hidden xl:block h-full"
+          innerClassName="w-[312px] h-full overflow-hidden"
+        >
+          {inspectorNode}
+        </CollapsiblePane>
       </div>
 
       {/* Mobile Left Drawer */}
@@ -1062,45 +1113,34 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         <div className="flex-1 min-h-0 overflow-hidden">{inspectorNode}</div>
       </AnimatedDrawer>
 
-      {/* Mobile/Tablet Visual Builder Preview Drawer (< XL; XL+ uses docked split pane above) */}
+      {/* Mobile/Tablet Artifacts Preview Drawer (< XL; XL+ uses docked split pane above) */}
       <AnimatedDrawer
-        open={Boolean(previewDrawer)}
+        open={Boolean(activeArtifact)}
         side="right"
-        onClose={() => setPreviewDrawer(null)}
-        ariaLabel={t('aiStudio.visualBuilder.drawerTitle')}
+        onClose={() => setActiveArtifactId(null)}
+        ariaLabel={isEn ? 'Artifacts preview' : 'Pratinjau artefak'}
         scrimClassName="bg-[var(--scrim)] backdrop-blur-xs xl:hidden"
         panelClassName="w-[740px] max-w-[95vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden xl:hidden"
       >
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">
-              {previewDrawer?.title || t('aiStudio.visualBuilder.drawerTitle')}
-            </h2>
-            {previewDrawer?.subtitle && (
-              <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                {previewDrawer.subtitle}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setPreviewDrawer(null)}
-            aria-label={isEn ? 'Close preview' : 'Tutup pratinjau'}
-            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[var(--bg-canvas)]">
-          {previewDrawer && (
-            <VisualBlocksPreviewStage
-              elements={previewDrawer.elements}
-              activities={previewDrawer.activities}
-              courseId={previewDrawer.courseId}
-              compact={false}
-            />
-          )}
-        </div>
+        {activeArtifact && (
+          <StudioArtifactPane
+            artifacts={threadArtifacts}
+            activeArtifact={activeArtifact}
+            onSelectArtifact={setActiveArtifactId}
+            onClose={() => setActiveArtifactId(null)}
+            wide={false}
+            onToggleWide={() => {}}
+            showWidthToggle={false}
+            onConfirmProposal={handleConfirmProposal}
+            onDiscardProposal={handleCancelProposal}
+            onOpenExecutedEntity={handleOpenExecutedEntity}
+            onOpenInBuilder={handleOpenInBuilder}
+            onRefineInChat={(prompt, mode) => {
+              setActiveArtifactId(null);
+              handleApplyTemplate(prompt, mode);
+            }}
+          />
+        )}
       </AnimatedDrawer>
     </div>
   );

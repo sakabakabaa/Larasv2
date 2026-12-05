@@ -45,6 +45,8 @@ export const TOOL_LABEL_MAP: Record<string, string> = {
   get_activity_elements: 'Blok Visual Builder',
   get_attendance_summary: 'Presensi',
   get_course_students: 'Daftar mahasiswa',
+  get_student_progress: 'Progres mahasiswa',
+  get_assignment_submissions: 'Pengumpulan tugas',
   search_course_files: 'Berkas kelas',
   propose_create_lesson: 'Usulan materi visual',
   propose_create_assignment: 'Usulan draf tugas',

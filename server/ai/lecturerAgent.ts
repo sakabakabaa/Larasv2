@@ -525,13 +525,44 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
   {
     name: 'get_course_students',
     description:
-      'Get the enrolled student roster (name, NIM, major, year) for the selected course. Optionally filter by a search query.',
+      'Get the enrolled student roster (id, name, NIM, class section, major, year) for the selected course. Optionally filter by name, NIM, or class section.',
     parameters: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
-          description: 'Optional substring to filter student name or NIM.',
+          description: 'Optional substring to filter student name, NIM, or class section name.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_student_progress',
+    description:
+      'Get detailed per-student progress in the active course: class section, all assignment scores/missing work, live session attempts, and attendance history. Look up by studentId, NIM, or student name.',
+    parameters: {
+      type: 'object',
+      properties: {
+        studentId: { type: 'string', description: 'Exact student ID if known.' },
+        nim: { type: 'string', description: 'Student NIM (ID number).' },
+        query: { type: 'string', description: 'Student name or NIM substring.' },
+      },
+    },
+  },
+  {
+    name: 'get_assignment_submissions',
+    description:
+      'Get per-student submission status and scores for a specific assignment in this course (including who is missing/unsubmitted, submitted, or graded). Optionally filter by class section or status.',
+    parameters: {
+      type: 'object',
+      properties: {
+        assignmentId: { type: 'string', description: 'Exact assignment ID from list_assignments.' },
+        assignmentTitle: { type: 'string', description: 'Assignment title substring if ID is not known.' },
+        sectionName: { type: 'string', description: 'Optional class section filter (e.g. 1A, 1B).' },
+        status: {
+          type: 'string',
+          enum: ['all', 'missing', 'submitted', 'graded'],
+          description: 'Filter students by submission status (default all).',
         },
       },
     },
@@ -909,7 +940,8 @@ export async function runLecturerAssistantAgent(params: {
     '- When asked to build or create a lesson (materi), tugas (assignment), live session, announcement, exam, or attendance session, ALWAYS call the corresponding `propose_*` tool so the lecturer gets an interactive preview & confirmation card. Never pretend an item was already saved before confirmation.',
     '- When asked to add, edit, or enhance interactive blocks on an EXISTING lesson, assignment, or live class session, ALWAYS inspect existing items first (`list_lessons` / `list_assignments` / `list_live_sessions` and `get_activity_elements`) before calling `propose_update_visual_blocks`.',
     '- For Visual Builder blocks: pick varied interactive elements suited to the topic (e.g. flashcards, accordion, explainer, code_math, mcq, multi_select, categorize, pair_match, sort_list, gap_fill, hotspot, likert_poll, short_answer, writing, file_upload). Never invent fake external image/video URLs — leave mediaUrl empty and provide clear mediaName + altText so the lecturer can attach media in the Visual Builder.',
-    '- Format replies cleanly with concise Markdown (short paragraphs, bullet lists, tables when comparing items, bold labels). Do not dump raw JSON.',
+    '- When the lecturer asks for a graph, chart, score distribution, trend, or visual comparison, query the real course data first and include a fenced ```chart JSON block using this exact schema: {"type":"bar"|"line"|"area"|"donut","title":"...","subtitle":"...","xLabel":"...","yLabel":"...","unit":"%","labels":["..."],"series":[{"name":"...","values":[...]}]}. For conceptual diagrams or flowcharts, you may emit a clean self-contained fenced ```svg block with explicit viewBox and readable labels (no scripts).',
+    '- Format replies cleanly with concise Markdown (short paragraphs, bullet lists, tables when comparing items, bold labels). Do not dump raw JSON outside ```chart blocks.',
     pinnedWeekText,
     fileContextText,
   ]
@@ -1141,24 +1173,217 @@ export async function runLecturerAssistantAgent(params: {
 
         case 'get_course_students': {
           const q = normalizeString(args.query, '', 100).toLowerCase();
-          const allStudents = await enrollmentsRepo.listStudentsForCourses([courseId]);
-          const filtered = q
-            ? allStudents.filter(
-                (s) =>
-                  s.name.toLowerCase().includes(q) ||
-                  (s.nim ?? '').toLowerCase().includes(q)
-              )
-            : allStudents;
-          return {
-            totalEnrolled: allStudents.length,
-            returned: Math.min(filtered.length, 60),
-            students: filtered.slice(0, 60).map((s) => ({
+          const [allStudents, sectionMap] = await Promise.all([
+            enrollmentsRepo.listStudentsForCourses([courseId]),
+            courseSectionsRepo.listSectionAssignmentsForCourse(courseId),
+          ]);
+          const enriched = allStudents.map((s) => {
+            const sec = sectionMap.get(s.id);
+            return {
               id: s.id,
               name: s.name,
               nim: s.nim ?? '',
+              sectionId: sec?.sectionId ?? null,
+              sectionName: sec?.sectionName ?? null,
               major: s.major ?? '',
               year: s.year ?? '',
-            })),
+            };
+          });
+          const filtered = q
+            ? enriched.filter(
+                (s) =>
+                  s.name.toLowerCase().includes(q) ||
+                  s.nim.toLowerCase().includes(q) ||
+                  (s.sectionName ?? '').toLowerCase().includes(q)
+              )
+            : enriched;
+          return {
+            totalEnrolled: enriched.length,
+            returned: Math.min(filtered.length, 120),
+            students: filtered.slice(0, 120),
+          };
+        }
+
+        case 'get_student_progress': {
+          const requestedId = normalizeString(args.studentId, '', 120);
+          const requestedNim = normalizeString(args.nim, '', 60).toLowerCase();
+          const requestedQuery = normalizeString(args.query, '', 100).toLowerCase();
+
+          const [allStudents, sectionMap, asgs, subs, liveList, attSessions] = await Promise.all([
+            enrollmentsRepo.listStudentsForCourses([courseId]),
+            courseSectionsRepo.listSectionAssignmentsForCourse(courseId),
+            assignmentsRepo.listAssignmentsForCourses([courseId]),
+            submissionsRepo.listSubmissionsForCourses([courseId]),
+            liveSessionsRepo.listLiveSessionsForCourses([courseId]),
+            enrollmentsRepo.listAttendanceForCourses([courseId]),
+          ]);
+
+          const matches = allStudents.filter((s) => {
+            if (requestedId && s.id === requestedId) return true;
+            if (requestedNim && (s.nim ?? '').toLowerCase() === requestedNim) return true;
+            if (requestedQuery) {
+              return (
+                s.name.toLowerCase().includes(requestedQuery) ||
+                (s.nim ?? '').toLowerCase().includes(requestedQuery)
+              );
+            }
+            return false;
+          });
+
+          if (matches.length === 0) {
+            return { error: 'No matching enrolled student found in this course.' };
+          }
+          if (matches.length > 1 && !requestedId && !requestedNim) {
+            return {
+              ambiguous: true,
+              message: 'Multiple students matched. Ask the lecturer to clarify or specify NIM.',
+              candidates: matches.slice(0, 10).map((s) => ({
+                id: s.id,
+                name: s.name,
+                nim: s.nim ?? '',
+                sectionName: sectionMap.get(s.id)?.sectionName ?? null,
+              })),
+            };
+          }
+
+          const stu = matches[0];
+          const sec = sectionMap.get(stu.id);
+          const stuSubs = subs.filter((s) => s.studentId === stu.id);
+          const subByAsg = new Map(stuSubs.map((s) => [s.assignmentId, s]));
+
+          const assignments = asgs.map((a) => {
+            const sub = subByAsg.get(a.id);
+            const effectiveScore = sub ? (sub.overrideScore ?? sub.score ?? null) : null;
+            return {
+              assignmentId: a.id,
+              title: a.title,
+              category: a.category,
+              dueDate: a.dueDate,
+              maxPoints: a.points,
+              status: sub ? sub.status : 'missing',
+              score: effectiveScore,
+              released: Boolean(sub?.released),
+              submittedAt: sub?.submittedAt ?? null,
+              feedbackSnippet: sub?.feedback ? sub.feedback.slice(0, 200) : null,
+            };
+          });
+
+          const liveSessions = liveList.map((ls) => {
+            const att = ls.attempts?.[stu.id];
+            return {
+              sessionId: ls.id,
+              title: ls.title,
+              scheduledDate: ls.scheduledDate,
+              checkedIn: Boolean(att),
+              submitted: Boolean(att?.submittedAt),
+              score: typeof att?.score === 'number' ? att.score : null,
+            };
+          });
+
+          const sortedAtt = [...attSessions].sort((a, b) => b.date.localeCompare(a.date));
+          const attCounts = { present: 0, late: 0, absent: 0, excused: 0, unmarked: 0 };
+          const recentAttendance = sortedAtt.slice(0, 16).map((sess) => {
+            const st = sess.records[stu.id] as AttendanceStatus | undefined;
+            if (st && st in attCounts) attCounts[st] += 1;
+            else attCounts.unmarked += 1;
+            return {
+              sessionId: sess.id,
+              title: sess.title,
+              date: sess.date,
+              status: st ?? 'unmarked',
+            };
+          });
+          // Count any sessions beyond the recent 16 slice
+          for (const sess of sortedAtt.slice(16)) {
+            const st = sess.records[stu.id] as AttendanceStatus | undefined;
+            if (st && st in attCounts) attCounts[st] += 1;
+            else attCounts.unmarked += 1;
+          }
+
+          return {
+            student: {
+              id: stu.id,
+              name: stu.name,
+              nim: stu.nim ?? '',
+              sectionName: sec?.sectionName ?? null,
+              major: stu.major ?? '',
+              year: stu.year ?? '',
+            },
+            assignments,
+            liveSessions,
+            attendance: {
+              totalSessions: sortedAtt.length,
+              ...attCounts,
+              recentSessions: recentAttendance,
+            },
+          };
+        }
+
+        case 'get_assignment_submissions': {
+          const requestedId = normalizeString(args.assignmentId, '', 120);
+          const requestedTitle = normalizeString(args.assignmentTitle, '', 120).toLowerCase();
+          const sectionFilter = normalizeString(args.sectionName, '', 40).toLowerCase();
+          const statusFilter = normalizeString(args.status, 'all', 20).toLowerCase();
+
+          const [asgs, allStudents, sectionMap, subs] = await Promise.all([
+            assignmentsRepo.listAssignmentsForCourses([courseId]),
+            enrollmentsRepo.listStudentsForCourses([courseId]),
+            courseSectionsRepo.listSectionAssignmentsForCourse(courseId),
+            submissionsRepo.listSubmissionsForCourses([courseId]),
+          ]);
+
+          const targetAsg =
+            (requestedId ? asgs.find((a) => a.id === requestedId) : undefined) ??
+            (requestedTitle
+              ? asgs.find((a) => a.title.toLowerCase().includes(requestedTitle))
+              : undefined);
+          if (!targetAsg) {
+            return {
+              error: 'Assignment not found in this course. Call list_assignments first to see exact titles and IDs.',
+            };
+          }
+
+          const subByStudent = new Map(
+            subs.filter((s) => s.assignmentId === targetAsg.id).map((s) => [s.studentId, s])
+          );
+
+          let rows = allStudents.map((stu) => {
+            const sub = subByStudent.get(stu.id);
+            const sec = sectionMap.get(stu.id);
+            const status = sub ? sub.status : 'missing';
+            return {
+              studentId: stu.id,
+              name: stu.name,
+              nim: stu.nim ?? '',
+              sectionName: sec?.sectionName ?? null,
+              status,
+              score: sub ? (sub.overrideScore ?? sub.score ?? null) : null,
+              released: Boolean(sub?.released),
+              submittedAt: sub?.submittedAt ?? null,
+            };
+          });
+
+          if (sectionFilter) {
+            rows = rows.filter((r) => (r.sectionName ?? '').toLowerCase() === sectionFilter);
+          }
+          if (statusFilter === 'missing') {
+            rows = rows.filter((r) => r.status === 'missing');
+          } else if (statusFilter === 'submitted') {
+            rows = rows.filter((r) => r.status === 'submitted');
+          } else if (statusFilter === 'graded') {
+            rows = rows.filter((r) => r.status === 'graded');
+          }
+
+          return {
+            assignment: {
+              id: targetAsg.id,
+              title: targetAsg.title,
+              dueDate: targetAsg.dueDate,
+              points: targetAsg.points,
+              published: targetAsg.published,
+            },
+            totalMatched: rows.length,
+            students: rows.slice(0, 120),
           };
         }
 
