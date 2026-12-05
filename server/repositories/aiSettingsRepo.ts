@@ -5,6 +5,7 @@ import {
   aiProviders as aiProvidersTable,
   aiSettings as aiSettingsTable,
   aiUsageDaily,
+  courses as coursesTable,
   users,
 } from '../db/schema.ts';
 import { decryptSecret, encryptSecret, maskSecret } from '../ai/secretCrypto.ts';
@@ -16,8 +17,11 @@ import {
   getRangeBounds,
   normalizeQuotaDefaults,
   normalizeUsageFeatureKey,
+  type AdminAiCourseUsageRow,
   type AdminAiDailyPoint,
   type AdminAiLecturerRow,
+  type AdminAiModelUsageRow,
+  type AdminAiStudentRow,
   type AdminAiUsageAnalytics,
   type AiFeatureUsageItem,
   type AiLecturerQuotaOverride,
@@ -118,7 +122,13 @@ export async function getAiSettingsState(options?: string | { includeInactive?: 
     db
       .select()
       .from(aiUsageDaily)
-      .where(and(eq(aiUsageDaily.day, today), sql`${aiUsageDaily.feature} NOT LIKE 'student:%'`)),
+      .where(
+        and(
+          eq(aiUsageDaily.day, today),
+          sql`${aiUsageDaily.feature} NOT LIKE 'student:%'`,
+          sql`${aiUsageDaily.feature} NOT LIKE 'model:%'`
+        )
+      ),
   ]);
 
   const providers: CustomProviderConfig[] = [
@@ -398,7 +408,13 @@ export async function incrementAiUsageRecord(
   promptLen: number,
   outputLen: number,
   countRequest = true,
-  actualTokens?: number
+  actualTokens?: number,
+  meta?: {
+    providerId?: string;
+    model?: string;
+    studentId?: string;
+    courseId?: string;
+  }
 ): Promise<void> {
   const db = getDb();
   const now = new Date();
@@ -408,6 +424,7 @@ export async function incrementAiUsageRecord(
     typeof actualTokens === 'number' && Number.isFinite(actualTokens) && actualTokens > 0
       ? Math.round(actualTokens)
       : Math.max(0, Math.round((promptLen + outputLen) / 3.5));
+  const reqDelta = countRequest ? 1 : 0;
 
   await db
     .insert(aiUsageDaily)
@@ -416,7 +433,7 @@ export async function incrementAiUsageRecord(
       lecturerId,
       feature,
       day,
-      requests: countRequest ? 1 : 0,
+      requests: reqDelta,
       estimatedTokens: tokensToAdd,
       createdAt: now,
       updatedAt: now,
@@ -424,11 +441,62 @@ export async function incrementAiUsageRecord(
     .onConflictDoUpdate({
       target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
       set: {
-        requests: sql`${aiUsageDaily.requests} + ${countRequest ? 1 : 0}`,
+        requests: sql`${aiUsageDaily.requests} + ${reqDelta}`,
         estimatedTokens: sql`${aiUsageDaily.estimatedTokens} + ${tokensToAdd}`,
         updatedAt: now,
       },
     });
+
+  // Attribute student token usage onto their student:<courseId> daily row (requests already incremented by reserveStudentAiMessage)
+  if (meta?.studentId && meta?.courseId && tokensToAdd > 0) {
+    const studentFeature = `student:${meta.courseId}`;
+    const studentRowId = `${meta.studentId}:${studentFeature}:${day}`;
+    await db
+      .insert(aiUsageDaily)
+      .values({
+        id: studentRowId,
+        lecturerId: meta.studentId,
+        feature: studentFeature,
+        day,
+        requests: 0,
+        estimatedTokens: tokensToAdd,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
+        set: {
+          estimatedTokens: sql`${aiUsageDaily.estimatedTokens} + ${tokensToAdd}`,
+          updatedAt: now,
+        },
+      });
+  }
+
+  // Record provider/model rollup row (excluded from total/lecturer/student sums to prevent double counting)
+  if (meta?.providerId && meta?.model) {
+    const modelFeature = `model:${meta.providerId}|${meta.model}`;
+    const modelRowId = `model_rollup:${modelFeature}:${day}`;
+    await db
+      .insert(aiUsageDaily)
+      .values({
+        id: modelRowId,
+        lecturerId: 'model_rollup',
+        feature: modelFeature,
+        day,
+        requests: reqDelta,
+        estimatedTokens: tokensToAdd,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
+        set: {
+          requests: sql`${aiUsageDaily.requests} + ${reqDelta}`,
+          estimatedTokens: sql`${aiUsageDaily.estimatedTokens} + ${tokensToAdd}`,
+          updatedAt: now,
+        },
+      });
+  }
 }
 
 export async function incrementActivityGenerationRecord(
@@ -663,30 +731,66 @@ export async function getAdminAiUsageAnalytics(
   const queryMaxDay =
     rangeBounds.endDay > monthBounds.endDay ? rangeBounds.endDay : monthBounds.endDay;
 
-  const [quotaDefaults, activeProviders, lecturerUsers, overrideRows, allUsageRows] =
-    await Promise.all([
-      getAiQuotaDefaults(),
-      db
-        .select({ id: aiProvidersTable.id })
-        .from(aiProvidersTable)
-        .where(eq(aiProvidersTable.active, true)),
-      db
-        .select({
-          id: users.id,
-          name: users.name,
-          email: users.email,
-          initials: users.initials,
-        })
-        .from(users)
-        .where(eq(users.role, 'dosen'))
-        .orderBy(asc(users.name)),
-      db.select().from(aiLecturerQuotas),
-      db
-        .select()
-        .from(aiUsageDaily)
-        .where(and(gte(aiUsageDaily.day, queryMinDay), lte(aiUsageDaily.day, queryMaxDay))),
-    ]);
+  const [
+    quotaDefaults,
+    allProviderRows,
+    lecturerUsers,
+    studentUsers,
+    courseRows,
+    overrideRows,
+    allUsageRows,
+  ] = await Promise.all([
+    getAiQuotaDefaults(),
+    db
+      .select({
+        id: aiProvidersTable.id,
+        name: aiProvidersTable.name,
+        active: aiProvidersTable.active,
+      })
+      .from(aiProvidersTable),
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        initials: users.initials,
+      })
+      .from(users)
+      .where(eq(users.role, 'dosen'))
+      .orderBy(asc(users.name)),
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        nim: users.nim,
+        email: users.email,
+        initials: users.initials,
+      })
+      .from(users)
+      .where(eq(users.role, 'mahasiswa'))
+      .orderBy(asc(users.name)),
+    db
+      .select({
+        id: coursesTable.id,
+        code: coursesTable.code,
+        title: coursesTable.title,
+        instructor: coursesTable.instructor,
+      })
+      .from(coursesTable),
+    db.select().from(aiLecturerQuotas),
+    db
+      .select()
+      .from(aiUsageDaily)
+      .where(and(gte(aiUsageDaily.day, queryMinDay), lte(aiUsageDaily.day, queryMaxDay))),
+  ]);
 
+  const activeProviders = allProviderRows.filter((p) => p.active);
+  const providerNameMap = new Map<string, string>([
+    ['builtin-gemini', DEFAULT_PROVIDER.name],
+    ...allProviderRows.map((p): [string, string] => [p.id, p.name]),
+  ]);
+  const courseMap = new Map(courseRows.map((c) => [c.id, c]));
+  const studentMap = new Map(studentUsers.map((s) => [s.id, s]));
   const overrideMap = new Map(overrideRows.map((o) => [o.lecturerId, o]));
   const dailyMap = new Map<string, AdminAiDailyPoint>();
   for (const day of rangeBounds.days) {
@@ -698,8 +802,13 @@ export async function getAdminAiUsageAnalytics(
   let totalGenerations = 0;
   let prevTokens = 0;
   let prevRequests = 0;
+  let lecturerTokens = 0;
+  let lecturerRequests = 0;
+  let studentTokens = 0;
+  let studentRequests = 0;
 
   const featureTotals = new Map<string, { tokens: number; requests: number }>();
+  const modelTotals = new Map<string, { providerId: string; model: string; tokens: number; requests: number }>();
 
   interface LecturerAccumulator {
     rangeTokens: number;
@@ -708,6 +817,22 @@ export async function getAdminAiUsageAnalytics(
     monthlyTokens: number;
     monthlyGenerations: number;
     featureTokens: Map<string, number>;
+    lastActiveDay: string | null;
+  }
+
+  interface StudentAccumulator {
+    rangeTokens: number;
+    rangeRequests: number;
+    monthlyTokens: number;
+    monthlyRequests: number;
+    byCourse: Map<string, { requests: number; tokens: number }>;
+    lastActiveDay: string | null;
+  }
+
+  interface CourseAccumulator {
+    studentRequests: number;
+    studentTokens: number;
+    studentIds: Set<string>;
     lastActiveDay: string | null;
   }
 
@@ -729,15 +854,66 @@ export async function getAdminAiUsageAnalytics(
     return acc;
   };
 
+  const stuStats = new Map<string, StudentAccumulator>();
+  const getStuAcc = (id: string): StudentAccumulator => {
+    let acc = stuStats.get(id);
+    if (!acc) {
+      acc = {
+        rangeTokens: 0,
+        rangeRequests: 0,
+        monthlyTokens: 0,
+        monthlyRequests: 0,
+        byCourse: new Map<string, { requests: number; tokens: number }>(),
+        lastActiveDay: null,
+      };
+      stuStats.set(id, acc);
+    }
+    return acc;
+  };
+
+  const courseStats = new Map<string, CourseAccumulator>();
+  const getCourseAcc = (id: string): CourseAccumulator => {
+    let acc = courseStats.get(id);
+    if (!acc) {
+      acc = {
+        studentRequests: 0,
+        studentTokens: 0,
+        studentIds: new Set<string>(),
+        lastActiveDay: null,
+      };
+      courseStats.set(id, acc);
+    }
+    return acc;
+  };
+
   const lecturerIdSet = new Set(lecturerUsers.map((u) => u.id));
 
   for (const row of allUsageRows) {
+    const isModelRollupRow = row.feature.startsWith('model:');
     const isStudentRow = row.feature.startsWith('student:');
     const isActivityGenRow = row.feature === 'activityGeneration';
     const isRpsActivityRow = row.feature === 'rpsAndActivity';
     const inRange = row.day >= rangeBounds.startDay && row.day <= rangeBounds.endDay;
     const inPrev = row.day >= rangeBounds.prevStartDay && row.day <= rangeBounds.prevEndDay;
     const inMonth = row.day >= monthBounds.startDay && row.day <= monthBounds.endDay;
+
+    if (isModelRollupRow) {
+      if (inRange) {
+        const raw = row.feature.slice('model:'.length);
+        const sep = raw.indexOf('|');
+        const providerId = sep >= 0 ? raw.slice(0, sep) : 'unknown';
+        const model = sep >= 0 ? raw.slice(sep + 1) : raw;
+        const key = `${providerId}|${model}`;
+        const prevM = modelTotals.get(key) ?? { providerId, model, tokens: 0, requests: 0 };
+        modelTotals.set(key, {
+          providerId,
+          model,
+          tokens: prevM.tokens + row.estimatedTokens,
+          requests: prevM.requests + row.requests,
+        });
+      }
+      continue;
+    }
 
     if (inRange) {
       totalTokens += row.estimatedTokens;
@@ -752,6 +928,14 @@ export async function getAdminAiUsageAnalytics(
           tokens: prevF.tokens + row.estimatedTokens,
           requests: prevF.requests + row.requests,
         });
+      }
+
+      if (isStudentRow) {
+        studentTokens += row.estimatedTokens;
+        studentRequests += row.requests;
+      } else {
+        lecturerTokens += row.estimatedTokens;
+        if (!isActivityGenRow) lecturerRequests += row.requests;
       }
 
       const dayPoint = dailyMap.get(row.day);
@@ -771,8 +955,44 @@ export async function getAdminAiUsageAnalytics(
       }
     }
 
+    // Per-student and per-course attribution for student:<courseId> rows
+    if (isStudentRow) {
+      const courseId = row.feature.slice('student:'.length);
+      const stuAcc = getStuAcc(row.lecturerId);
+      if (inRange) {
+        stuAcc.rangeTokens += row.estimatedTokens;
+        stuAcc.rangeRequests += row.requests;
+        const prevC = stuAcc.byCourse.get(courseId) ?? { requests: 0, tokens: 0 };
+        stuAcc.byCourse.set(courseId, {
+          requests: prevC.requests + row.requests,
+          tokens: prevC.tokens + row.estimatedTokens,
+        });
+
+        const cAcc = getCourseAcc(courseId);
+        cAcc.studentRequests += row.requests;
+        cAcc.studentTokens += row.estimatedTokens;
+        if (row.requests > 0 || row.estimatedTokens > 0) {
+          cAcc.studentIds.add(row.lecturerId);
+          if (!cAcc.lastActiveDay || row.day > cAcc.lastActiveDay) {
+            cAcc.lastActiveDay = row.day;
+          }
+        }
+      }
+      if (inMonth) {
+        stuAcc.monthlyTokens += row.estimatedTokens;
+        stuAcc.monthlyRequests += row.requests;
+      }
+      if (
+        (row.estimatedTokens > 0 || row.requests > 0) &&
+        (!stuAcc.lastActiveDay || row.day > stuAcc.lastActiveDay)
+      ) {
+        stuAcc.lastActiveDay = row.day;
+      }
+      continue;
+    }
+
     // Per-lecturer attribution (exclude student:* rows and system placeholder)
-    if (!isStudentRow && row.lecturerId !== 'system' && lecturerIdSet.has(row.lecturerId)) {
+    if (row.lecturerId !== 'system' && lecturerIdSet.has(row.lecturerId)) {
       const acc = getAcc(row.lecturerId);
       if (inRange) {
         acc.rangeTokens += row.estimatedTokens;
@@ -810,6 +1030,24 @@ export async function getAdminAiUsageAnalytics(
       tokens: stats.tokens,
       requests: stats.requests,
       sharePct: totalTokens > 0 ? Math.round((stats.tokens / totalTokens) * 100) : 0,
+    }))
+    .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+
+  const modelTotalTokens = Array.from(modelTotals.values()).reduce((s, m) => s + m.tokens, 0);
+  const modelTotalReqs = Array.from(modelTotals.values()).reduce((s, m) => s + m.requests, 0);
+  const byModel: AdminAiModelUsageRow[] = Array.from(modelTotals.values())
+    .map((m) => ({
+      providerId: m.providerId,
+      providerName: providerNameMap.get(m.providerId) ?? m.providerId,
+      model: m.model,
+      tokens: m.tokens,
+      requests: m.requests,
+      sharePct:
+        modelTotalTokens > 0
+          ? Math.round((m.tokens / modelTotalTokens) * 100)
+          : modelTotalReqs > 0
+            ? Math.round((m.requests / modelTotalReqs) * 100)
+            : 0,
     }))
     .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
 
@@ -894,6 +1132,65 @@ export async function getAdminAiUsageAnalytics(
         a.name.localeCompare(b.name)
     );
 
+  let activeStudents = 0;
+  const students: AdminAiStudentRow[] = Array.from(stuStats.entries())
+    .map(([studentId, acc]) => {
+      const u = studentMap.get(studentId);
+      if (acc.rangeRequests > 0 || acc.rangeTokens > 0) {
+        activeStudents += 1;
+      }
+      const coursesUsed = Array.from(acc.byCourse.entries())
+        .map(([courseId, stats]) => ({
+          courseId,
+          courseCode: courseMap.get(courseId)?.code ?? courseId,
+          requests: stats.requests,
+          tokens: stats.tokens,
+        }))
+        .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+
+      return {
+        studentId,
+        name: u?.name ?? studentId,
+        nim: u?.nim ?? null,
+        email: u?.email ?? '',
+        initials: u?.initials ?? 'ST',
+        rangeTokens: acc.rangeTokens,
+        rangeRequests: acc.rangeRequests,
+        monthlyTokens: acc.monthlyTokens,
+        monthlyRequests: acc.monthlyRequests,
+        coursesUsed,
+        lastActiveDay: acc.lastActiveDay,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.rangeTokens - a.rangeTokens ||
+        b.rangeRequests - a.rangeRequests ||
+        b.monthlyTokens - a.monthlyTokens ||
+        a.name.localeCompare(b.name)
+    );
+
+  const courses: AdminAiCourseUsageRow[] = Array.from(courseStats.entries())
+    .map(([courseId, acc]) => {
+      const c = courseMap.get(courseId);
+      return {
+        courseId,
+        code: c?.code ?? courseId,
+        title: c?.title ?? courseId,
+        lecturerName: c?.instructor ?? '—',
+        studentRequests: acc.studentRequests,
+        studentTokens: acc.studentTokens,
+        uniqueStudents: acc.studentIds.size,
+        lastActiveDay: acc.lastActiveDay,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.studentTokens - a.studentTokens ||
+        b.studentRequests - a.studentRequests ||
+        a.code.localeCompare(b.code)
+    );
+
   const tokenDeltaPct =
     prevTokens > 0 ? Math.round(((totalTokens - prevTokens) / prevTokens) * 100) : null;
 
@@ -919,11 +1216,19 @@ export async function getAdminAiUsageAnalytics(
       prevTokens,
       prevRequests,
       tokenDeltaPct,
+      lecturerTokens,
+      lecturerRequests,
+      studentTokens,
+      studentRequests,
+      activeStudents,
     },
     dailySeries,
     byFeature,
+    byModel,
     quotaDefaults,
     lecturers,
+    students,
+    courses,
   };
 }
 

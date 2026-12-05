@@ -64,6 +64,7 @@ import {
   PanelHeader,
   PanelToggle,
   SegmentedControl,
+  ToolbarPrimaryButton,
   ToolbarSearchInput,
   ToolbarTitle,
   useWorkspacePanelState,
@@ -1704,12 +1705,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </FilterButton>
 
                 {isLecturer && location.kind !== 'trash' && (
-                  <button
+                  <ToolbarPrimaryButton
                     ref={createBtnRef}
-                    type="button"
-                    aria-label={t('files.create.aria')}
+                    label={t('files.create.aria')}
                     aria-expanded={Boolean(createMenu)}
-                    title={t('files.create.aria')}
                     onClick={(e) => {
                       e.stopPropagation();
                       setFilterPopover(null);
@@ -1724,11 +1723,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         right: Math.max(12, window.innerWidth - rect.right),
                       });
                     }}
-                    className={`inline-flex items-center justify-center gap-1 ${WS_CONTROL_H} px-2.5 ${WS_CONTROL_RADIUS} bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)] transition-colors shrink-0`}
-                  >
-                    <Plus className="w-4 h-4 shrink-0" />
-                    <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
-                  </button>
+                    className="px-2.5 sm:px-2.5 gap-1"
+                    icon={<Plus className="w-4 h-4 shrink-0" />}
+                    badge={<ChevronDown className="w-3 h-3 opacity-80 shrink-0" />}
+                  />
                 )}
 
                 <PanelToggle

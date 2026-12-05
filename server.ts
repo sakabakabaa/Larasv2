@@ -1959,6 +1959,7 @@ app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, r
     const {
       code,
       title,
+      semester: rawSemester,
       termId: rawTermId,
       curriculumSemester: rawCurriculumSemester,
       scheduleLabel,
@@ -1968,6 +1969,7 @@ app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, r
     } = req.body as {
       code?: string;
       title?: string;
+      semester?: unknown;
       termId?: unknown;
       curriculumSemester?: unknown;
       scheduleLabel?: string;
@@ -1980,12 +1982,16 @@ app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, r
     }
 
     const termId = typeof rawTermId === 'string' ? rawTermId.trim() : '';
-    if (!termId) {
-      return res.status(400).json({ error: 'Academic term (termId) is required.' });
-    }
-    const linkedTerm = await academicCalendarRepo.findAcademicTermById(termId);
-    if (!linkedTerm) {
-      return res.status(404).json({ error: 'Selected academic term was not found.' });
+    const fallbackSemester = typeof rawSemester === 'string' ? rawSemester.trim() : '';
+    let linkedTerm: Awaited<ReturnType<typeof academicCalendarRepo.findAcademicTermById>> = null;
+    if (termId) {
+      linkedTerm = await academicCalendarRepo.findAcademicTermById(termId);
+      if (!linkedTerm) {
+        return res.status(404).json({ error: 'Selected academic term was not found.' });
+      }
+    } else if (!fallbackSemester) {
+      const terms = await academicCalendarRepo.listAcademicTerms();
+      linkedTerm = terms.find((t) => t.isCurrent) ?? terms[0] ?? null;
     }
 
     let curriculumSemester: number | null = null;
@@ -1997,9 +2003,10 @@ app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, r
       curriculumSemester = parsed;
     }
 
-    const semesterLabel =
-      linkedTerm.name.trim() ||
-      `${linkedTerm.semester === 'genap' ? 'Genap' : 'Ganjil'} ${linkedTerm.academicYear}`;
+    const semesterLabel = linkedTerm
+      ? linkedTerm.name.trim() ||
+        `${linkedTerm.semester === 'genap' ? 'Genap' : 'Ganjil'} ${linkedTerm.academicYear}`
+      : fallbackSemester || 'Ganjil 2026/2027';
 
     const course = await coursesRepo.createCourseRecord({
       lecturerId: lecturer.id,
@@ -2007,8 +2014,8 @@ app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, r
       code,
       title,
       semester: semesterLabel,
-      termId: linkedTerm.id,
-      academicYear: linkedTerm.academicYear,
+      termId: linkedTerm?.id ?? null,
+      academicYear: linkedTerm?.academicYear,
       curriculumSemester,
       scheduleLabel,
       room,
@@ -11676,6 +11683,8 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       const safeQuizLanguage = sanitizePromptMetadata(language || 'en', 32) || 'en';
       const result = await generateTextWithAI({
         lecturerId: aiOwnerId,
+        studentId: user.role === 'mahasiswa' ? user.id : undefined,
+        courseId: requestedCourseId || undefined,
         signal: disconnectSignal(res),
         countRequest: true,
         feature,
@@ -11707,6 +11716,8 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       : null;
     const result = await generateTextWithAI({
       lecturerId: aiOwnerId,
+      studentId: user.role === 'mahasiswa' ? user.id : undefined,
+      courseId: requestedCourseId || undefined,
       signal: disconnectSignal(res),
       countRequest: true,
       feature,
@@ -14021,8 +14032,11 @@ app.post('/api/academic-calendar/extract-pdf', requireAuth, requireAdmin, async 
 
 app.get('/api/academic-calendar/export', requireAuth, requireAdmin, async (_req: AuthedRequest, res, next) => {
   try {
-    const events = await academicCalendarRepo.listAcademicCalendarEvents();
-    const payload = exportAcademicEventsToV1Json(events);
+    const [events, terms] = await Promise.all([
+      academicCalendarRepo.listAcademicCalendarEvents(),
+      academicCalendarRepo.listAcademicTerms(),
+    ]);
+    const payload = exportAcademicEventsToV1Json(events, terms);
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json(payload);
   } catch (err) {

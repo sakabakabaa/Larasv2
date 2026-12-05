@@ -346,6 +346,8 @@ export async function runStudentStudyAgent(
     tools: activeTools,
     maxSteps: 5,
     lecturerId: lecturerOwnerId,
+    studentId: isStudent ? user.id : undefined,
+    courseId,
     signal,
     onToolCall: async (name, args) => {
       switch (name) {

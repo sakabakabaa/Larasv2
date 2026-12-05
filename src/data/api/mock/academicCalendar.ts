@@ -418,7 +418,10 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
     exportEvents() {
       return store.runQuery(() => {
         ensureArrays();
-        return exportAcademicEventsToV1Json(store.workspace.academicCalendarEvents ?? []);
+        return exportAcademicEventsToV1Json(
+          store.workspace.academicCalendarEvents ?? [],
+          store.workspace.academicTerms ?? []
+        );
       });
     },
   };

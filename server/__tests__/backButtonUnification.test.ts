@@ -66,6 +66,8 @@ const ALLOWED_LEFT_ICON_FILES: Record<string, string> = {
   'src/components/UserMenu.tsx': 'Language selector sub-panel back-to-menu button (in-popover navigation, not route back)',
   'src/components/grading/LiveClassGradingView.tsx': 'Participant pagination previous-student chevron and unsaved-guarded dense-toolbar return control',
   'src/components/preview/PdfCanvasViewer.tsx': 'PDF preview previous-page pagination chevron',
+  'src/components/builder/elements/FlashcardsElement.tsx': 'Flashcards previous-card navigation chevron',
+  'src/components/admin/AdminAcademicCalendarView.tsx': 'Admin academic calendar previous-month navigation chevron',
 };
 
 test('BackButton component exists, uses goBack, ChevronLeft, 44px touch target, and data-back-button', () => {

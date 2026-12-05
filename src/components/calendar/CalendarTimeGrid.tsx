@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   type CalendarDisplayEvent,
   formatMinutesToHHMM,
+  layoutAllDayEventSpans,
   layoutOverlappingEvents,
 } from '../../shared/calendarLayout';
 import type { CalendarNavDirection } from '../../shared/calendarMotionHelpers';
@@ -21,6 +22,7 @@ const START_HOUR = 6;
 const END_HOUR = 22; // exclusive end at 22:00 (16 hours total)
 const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
 const HOUR_HEIGHT = 60; // 1px per minute for crisp Apple Calendar proportions
+const MAX_VISIBLE_ALL_DAY_LANES = 3;
 
 interface CalendarTimeGridProps {
   dates: string[];
@@ -91,28 +93,46 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
+  const [allDayExpanded, setAllDayExpanded] = useState(false);
+  useEffect(() => {
+    setAllDayExpanded(false);
+  }, [periodKey]);
+
   const eventsByDate = useMemo(() => {
-    const allDayMap = new Map<string, CalendarDisplayEvent[]>();
+    const allDayList: CalendarDisplayEvent[] = [];
     const timedMap = new Map<string, CalendarDisplayEvent[]>();
+    const dateSet = new Set(dates);
     for (const d of dates) {
-      allDayMap.set(d, []);
       timedMap.set(d, []);
     }
     for (const ev of events) {
-      if (!allDayMap.has(ev.date)) continue;
+      if (!dateSet.has(ev.date)) continue;
       if (ev.allDay) {
-        allDayMap.get(ev.date)!.push(ev);
+        allDayList.push(ev);
       } else {
         timedMap.get(ev.date)!.push(ev);
       }
     }
-    return { allDayMap, timedMap };
+    return { allDayList, timedMap };
   }, [dates, events]);
 
-  const hasAnyAllDay = useMemo(
-    () => dates.some((d) => (eventsByDate.allDayMap.get(d)?.length ?? 0) > 0),
-    [dates, eventsByDate]
+  const allDayLayout = useMemo(
+    () => layoutAllDayEventSpans(dates, eventsByDate.allDayList),
+    [dates, eventsByDate.allDayList]
   );
+
+  const hasAnyAllDay = allDayLayout.spans.length > 0;
+  const hiddenAllDayCount = Math.max(0, allDayLayout.laneCount - MAX_VISIBLE_ALL_DAY_LANES);
+  const visibleAllDaySpans = useMemo(
+    () =>
+      allDayExpanded
+        ? allDayLayout.spans
+        : allDayLayout.spans.filter((s) => s.lane < MAX_VISIBLE_ALL_DAY_LANES),
+    [allDayExpanded, allDayLayout.spans]
+  );
+  const visibleAllDayLaneCount = allDayExpanded
+    ? allDayLayout.laneCount
+    : Math.min(allDayLayout.laneCount, MAX_VISIBLE_ALL_DAY_LANES);
 
   const isSingleDay = dates.length === 1;
   const totalHeight = HOURS.length * HOUR_HEIGHT;
@@ -207,82 +227,123 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
         </div>
       </div>
 
-      {/* Smoothly Collapsible Sticky All-Day & Assignment Deadlines Tray */}
+      {/* Smoothly Collapsible Sticky All-Day & Assignment Deadlines Tray (Spanning Bars + 3-Row Cap) */}
       <AnimatedAccordion
         open={hasAnyAllDay}
         className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40"
       >
-        <div className="flex">
-          <div className="w-14 sm:w-16 shrink-0 border-r border-[var(--border-subtle)]/70 px-1.5 py-2 flex items-start justify-end">
+        <div className="flex" style={{ paddingRight: scrollbarWidth }}>
+          <div className="w-14 sm:w-16 shrink-0 border-r border-[var(--border-subtle)]/70 px-1.5 py-1.5 flex flex-col items-end justify-between gap-1">
             <span className="text-[10px] font-medium text-[var(--text-ink-3)] leading-tight text-right">
               {allDayLabel}
             </span>
+            {hiddenAllDayCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setAllDayExpanded((v) => !v)}
+                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
+              >
+                {allDayExpanded ? (
+                  <>
+                    <ChevronUp className="w-3 h-3" />
+                    <span>{lang === 'en' ? 'Less' : 'Ringkas'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3 h-3" />
+                    <span>+{hiddenAllDayCount}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
-          <div
-            className="flex-1 grid"
-            style={{ gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))` }}
-          >
-            {dates.map((iso) => {
-              const items = eventsByDate.allDayMap.get(iso) ?? [];
-              return (
+          <div className="flex-1 relative py-1">
+            {/* Subtle background day column dividers */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 grid"
+              style={{ gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))` }}
+            >
+              {dates.map((iso) => (
                 <div
-                  key={`allday-${iso}`}
-                  className="p-1 space-y-1 border-r last:border-r-0 border-[var(--border-subtle)]/60 min-h-[34px]"
+                  key={`allday-bg-${iso}`}
+                  className="border-r last:border-r-0 border-[var(--border-subtle)]/60"
+                />
+              ))}
+            </div>
+
+            {/* Spanning horizontal bars packed into compact lanes */}
+            <div
+              className="relative grid gap-y-1 px-1"
+              style={{
+                gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${Math.max(1, visibleAllDayLaneCount)}, minmax(24px, auto))`,
+              }}
+            >
+              <AnimatePresence initial={false}>
+                {visibleAllDaySpans.map((span) => {
+                  const ev = span.event;
+                  const selected = ev.id === selectedEventId;
+                  const radiusClass = `${span.continuesLeft ? 'rounded-l-none' : 'rounded-l-md'} ${
+                    span.continuesRight ? 'rounded-r-none' : 'rounded-r-md'
+                  }`;
+                  return (
+                    <motion.button
+                      key={span.id}
+                      type="button"
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: -2 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
+                      whileTap={reducedMotion ? undefined : { scale: 0.99 }}
+                      transition={
+                        reducedMotion
+                          ? { duration: 0.08 }
+                          : { duration: 0.14, ease: CALM_EASE }
+                      }
+                      onClick={() => onSelectEvent(ev)}
+                      title={ev.title}
+                      style={{
+                        gridColumn: `${span.startCol + 1} / span ${span.spanCols}`,
+                        gridRow: span.lane + 1,
+                        backgroundColor: `color-mix(in srgb, ${ev.accentColor} 14%, var(--bg-surface))`,
+                        borderColor: `color-mix(in srgb, ${ev.accentColor} 32%, transparent)`,
+                      }}
+                      className={`mx-0.5 text-left px-2 py-0.5 ${radiusClass} border flex items-center gap-1.5 min-w-0 transition-[filter,box-shadow] hover:brightness-97 ${
+                        selected
+                          ? 'ring-2 ring-[var(--brand-action)] ring-offset-1 ring-offset-[var(--bg-surface)]'
+                          : ''
+                      }`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: ev.accentColor }}
+                      />
+                      <span
+                        className={`text-[11px] font-semibold text-[var(--text-ink)] truncate ${
+                          ev.completed ? 'line-through opacity-60' : ''
+                        }`}
+                      >
+                        {ev.title}
+                      </span>
+                    </motion.button>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+
+            {hiddenAllDayCount > 0 && !allDayExpanded && (
+              <div className="relative px-1.5 pt-1 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setAllDayExpanded(true)}
+                  className="text-[10.5px] font-semibold text-[var(--brand-text)] hover:underline"
                 >
-                  <AnimatePresence initial={false}>
-                    {items.map((ev) => {
-                      const selected = ev.id === selectedEventId;
-                      const spanContinuesLeft = Boolean(ev.isMultiDay && (ev.daySpanIndex ?? 0) > 0);
-                      const spanContinuesRight = Boolean(
-                        ev.isMultiDay &&
-                          ev.daySpanTotal &&
-                          (ev.daySpanIndex ?? 0) < ev.daySpanTotal - 1
-                      );
-                      const radiusClass = `${spanContinuesLeft ? 'rounded-l-none' : 'rounded-l-md'} ${
-                        spanContinuesRight ? 'rounded-r-none' : 'rounded-r-md'
-                      }`;
-                      return (
-                        <motion.button
-                          key={ev.id}
-                          type="button"
-                          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: -3 }}
-                          animate={{ opacity: 1, scale: 1, y: 0 }}
-                          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95 }}
-                          whileTap={reducedMotion ? undefined : { scale: 0.98 }}
-                          transition={
-                            reducedMotion
-                              ? { duration: 0.08 }
-                              : { duration: 0.16, ease: CALM_EASE }
-                          }
-                          onClick={() => onSelectEvent(ev)}
-                          style={{
-                            backgroundColor: `color-mix(in srgb, ${ev.accentColor} 14%, var(--bg-surface))`,
-                            borderColor: `color-mix(in srgb, ${ev.accentColor} 32%, transparent)`,
-                          }}
-                          className={`w-full text-left px-1.5 py-1 ${radiusClass} border flex items-center gap-1.5 transition-[filter,box-shadow] hover:brightness-97 ${
-                            selected
-                              ? 'ring-2 ring-[var(--brand-action)] ring-offset-1 ring-offset-[var(--bg-surface)]'
-                              : ''
-                          }`}
-                        >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: ev.accentColor }}
-                          />
-                          <span
-                            className={`text-[11px] font-semibold text-[var(--text-ink)] truncate ${
-                              ev.completed ? 'line-through opacity-60' : ''
-                            }`}
-                          >
-                            {ev.title}
-                          </span>
-                        </motion.button>
-                      );
-                    })}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
+                  {lang === 'en'
+                    ? `+${hiddenAllDayCount} more row${hiddenAllDayCount > 1 ? 's' : ''}`
+                    : `+${hiddenAllDayCount} baris lainnya`}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </AnimatedAccordion>

@@ -174,6 +174,8 @@ export async function generateTextWithAI(options: {
   inlineAudioOrImage?: { mimeType: string; data: string };
   maxOutputTokens?: number;
   lecturerId?: string;
+  studentId?: string;
+  courseId?: string;
   signal?: AbortSignal;
   countRequest?: boolean;
 }, transportDeps: { fetch?: typeof fetch; lookup?: ProviderDnsLookup; timeoutMs?: number } = {}): Promise<{ text: string; modelUsed: string; providerName: string }> {
@@ -281,7 +283,13 @@ export async function generateTextWithAI(options: {
         options.prompt.length,
         out.length,
         options.countRequest,
-        actualTokens
+        actualTokens,
+        {
+          providerId: provider.id,
+          model: choice.model || provider.model,
+          studentId: options.studentId,
+          courseId: options.courseId,
+        }
       );
       return {
         text: out,
@@ -331,7 +339,13 @@ export async function generateTextWithAI(options: {
       options.prompt.length,
       text.length,
       options.countRequest,
-      actualTokens
+      actualTokens,
+      {
+        providerId: provider.id,
+        model,
+        studentId: options.studentId,
+        courseId: options.courseId,
+      }
     );
     return { text, modelUsed: model, providerName: provider.name };
   } catch (error) {
@@ -373,6 +387,8 @@ export async function runAgenticChatWithAI(
     onToolCall: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
     maxSteps?: number;
     lecturerId?: string;
+    studentId?: string;
+    courseId?: string;
     signal?: AbortSignal;
     countRequest?: boolean;
   },
@@ -558,7 +574,13 @@ export async function runAgenticChatWithAI(
         totalInputChars,
         out.length,
         options.countRequest,
-        openAiActualTokens > 0 ? openAiActualTokens : undefined
+        openAiActualTokens > 0 ? openAiActualTokens : undefined,
+        {
+          providerId: provider.id,
+          model,
+          studentId: options.studentId,
+          courseId: options.courseId,
+        }
       );
       return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
     }
@@ -670,7 +692,13 @@ export async function runAgenticChatWithAI(
       totalInputChars,
       out.length,
       options.countRequest,
-      geminiActualTokens > 0 ? geminiActualTokens : undefined
+      geminiActualTokens > 0 ? geminiActualTokens : undefined,
+      {
+        providerId: provider.id,
+        model,
+        studentId: options.studentId,
+        courseId: options.courseId,
+      }
     );
     return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
   } catch (error) {

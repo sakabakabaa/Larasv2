@@ -332,37 +332,44 @@ export interface ToolbarPrimaryButtonProps
 /**
  * Single brand-red primary workspace CTA. Keep strictly ONE per workspace toolbar.
  */
-export const ToolbarPrimaryButton: React.FC<ToolbarPrimaryButtonProps> = ({
-  icon,
-  children,
-  label,
-  collapseLabelBelow,
-  badge,
-  className = '',
-  type = 'button',
-  title,
-  ...rest
-}) => {
-  const resolvedLabel = label ?? (typeof children === 'string' ? children : undefined);
-  return (
-    <button
-      type={type}
-      data-workspace-primary-action=""
-      aria-label={rest['aria-label'] ?? resolvedLabel}
-      title={title ?? resolvedLabel}
-      className={`inline-flex items-center justify-center gap-1.5 ${WS_CONTROL_H} px-2.5 sm:px-3 ${WS_CONTROL_RADIUS} bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-[var(--on-brand)] text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${WS_FOCUS_RING} ${className}`.trim()}
-      {...rest}
-    >
-      {icon}
-      {children != null && (
-        <span className={collapseLabelBelow ? COLLAPSE_LABEL_CLASSES[collapseLabelBelow] : ''}>
-          {children}
-        </span>
-      )}
-      {badge}
-    </button>
-  );
-};
+export const ToolbarPrimaryButton = React.forwardRef<HTMLButtonElement, ToolbarPrimaryButtonProps>(
+  (
+    {
+      icon,
+      children,
+      label,
+      collapseLabelBelow,
+      badge,
+      className = '',
+      type = 'button',
+      title,
+      ...rest
+    },
+    ref
+  ) => {
+    const resolvedLabel = label ?? (typeof children === 'string' ? children : undefined);
+    return (
+      <button
+        ref={ref}
+        type={type}
+        data-workspace-primary-action=""
+        aria-label={rest['aria-label'] ?? resolvedLabel}
+        title={title ?? resolvedLabel}
+        className={`inline-flex items-center justify-center gap-1.5 ${WS_CONTROL_H} px-2.5 sm:px-3 ${WS_CONTROL_RADIUS} bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-[var(--on-brand)] text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${WS_FOCUS_RING} ${className}`.trim()}
+        {...rest}
+      >
+        {icon}
+        {children != null && (
+          <span className={collapseLabelBelow ? COLLAPSE_LABEL_CLASSES[collapseLabelBelow] : ''}>
+            {children}
+          </span>
+        )}
+        {badge}
+      </button>
+    );
+  }
+);
+ToolbarPrimaryButton.displayName = 'ToolbarPrimaryButton';
 
 export interface ToolbarSecondaryButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {

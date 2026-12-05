@@ -792,7 +792,8 @@ export function eventDuplicateKey(
 }
 
 export function exportAcademicEventsToV1Json(
-  events: AcademicCalendarEvent[]
+  events: AcademicCalendarEvent[],
+  terms?: AcademicTerm[]
 ): V1CalendarJsonPayload {
   const sorted = [...events].sort((a, b) =>
     a.startDate === b.startDate
@@ -821,21 +822,41 @@ export function exportAcademicEventsToV1Json(
     }
   }
 
+  const termById = new Map<string, AcademicTerm>();
+  const exportedTerms: V1CalendarTermItem[] = [];
+  if (Array.isArray(terms) && terms.length > 0) {
+    const sortedTerms = [...terms].sort((a, b) => a.startDate.localeCompare(b.startDate));
+    for (const term of sortedTerms) {
+      termById.set(term.id, term);
+      exportedTerms.push({
+        name: term.name,
+        academicYear: term.academicYear,
+        semester: term.semester,
+        startDate: term.startDate,
+        endDate: term.endDate,
+        teachingWeeks: term.teachingWeeks,
+        ...(term.isCurrent ? { isCurrent: true } : {}),
+      });
+    }
+  }
+
   return {
     ...(minDate && maxDate ? { range: { start: minDate, end: maxDate } } : {}),
     ...(sourceMap.size > 0 ? { sources: Array.from(sourceMap.values()) } : {}),
-    events: sorted.map((ev) => ({
-      id: ev.id,
-      title: ev.title,
-      start: ev.startDate,
-      ...(ev.endDate ? { end: ev.endDate } : {}),
-      category:
-        ev.category === 'national_holiday'
-          ? 'national'
-          : ev.category === 'collective_leave'
-          ? 'collective'
-          : 'upi',
-      ...(ev.note ? { note: ev.note } : {}),
-    })),
+    ...(exportedTerms.length > 0 ? { terms: exportedTerms } : {}),
+    events: sorted.map((ev) => {
+      const linkedTerm = ev.termId ? termById.get(ev.termId) : undefined;
+      return {
+        id: ev.id,
+        title: ev.title,
+        start: ev.startDate,
+        ...(ev.endDate ? { end: ev.endDate } : {}),
+        category: ev.category,
+        ...(linkedTerm
+          ? { academicYear: linkedTerm.academicYear, semester: linkedTerm.semester }
+          : {}),
+        ...(ev.note ? { note: ev.note } : {}),
+      };
+    }),
   };
 }

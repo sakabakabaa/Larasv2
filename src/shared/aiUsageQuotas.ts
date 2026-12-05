@@ -73,6 +73,45 @@ export interface AdminAiLecturerRow {
   lastActiveDay: string | null;
 }
 
+export interface AdminAiStudentRow {
+  studentId: string;
+  name: string;
+  nim: string | null;
+  email: string;
+  initials: string;
+  rangeTokens: number;
+  rangeRequests: number;
+  monthlyTokens: number;
+  monthlyRequests: number;
+  coursesUsed: Array<{
+    courseId: string;
+    courseCode: string;
+    requests: number;
+    tokens: number;
+  }>;
+  lastActiveDay: string | null;
+}
+
+export interface AdminAiCourseUsageRow {
+  courseId: string;
+  code: string;
+  title: string;
+  lecturerName: string;
+  studentRequests: number;
+  studentTokens: number;
+  uniqueStudents: number;
+  lastActiveDay: string | null;
+}
+
+export interface AdminAiModelUsageRow {
+  providerId: string;
+  providerName: string;
+  model: string;
+  tokens: number;
+  requests: number;
+  sharePct: number;
+}
+
 export interface AdminAiUsageAnalytics {
   range: AiUsageRange;
   startDay: string;
@@ -91,11 +130,19 @@ export interface AdminAiUsageAnalytics {
     prevTokens: number;
     prevRequests: number;
     tokenDeltaPct: number | null;
+    lecturerTokens: number;
+    lecturerRequests: number;
+    studentTokens: number;
+    studentRequests: number;
+    activeStudents: number;
   };
   dailySeries: AdminAiDailyPoint[];
   byFeature: AiFeatureUsageItem[];
+  byModel: AdminAiModelUsageRow[];
   quotaDefaults: AiQuotaDefaults;
   lecturers: AdminAiLecturerRow[];
+  students: AdminAiStudentRow[];
+  courses: AdminAiCourseUsageRow[];
 }
 
 export const DEFAULT_AI_QUOTA_POLICY: Readonly<AiQuotaDefaults> = {

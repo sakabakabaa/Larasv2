@@ -112,7 +112,7 @@ export type ActiveRoute =
   | { view: 'dukungan'; ticketRef?: string }
   | { view: 'pengguna'; tab?: 'directory' | 'roster' }
   | { view: 'admin_user'; userId: string }
-  | { view: 'academic_calendar'; tab?: 'terms' | 'events' }
+  | { view: 'academic_calendar'; tab?: 'calendar' | 'terms' | 'events' }
   | { view: 'ai_providers' }
   | { view: 'admin_courses' }
   | { view: 'galat'; errorId?: string; preset?: '24h' | 'ai' }
@@ -909,7 +909,14 @@ export function resolvePathDeepLink(
     }
     if (sub === 'academic-calendar' || sub === 'academic_calendar' || sub === 'kalender-akademik') {
       const rawTab = params.get('tab');
-      const tab = rawTab === 'events' ? 'events' : rawTab === 'terms' ? 'terms' : undefined;
+      const tab =
+        rawTab === 'calendar'
+          ? 'calendar'
+          : rawTab === 'events'
+          ? 'events'
+          : rawTab === 'terms'
+          ? 'terms'
+          : undefined;
       return resolveRouteRedirect(
         tab ? { view: 'academic_calendar', tab } : { view: 'academic_calendar' },
         role
@@ -1184,7 +1191,14 @@ export function resolvePathDeepLink(
   }
   if (head === 'academic-calendar' || head === 'academic_calendar' || head === 'kalender-akademik') {
     const rawTab = params.get('tab');
-    const tab = rawTab === 'events' ? 'events' : rawTab === 'terms' ? 'terms' : undefined;
+    const tab =
+      rawTab === 'calendar'
+        ? 'calendar'
+        : rawTab === 'events'
+        ? 'events'
+        : rawTab === 'terms'
+        ? 'terms'
+        : undefined;
     return resolveRouteRedirect(
       tab ? { view: 'academic_calendar', tab } : { view: 'academic_calendar' },
       role

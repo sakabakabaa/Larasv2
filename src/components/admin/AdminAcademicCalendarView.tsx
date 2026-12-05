@@ -5,6 +5,8 @@ import {
   Calendar,
   CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
   Loader2,
@@ -32,12 +34,30 @@ import {
   ACADEMIC_EXAM_KINDS,
   ACADEMIC_SEMESTERS,
   defaultBlocksTeachingForCategory,
+  findActiveTermForDate,
+  getTeachingWeekForDate,
   validateAcademicYearFormat,
   type V1CalendarJsonPayload,
 } from '../../shared/academicSchedule';
+import {
+  addDaysIso,
+  addMonthsIso,
+  buildCalendarEvents,
+  getMonthGridIso,
+  isValidIsoDate,
+  parseIsoDate,
+  type CalendarDisplayEvent,
+} from '../../shared/calendarLayout';
+import {
+  computeCalendarNavDirection,
+  type CalendarNavDirection,
+} from '../../shared/calendarMotionHelpers';
 import { EmptyState, ForbiddenState, LogoLoader } from '../states';
-import { AnimatedModal, SlidingTabIndicator } from '../motion';
+import { AnimatedModal, CalendarHeadingFlip, SlidingTabIndicator } from '../motion';
 import { DateField, Select } from '../ui/controls';
+import { CalendarMonthView } from '../calendar/CalendarMonthView';
+import { CalendarAgendaView } from '../calendar/CalendarAgendaView';
+import { formatFullDateLabel, formatMonthYear } from '../calendar/calendarFormatting';
 
 const CATEGORY_LABEL_KEYS: Record<AcademicCalendarEventCategory, TranslationKey> = {
   national_holiday: 'academicCalendar.category.national_holiday',
@@ -115,11 +135,11 @@ const EMPTY_EVENT_FORM: EventFormState = {
 };
 
 interface AdminAcademicCalendarViewProps {
-  initialTab?: 'terms' | 'events';
+  initialTab?: 'calendar' | 'terms' | 'events';
 }
 
 export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps> = ({
-  initialTab = 'terms',
+  initialTab = 'calendar',
 }) => {
   const {
     role,
@@ -139,9 +159,15 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     pushToast,
     workspaceLoading,
   } = useLMS();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
-  const [tab, setTab] = useState<'terms' | 'events'>(initialTab);
+  const [tab, setTab] = useState<'calendar' | 'terms' | 'events'>(initialTab);
+  const todayIso = useMemo(() => api.schedule.getTodayIso(), []);
+  const [calendarSubView, setCalendarSubView] = useState<'month' | 'agenda'>('month');
+  const [calendarAnchorIso, setCalendarAnchorIso] = useState<string>(todayIso);
+  const [selectedDateIso, setSelectedDateIso] = useState<string>(todayIso);
+  const [calendarNavDir, setCalendarNavDir] = useState<CalendarNavDirection>(0);
+  const selectedDayPanelRef = useRef<HTMLDivElement | null>(null);
   const [settingCurrentId, setSettingCurrentId] = useState<string | null>(null);
   const [closeTermTarget, setCloseTermTarget] = useState<AcademicTerm | null>(null);
   const [closeSelfEnrollOpt, setCloseSelfEnrollOpt] = useState(true);
@@ -153,7 +179,7 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     setTab(initialTab);
   }, [initialTab]);
 
-  const handleTabChange = (next: 'terms' | 'events') => {
+  const handleTabChange = (next: 'calendar' | 'terms' | 'events') => {
     setTab(next);
     navigate({ view: 'academic_calendar', tab: next }, { replace: true });
   };
@@ -217,6 +243,93 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
       return true;
     });
   }, [academicCalendarEvents, filterTermId, filterCategory, searchQuery]);
+
+  const eventsById = useMemo(
+    () => new Map(academicCalendarEvents.map((ev) => [ev.id, ev])),
+    [academicCalendarEvents]
+  );
+
+  const calendarMonthGrid = useMemo(
+    () => getMonthGridIso(calendarAnchorIso),
+    [calendarAnchorIso]
+  );
+
+  const { calendarRangeStart, calendarRangeEnd } = useMemo(() => {
+    if (calendarSubView === 'agenda') {
+      return {
+        calendarRangeStart: calendarAnchorIso,
+        calendarRangeEnd: addDaysIso(calendarAnchorIso, 60),
+      };
+    }
+    return {
+      calendarRangeStart: calendarMonthGrid[0],
+      calendarRangeEnd: calendarMonthGrid[calendarMonthGrid.length - 1],
+    };
+  }, [calendarAnchorIso, calendarMonthGrid, calendarSubView]);
+
+  const calendarDisplayEvents = useMemo(
+    () =>
+      buildCalendarEvents({
+        courses: [],
+        liveSessions: [],
+        assignments: [],
+        exams: [],
+        personalEvents: [],
+        academicEvents: filteredEvents,
+        rangeStartIso: calendarRangeStart,
+        rangeEndIso: calendarRangeEnd,
+      }),
+    [filteredEvents, calendarRangeStart, calendarRangeEnd]
+  );
+
+  const blockedTitlesByDate = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const ev of filteredEvents) {
+      if (!ev.blocksTeaching || ev.category === 'exam_period') continue;
+      if (!isValidIsoDate(ev.startDate)) continue;
+      const effectiveEnd =
+        ev.endDate && isValidIsoDate(ev.endDate) && ev.endDate >= ev.startDate
+          ? ev.endDate
+          : ev.startDate;
+      if (effectiveEnd < calendarRangeStart || ev.startDate > calendarRangeEnd) continue;
+      const spanStart = ev.startDate < calendarRangeStart ? calendarRangeStart : ev.startDate;
+      const spanEnd = effectiveEnd > calendarRangeEnd ? calendarRangeEnd : effectiveEnd;
+      const spanDays = Math.min(
+        180,
+        Math.max(
+          0,
+          Math.round(
+            (parseIsoDate(spanEnd).getTime() - parseIsoDate(spanStart).getTime()) / 86_400_000
+          )
+        )
+      );
+      for (let offset = 0; offset <= spanDays; offset++) {
+        const iso = addDaysIso(spanStart, offset);
+        const existing = map.get(iso);
+        if (existing) {
+          if (!existing.includes(ev.title)) existing.push(ev.title);
+        } else {
+          map.set(iso, [ev.title]);
+        }
+      }
+    }
+    return map;
+  }, [filteredEvents, calendarRangeStart, calendarRangeEnd]);
+
+  const activeCalendarTermInfo = useMemo(() => {
+    if (academicTerms.length === 0) return null;
+    const activeTerm = findActiveTermForDate(calendarAnchorIso, academicTerms);
+    if (!activeTerm) return null;
+    const week = getTeachingWeekForDate(calendarAnchorIso, activeTerm);
+    return { term: activeTerm, week };
+  }, [academicTerms, calendarAnchorIso]);
+
+  const selectedDayRawEvents = useMemo(() => {
+    return filteredEvents.filter((ev) => {
+      const effectiveEnd = ev.endDate && ev.endDate >= ev.startDate ? ev.endDate : ev.startDate;
+      return selectedDateIso >= ev.startDate && selectedDateIso <= effectiveEnd;
+    });
+  }, [filteredEvents, selectedDateIso]);
 
   if (role !== 'admin') {
     return (
@@ -355,13 +468,36 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     }
   };
 
-  const openCreateEvent = () => {
+  const openCreateEvent = (prefillStartDate?: string) => {
     setEventForm({
       ...EMPTY_EVENT_FORM,
+      startDate: typeof prefillStartDate === 'string' ? prefillStartDate : '',
       termId: filterTermId !== 'all' && filterTermId !== 'global' ? filterTermId : '',
     });
     setEventError(null);
     setEventModalOpen(true);
+  };
+
+  const handleShiftCalendar = (dir: -1 | 1) => {
+    setCalendarNavDir(dir);
+    setCalendarAnchorIso((prev) => {
+      const next = calendarSubView === 'month' ? addMonthsIso(prev, dir) : addDaysIso(prev, dir * 14);
+      setSelectedDateIso(next);
+      return next;
+    });
+  };
+
+  const handleJumpCalendarToday = () => {
+    setCalendarNavDir(computeCalendarNavDirection(calendarAnchorIso, todayIso));
+    setCalendarAnchorIso(todayIso);
+    setSelectedDateIso(todayIso);
+  };
+
+  const handleSelectCalendarEvent = (displayEv: CalendarDisplayEvent) => {
+    const raw = eventsById.get(displayEv.sourceId);
+    if (raw) {
+      openEditEvent(raw);
+    }
   };
 
   const openEditEvent = (ev: AcademicCalendarEvent) => {
@@ -633,7 +769,7 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
           </button>
           <button
             type="button"
-            onClick={tab === 'terms' ? openCreateTerm : openCreateEvent}
+            onClick={() => (tab === 'terms' ? openCreateTerm() : openCreateEvent(tab === 'calendar' ? selectedDateIso : undefined))}
             className="btn-brand inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -648,6 +784,7 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
       <div className="flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-fit">
         {(
           [
+            { id: 'calendar', label: locale === 'en' ? 'Calendar' : 'Kalender', count: null as number | null },
             { id: 'terms', label: t('academicCalendar.tabs.terms'), count: academicTerms.length },
             { id: 'events', label: t('academicCalendar.tabs.events'), count: academicCalendarEvents.length },
           ] as const
@@ -669,13 +806,257 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
                 />
               )}
               <span className="relative z-10">{item.label}</span>
-              <span className="relative z-10 px-1.5 py-0.5 rounded-md text-[10px] font-mono-tabular bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
-                {item.count}
-              </span>
+              {item.count !== null && (
+                <span className="relative z-10 px-1.5 py-0.5 rounded-md text-[10px] font-mono-tabular bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
+                  {item.count}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
+
+      {/* CALENDAR TAB */}
+      {tab === 'calendar' && (
+        <section className="space-y-4">
+          {/* Filters + Month Toolbar */}
+          <div className="bento-card bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleJumpCalendarToday}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                >
+                  {t('calendar.today')}
+                </button>
+                <div className="inline-flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => handleShiftCalendar(-1)}
+                    aria-label={t('calendar.prev')}
+                    className="w-8 h-8 inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleShiftCalendar(1)}
+                    aria-label={t('calendar.next')}
+                    className="w-8 h-8 inline-flex items-center justify-center border-l border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <h2 className="text-sm sm:text-base font-bold text-[var(--text-ink)] ml-1">
+                  <CalendarHeadingFlip
+                    headingKey={`${calendarSubView}-${calendarAnchorIso.slice(0, 7)}`}
+                    direction={calendarNavDir}
+                  >
+                    {formatMonthYear(calendarAnchorIso, locale)}
+                  </CalendarHeadingFlip>
+                </h2>
+                {activeCalendarTermInfo && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]">
+                    <span>{activeCalendarTermInfo.term.name}</span>
+                    {activeCalendarTermInfo.week !== null && (
+                      <span className="font-mono-tabular">
+                        · {t('calendar.teachingWeek', { week: activeCalendarTermInfo.week, total: activeCalendarTermInfo.term.teachingWeeks })}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+                {(['month', 'agenda'] as const).map((modeOpt) => {
+                  const active = calendarSubView === modeOpt;
+                  return (
+                    <button
+                      key={modeOpt}
+                      type="button"
+                      onClick={() => setCalendarSubView(modeOpt)}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                      }`}
+                    >
+                      {modeOpt === 'month' ? t('calendar.view.month') : t('calendar.view.agenda')}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="relative flex-1 min-w-0">
+                <Search
+                  className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t('academicCalendar.events.searchPlaceholder')}
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
+                />
+              </div>
+              <Select
+                value={filterTermId}
+                onChange={(e) => setFilterTermId(e.target.value)}
+                aria-label={t('academicCalendar.event.termScope')}
+                className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
+              >
+                <option value="all">{t('academicCalendar.filters.allTerms')}</option>
+                <option value="global">{t('academicCalendar.event.globalScope')}</option>
+                {academicTerms.map((term) => (
+                  <option key={term.id} value={term.id}>
+                    {term.name}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                aria-label={t('academicCalendar.event.category')}
+                className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
+              >
+                <option value="all">{t('academicCalendar.filters.allCategories')}</option>
+                {ACADEMIC_EVENT_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {t(CATEGORY_LABEL_KEYS[cat])}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          {/* Calendar Surface */}
+          <div className="bento-card bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+            {calendarSubView === 'month' ? (
+              <CalendarMonthView
+                anchorIso={calendarAnchorIso}
+                periodKey={`admin-m-${calendarAnchorIso.slice(0, 7)}`}
+                navDirection={calendarNavDir}
+                layoutPrefix="admin-cal-month"
+                selectedDateIso={selectedDateIso}
+                todayIso={todayIso}
+                events={calendarDisplayEvents}
+                blockedTitlesByDate={blockedTitlesByDate}
+                selectedEventId={null}
+                lang={locale}
+                emptyDayLabel={t('calendar.emptyDay')}
+                allDayLabel={t('calendar.allDay')}
+                moreCountLabel={(count) => t('calendar.moreCount', { count })}
+                onSelectDate={(iso) => setSelectedDateIso(iso)}
+                onSelectEvent={handleSelectCalendarEvent}
+                onOpenDayView={(iso) => {
+                  setSelectedDateIso(iso);
+                  selectedDayPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }}
+                onCreateOnDate={(iso) => openCreateEvent(iso)}
+              />
+            ) : (
+              <div className="min-h-[420px] max-h-[640px] flex flex-col">
+                <CalendarAgendaView
+                  periodKey={`admin-ag-${calendarAnchorIso}`}
+                  navDirection={calendarNavDir}
+                  events={calendarDisplayEvents}
+                  todayIso={todayIso}
+                  selectedEventId={null}
+                  lang={locale}
+                  allDayLabel={t('calendar.allDay')}
+                  emptyLabel={t('calendar.emptyRange')}
+                  onSelectEvent={handleSelectCalendarEvent}
+                  onTogglePersonalComplete={() => {}}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Selected Day Details Panel (Desktop Month companion) */}
+          {calendarSubView === 'month' && (
+            <div
+              ref={selectedDayPanelRef}
+              className="hidden md:block bento-card bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                    {formatFullDateLabel(selectedDateIso, locale)}
+                  </h3>
+                  <p className="text-xs text-[var(--text-ink-2)] mt-0.5">
+                    {selectedDayRawEvents.length}{' '}
+                    {locale === 'en' ? 'scheduled academic event(s)' : 'agenda akademik'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openCreateEvent(selectedDateIso)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t('academicCalendar.actions.newEvent')}
+                </button>
+              </div>
+
+              {selectedDayRawEvents.length === 0 ? (
+                <p className="text-xs text-[var(--text-ink-3)] py-2">{t('calendar.emptyDay')}</p>
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {selectedDayRawEvents.map((ev) => {
+                    const scopeTerm = ev.termId ? termsById.get(ev.termId) : null;
+                    return (
+                      <div
+                        key={ev.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-[var(--text-ink)]">
+                              {ev.title}
+                            </span>
+                            {renderCategoryBadge(ev.category, ev.examKind)}
+                            {scopeTerm && (
+                              <span className="text-[10.5px] font-medium text-[var(--text-ink-3)]">
+                                {scopeTerm.name}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] mt-0.5">
+                            {ev.endDate ? `${ev.startDate} — ${ev.endDate}` : ev.startDate}
+                            {ev.note ? ` · ${ev.note}` : ''}
+                          </p>
+                        </div>
+                        <div className="inline-flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditEvent(ev)}
+                            aria-label={t('common.edit')}
+                            className="p-1.5 rounded-lg text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteEventTarget(ev)}
+                            aria-label={t('common.delete')}
+                            className="p-1.5 rounded-lg text-[var(--text-ink-2)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* TERMS TAB */}
       {tab === 'terms' && (

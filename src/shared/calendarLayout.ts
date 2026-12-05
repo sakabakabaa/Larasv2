@@ -906,7 +906,14 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     const isHoliday =
       ev.category === 'national_holiday' || ev.category === 'collective_leave';
     const kind: CalendarEventKind = isHoliday ? 'holiday' : 'academic';
-    const accentColor = isHoliday ? 'var(--semantic-danger)' : 'var(--semantic-info)';
+    const accentColor = (() => {
+      if (isHoliday) return 'var(--semantic-danger)';
+      if (ev.category === 'exam_period') return 'var(--semantic-warning)';
+      if (ev.category === 'graduation') return '#7C3AED';
+      if (ev.category === 'registration') return '#0284C7';
+      if (ev.category === 'other') return '#0D9488';
+      return totalEventDays > 14 ? '#64748B' : 'var(--semantic-info)';
+    })();
 
     for (let offset = 0; offset <= visibleSpanDays; offset++) {
       const dateIso = addDaysIso(spanStart, offset);
@@ -937,24 +944,138 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     }
   }
 
-  const allDayKindRank = (kind: CalendarEventKind): number => {
-    if (kind === 'holiday') return 0;
-    if (kind === 'academic') return 1;
-    return 2;
-  };
-
   events.sort((a, b) => {
     if (a.date !== b.date) return a.date.localeCompare(b.date);
     if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
     if (a.allDay && b.allDay) {
-      const rankDiff = allDayKindRank(a.kind) - allDayKindRank(b.kind);
+      const rankDiff = allDayPriorityRank(a) - allDayPriorityRank(b);
       if (rankDiff !== 0) return rankDiff;
+      const spanA = a.daySpanTotal ?? 1;
+      const spanB = b.daySpanTotal ?? 1;
+      if (spanA !== spanB) return spanA - spanB;
     }
     if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;
     return a.title.localeCompare(b.title);
   });
 
   return events;
+}
+
+/**
+ * Priority rank for all-day events so holidays, exams, deadlines, and short milestones
+ * always surface above multi-week/multi-month background periods.
+ */
+export function allDayPriorityRank(ev: CalendarDisplayEvent): number {
+  if (ev.kind === 'holiday' || ev.blocksTeaching) return 0;
+  if (ev.category === 'exam_period') return 1;
+  if (ev.kind !== 'academic') return 2;
+  const span = ev.daySpanTotal ?? 1;
+  if (span <= 7) return 3;
+  if (span <= 14) return 4;
+  return 5;
+}
+
+export interface AllDayEventSpan {
+  id: string;
+  event: CalendarDisplayEvent;
+  /** 0-based start column inside `dates` */
+  startCol: number;
+  /** Number of columns spanned (>= 1) */
+  spanCols: number;
+  /** True if the underlying event started before `dates[0]` */
+  continuesLeft: boolean;
+  /** True if the underlying event continues after `dates[dates.length - 1]` */
+  continuesRight: boolean;
+  lane: number;
+  priority: number;
+}
+
+/**
+ * Merges consecutive daily instances of the same all-day event into single horizontal
+ * spanning bars across `dates`, sorted by priority and packed into compact lanes.
+ */
+export function layoutAllDayEventSpans(
+  dates: string[],
+  allDayEvents: CalendarDisplayEvent[]
+): { spans: AllDayEventSpan[]; laneCount: number } {
+  if (dates.length === 0 || allDayEvents.length === 0) {
+    return { spans: [], laneCount: 0 };
+  }
+  const colByDate = new Map<string, number>();
+  dates.forEach((d, idx) => colByDate.set(d, idx));
+
+  // Group daily entries by logical event key so multi-day events collapse into continuous runs
+  const grouped = new Map<string, Array<{ col: number; ev: CalendarDisplayEvent }>>();
+  for (const ev of allDayEvents) {
+    const col = colByDate.get(ev.date);
+    if (col === undefined) continue;
+    const key = `${ev.kind}::${ev.sourceId}`;
+    const list = grouped.get(key);
+    if (list) list.push({ col, ev });
+    else grouped.set(key, [{ col, ev }]);
+  }
+
+  const rawSpans: Omit<AllDayEventSpan, 'lane'>[] = [];
+  for (const [key, items] of grouped.entries()) {
+    items.sort((a, b) => a.col - b.col);
+    let runStartIdx = 0;
+    while (runStartIdx < items.length) {
+      let runEndIdx = runStartIdx;
+      while (
+        runEndIdx + 1 < items.length &&
+        items[runEndIdx + 1].col === items[runEndIdx].col + 1
+      ) {
+        runEndIdx += 1;
+      }
+      const first = items[runStartIdx];
+      const last = items[runEndIdx];
+      const spanCols = last.col - first.col + 1;
+      const continuesLeft = Boolean(first.ev.isMultiDay && (first.ev.daySpanIndex ?? 0) > 0);
+      const continuesRight = Boolean(
+        last.ev.isMultiDay &&
+          last.ev.daySpanTotal &&
+          (last.ev.daySpanIndex ?? 0) < last.ev.daySpanTotal - 1
+      );
+      rawSpans.push({
+        id: `${key}:${first.col}:${spanCols}`,
+        event: first.ev,
+        startCol: first.col,
+        spanCols,
+        continuesLeft,
+        continuesRight,
+        priority: allDayPriorityRank(first.ev),
+      });
+      runStartIdx = runEndIdx + 1;
+    }
+  }
+
+  rawSpans.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.startCol !== b.startCol) return a.startCol - b.startCol;
+    if (a.spanCols !== b.spanCols) return b.spanCols - a.spanCols;
+    return a.event.title.localeCompare(b.event.title);
+  });
+
+  // Greedy lane packing: place each span into the earliest lane with no column overlap
+  const laneEndCols: number[] = [];
+  const spans: AllDayEventSpan[] = rawSpans.map((span) => {
+    const spanEndCol = span.startCol + span.spanCols - 1;
+    let chosenLane = -1;
+    for (let i = 0; i < laneEndCols.length; i += 1) {
+      if (laneEndCols[i] < span.startCol) {
+        chosenLane = i;
+        laneEndCols[i] = spanEndCol;
+        break;
+      }
+    }
+    if (chosenLane === -1) {
+      chosenLane = laneEndCols.length;
+      laneEndCols.push(spanEndCol);
+    }
+    return { ...span, lane: chosenLane };
+  });
+
+  return { spans, laneCount: laneEndCols.length };
 }
 
 /**
