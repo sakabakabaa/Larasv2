@@ -272,5 +272,21 @@ export function createRealAdminApi(): AdminApi {
         });
       },
     },
+    generateOpsDigest(locale) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/admin/ai/ops-digest', {
+          method: 'POST',
+          body: { locale: locale ?? 'id' },
+        })
+      );
+    },
+    generateCourseProposals(locale) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/admin/ai/course-proposals', {
+          method: 'POST',
+          body: { locale: locale ?? 'id' },
+        })
+      );
+    },
   };
 }

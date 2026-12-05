@@ -1506,5 +1506,39 @@ export function createMockAdminApi(store: MockStore): AdminApi {
         });
       },
     },
+    async generateOpsDigest(locale = 'id') {
+      return {
+        ok: true as const,
+        data: {
+          generatedAt: new Date().toISOString(),
+          source: 'rules' as const,
+          healthStatus: 'healthy' as const,
+          headline:
+            locale === 'en'
+              ? 'Mock ops digest: platform looks healthy.'
+              : 'Ringkasan mock: platform berjalan normal.',
+          summary:
+            locale === 'en'
+              ? 'No urgent errors detected in the mock environment.'
+              : 'Tidak ada galat mendesak di lingkungan mock.',
+          errorClusters: [],
+          actionItems: [],
+        },
+      };
+    },
+    async generateCourseProposals(locale = 'id') {
+      return {
+        ok: true as const,
+        data: {
+          generatedAt: new Date().toISOString(),
+          source: 'rules' as const,
+          summary:
+            locale === 'en'
+              ? 'No cleanup proposals in mock mode.'
+              : 'Tidak ada saran pembersihan di mode mock.',
+          proposals: [],
+        },
+      };
+    },
   };
 }

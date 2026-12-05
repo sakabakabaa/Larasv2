@@ -1,3 +1,7 @@
+import type {
+  AdminCourseProposalsResponseDTO,
+  AdminOpsDigestDTO,
+} from '../../shared/adminAi';
 import {
   AcademicCalendarEvent,
   AcademicCalendarEventCategory,
@@ -1223,6 +1227,10 @@ export interface AdminApi {
     },
     requestId: string
   ): Promise<Result<{ updatedCount: number; termId: string | null; courses: AdminCourseRowDTO[] }>>;
+  generateOpsDigest(locale?: 'en' | 'id'): Promise<Result<AdminOpsDigestDTO>>;
+  generateCourseProposals(
+    locale?: 'en' | 'id'
+  ): Promise<Result<AdminCourseProposalsResponseDTO>>;
   listTickets(params?: AdminTicketsListParams): Promise<Result<AdminTicketsListResponse>>;
   getTicketDetail(ref: string): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
   updateTicket(

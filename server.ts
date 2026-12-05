@@ -250,6 +250,12 @@ import {
   validateStringField,
 } from './src/shared/gradingRules.ts';
 import { MAX_REVISION_NOTE_LENGTH } from './src/shared/submissionRevisions.ts';
+import {
+  buildDeterministicCourseProposals,
+  buildDeterministicOpsDigest,
+  mergeAiCourseProposalsResponse,
+  mergeAiOpsDigestResponse,
+} from './src/shared/adminAi.ts';
 import type {
   AcademicCalendarEventCategory,
   AcademicExamKind,
@@ -12860,6 +12866,154 @@ app.post('/api/admin/courses/assign-term', requireAuth, requireAdmin, async (req
       termId: nextTermId ?? null,
       courses: await adminCrmRepo.listAdminCourses(),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/ai/ops-digest', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const locale: 'en' | 'id' = body.locale === 'en' ? 'en' : 'id';
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    const [overview, courses, terms, recentErrorsRes] = await Promise.all([
+      adminCrmRepo.getAdminOverview(req.authUser!.id),
+      adminCrmRepo.listAdminCourses(),
+      academicCalendarRepo.listAcademicTerms(),
+      errorEventsRepo.listAdminErrors({ from: sevenDaysAgo, page: 1, pageSize: 50 }),
+    ]);
+
+    const fallback = buildDeterministicOpsDigest({
+      locale,
+      overview,
+      courses,
+      terms,
+      recentErrors: recentErrorsRes.errors,
+    });
+
+    if (!overview.aiStatus.configured) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+
+    const promptPayload = {
+      locale,
+      kpis: {
+        openTickets: overview.openTickets,
+        unreadMessages: overview.unreadMessages,
+        notActivatedUsers: overview.notActivated,
+        errors24h: overview.errors24h,
+        failedAiCalls24h: overview.failedAiCalls24h,
+        activeCourses: courses.filter((c) => !c.archivedAt).length,
+        unlinkedCourses: courses.filter((c) => !c.archivedAt && c.termId === null).length,
+        coursesWithUnassignedStudents: courses.filter((c) => !c.archivedAt && c.unassignedStudentCount > 0).length,
+        hasCurrentTerm: terms.some((t) => t.isCurrent),
+      },
+      topErrorClusters: fallback.errorClusters.map((c) => ({
+        route: c.route,
+        count: c.count,
+        sampleMessage: c.sampleMessage,
+      })),
+      baselineActions: fallback.actionItems.map((a) => ({
+        severity: a.severity,
+        title: a.title,
+        targetView: a.targetView,
+      })),
+    };
+
+    try {
+      const aiRes = await generateTextWithAI({
+        feature: 'lecturerAssistant',
+        lecturerId: req.authUser!.id,
+        maxOutputTokens: 800,
+        systemInstruction:
+          locale === 'id'
+            ? 'Anda adalah asisten operasional admin LMS. Kembalikan HANYA JSON valid dengan field: healthStatus ("healthy"|"attention"|"critical"), headline (1 kalimat singkat), summary (2 kalimat ringkas), actionItems (maks 5 objek: { severity: "high"|"medium"|"low", title, detail, targetView: "dukungan"|"galat"|"admin_courses"|"academic_calendar"|"ai_providers"|"pengguna" }). Jangan mengarang angka di luar data.'
+            : 'You are an LMS admin operations assistant. Return ONLY valid JSON with fields: healthStatus ("healthy"|"attention"|"critical"), headline (1 short sentence), summary (2 concise sentences), actionItems (up to 5 objects: { severity: "high"|"medium"|"low", title, detail, targetView: "dukungan"|"galat"|"admin_courses"|"academic_calendar"|"ai_providers"|"pengguna" }). Never invent numbers outside the provided data.',
+        prompt: `Analyze this LMS admin telemetry snapshot and produce an actionable daily ops digest:\n${JSON.stringify(promptPayload)}`,
+      });
+      const merged = mergeAiOpsDigestResponse(aiRes.text, fallback, {
+        modelUsed: aiRes.modelUsed,
+        providerName: aiRes.providerName,
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(merged);
+    } catch {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/ai/course-proposals', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const locale: 'en' | 'id' = body.locale === 'en' ? 'en' : 'id';
+
+    const [overview, courses, terms] = await Promise.all([
+      adminCrmRepo.getAdminOverview(req.authUser!.id),
+      adminCrmRepo.listAdminCourses(),
+      academicCalendarRepo.listAcademicTerms(),
+    ]);
+
+    const fallback = buildDeterministicCourseProposals(courses, terms, locale);
+    const activeCourses = courses.filter((c) => !c.archivedAt);
+
+    if (!overview.aiStatus.configured || activeCourses.length === 0 || (fallback.proposals.length === 0 && terms.length === 0)) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+
+    const coursesById = new Map(
+      activeCourses.map((c) => [c.id, { id: c.id, code: c.code, title: c.title, semester: c.semester }])
+    );
+    const termsById = new Map(terms.map((t) => [t.id, { id: t.id, name: t.name }]));
+
+    const promptPayload = {
+      locale,
+      academicTerms: terms.map((t) => ({
+        id: t.id,
+        name: t.name,
+        semester: t.semester,
+        academicYear: t.academicYear,
+        isCurrent: t.isCurrent,
+      })),
+      courses: activeCourses.slice(0, 60).map((c) => ({
+        id: c.id,
+        code: c.code,
+        title: c.title,
+        semesterLabel: c.semester,
+        termId: c.termId,
+        curriculumSemester: c.curriculumSemester,
+        studentCount: c.studentCount,
+        lastActivityAt: c.lastActivityAt,
+      })),
+    };
+
+    try {
+      const aiRes = await generateTextWithAI({
+        feature: 'lecturerAssistant',
+        lecturerId: req.authUser!.id,
+        maxOutputTokens: 1000,
+        systemInstruction:
+          locale === 'id'
+            ? 'Anda adalah asisten admin kurikulum LMS. Tinjau daftar mata kuliah aktif dan semester akademik. Usulkan hanya perubahan yang jelas: (1) kind="link_term" untuk mata kuliah dengan termId=null (gunakan proposedTermId yang PERSIS ada di academicTerms, dan proposedCurriculumSemester integer 1-8 atau null jika tidak yakin), (2) kind="archive" untuk mata kuliah kosong/tidak aktif lama. Kembalikan HANYA JSON valid: { summary, proposals: [{ courseId, kind, proposedTermId, proposedCurriculumSemester, reason, confidence: "high"|"medium" }] }.'
+            : 'You are an LMS curriculum admin assistant. Review active courses and academic terms. Propose only clear improvements: (1) kind="link_term" for courses with termId=null (use an EXACT proposedTermId from academicTerms, and integer 1-8 or null for proposedCurriculumSemester), (2) kind="archive" for empty long-inactive courses. Return ONLY valid JSON: { summary, proposals: [{ courseId, kind, proposedTermId, proposedCurriculumSemester, reason, confidence: "high"|"medium" }] }.',
+        prompt: `Propose cleanup actions for these courses:\n${JSON.stringify(promptPayload)}`,
+      });
+      const merged = mergeAiCourseProposalsResponse(aiRes.text, fallback, coursesById, termsById, {
+        modelUsed: aiRes.modelUsed,
+        providerName: aiRes.providerName,
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(merged);
+    } catch {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
   } catch (err) {
     next(err);
   }
