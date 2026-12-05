@@ -109,6 +109,7 @@ import {
 } from './shared/navigation';
 
 import { AppBackdrop } from './components/AppBackdrop';
+import { HorizonGlobeBackground } from './components/HorizonGlobeBackground';
 
 const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   beranda: Home,
@@ -319,7 +320,7 @@ const AppShell: React.FC = () => {
     <>
       <ImpersonationBar />
       <div className="relative isolate min-h-screen w-full max-w-full bg-[var(--bg-canvas)] text-[var(--text-ink)] flex pt-[var(--impersonation-bar-h)]">
-        {(route.view === 'beranda' || route.view === 'kelas') && <AppBackdrop />}
+        {route.view === 'beranda' && <AppBackdrop />}
         <Sidebar
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
@@ -327,7 +328,10 @@ const AppShell: React.FC = () => {
           onToggleDesktop={() => setDesktopSidebarCollapsed((v) => !v)}
         />
 
-        <div className="flex-1 min-w-0 max-w-full flex flex-col">
+        <div className="relative isolate flex-1 min-w-0 max-w-full flex flex-col">
+          {(route.view === 'kelas' || route.view === 'tugas') && role !== 'admin' && (
+            <HorizonGlobeBackground />
+          )}
           {/* Sticky Top Header (Desktop: centered search + right notifications/profile; Mobile: menu + logo + search + chat + notifications + profile) */}
           <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-[var(--app-header-h)] bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr]">
           {/* Mobile Left: Drawer Trigger + Logo */}
@@ -435,7 +439,7 @@ const AppShell: React.FC = () => {
           </div>
         </header>
 
-        <main className={`flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
+        <main className={`relative z-10 flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
           {route.view !== 'asisten' && <BreadcrumbBar />}
           {sessionExpired && route.view !== 'live_class' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
