@@ -289,10 +289,19 @@ export function generateRpsWeekDates(params: {
       (e) => e.category === 'exam_period' && e.examKind === kind && isValidIsoDate(e.startDate)
     );
     if (matching.length === 0) return null;
-    // Prefer term-specific event over global event, then earliest startDate
+    const inTermWindow = (e: AcademicCalendarEvent): boolean =>
+      isValidIsoDate(term.startDate) &&
+      isValidIsoDate(term.endDate) &&
+      e.startDate >= term.startDate &&
+      e.startDate <= term.endDate;
+    // Prefer term-specific event, then global event inside [term.startDate, term.endDate], then earliest startDate
     const sorted = [...matching].sort((a, b) => {
       if (a.termId === term.id && b.termId !== term.id) return -1;
       if (b.termId === term.id && a.termId !== term.id) return 1;
+      const aIn = inTermWindow(a);
+      const bIn = inTermWindow(b);
+      if (aIn && !bIn) return -1;
+      if (bIn && !aIn) return 1;
       return a.startDate.localeCompare(b.startDate);
     });
     return sorted[0];
@@ -476,6 +485,16 @@ export interface V1CalendarSource {
   url?: string;
 }
 
+export interface V1CalendarTermItem {
+  name?: string;
+  academicYear?: string;
+  semester?: string;
+  startDate?: string;
+  endDate?: string;
+  teachingWeeks?: number;
+  isCurrent?: boolean;
+}
+
 export interface V1CalendarEventItem {
   id?: string;
   title?: string;
@@ -483,16 +502,91 @@ export interface V1CalendarEventItem {
   end?: string;
   category?: string;
   note?: string;
+  academicYear?: string;
+  semester?: string;
 }
 
 export interface V1CalendarJsonPayload {
   range?: { start?: string; end?: string };
   sources?: V1CalendarSource[] | Record<string, unknown>;
+  terms?: V1CalendarTermItem[];
   events: V1CalendarEventItem[];
+}
+
+export interface ParsedCalendarTermInput {
+  name: string;
+  academicYear: string;
+  semester: AcademicSemester;
+  startDate: string;
+  endDate: string;
+  teachingWeeks: number;
+  isCurrent: boolean;
+}
+
+export type ParseV1TermResult =
+  | { status: 'ready'; term: ParsedCalendarTermInput }
+  | { status: 'invalid'; reason: string };
+
+export function termLookupKey(academicYear: string, semester: AcademicSemester): string {
+  return `${academicYear.trim()}::${semester}`;
+}
+
+export function parseV1TermItem(raw: unknown): ParseV1TermResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { status: 'invalid', reason: 'Term entry must be an object.' };
+  }
+  const item = raw as Record<string, unknown>;
+  const yearCheck = validateAcademicYearFormat(item.academicYear);
+  if (!yearCheck.ok) {
+    return { status: 'invalid', reason: yearCheck.error };
+  }
+  const rawSem = typeof item.semester === 'string' ? item.semester.trim().toLowerCase() : '';
+  if (rawSem !== 'ganjil' && rawSem !== 'genap') {
+    return { status: 'invalid', reason: `Invalid semester "${String(item.semester ?? '')}". Expected "ganjil" or "genap".` };
+  }
+  const semester = rawSem as AcademicSemester;
+  const startDate = typeof item.startDate === 'string' ? item.startDate.trim() : '';
+  const endDate = typeof item.endDate === 'string' ? item.endDate.trim() : '';
+  if (!isValidIsoDate(startDate)) {
+    return { status: 'invalid', reason: `Invalid term startDate "${startDate}".` };
+  }
+  if (!isValidIsoDate(endDate)) {
+    return { status: 'invalid', reason: `Invalid term endDate "${endDate}".` };
+  }
+  if (endDate < startDate) {
+    return { status: 'invalid', reason: `Term endDate "${endDate}" is before startDate "${startDate}".` };
+  }
+  let teachingWeeks = 16;
+  if (item.teachingWeeks !== undefined && item.teachingWeeks !== null && item.teachingWeeks !== '') {
+    const parsed = Number(item.teachingWeeks);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 24) {
+      return { status: 'invalid', reason: 'teachingWeeks must be an integer between 1 and 24.' };
+    }
+    teachingWeeks = parsed;
+  }
+  const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+  const name =
+    rawName || `${semester === 'genap' ? 'Genap' : 'Ganjil'} ${yearCheck.value}`;
+  if (name.length > 120) {
+    return { status: 'invalid', reason: 'Term name exceeds 120 characters.' };
+  }
+  return {
+    status: 'ready',
+    term: {
+      name,
+      academicYear: yearCheck.value,
+      semester,
+      startDate,
+      endDate,
+      teachingWeeks,
+      isCurrent: Boolean(item.isCurrent),
+    },
+  };
 }
 
 export interface MappedAcademicEventInput {
   termId: string | null;
+  termLabel?: string | null;
   title: string;
   startDate: string;
   endDate: string | null;
@@ -539,8 +633,13 @@ export function mapV1EventToAcademicEvent(
   raw: unknown,
   options: {
     termId: string | null;
+    termLabel?: string | null;
     sourceLabel?: string | null;
     sourceUrl?: string | null;
+    resolveTermByYearSemester?: (
+      academicYear: string,
+      semester: AcademicSemester
+    ) => { id: string; name: string } | null;
   }
 ): MapV1RowResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -619,16 +718,58 @@ export function mapV1EventToAcademicEvent(
   }
 
   // National holidays and collective leave default to global (termId: null) unless explicitly scoped,
-  // while UPI / institutional events take the chosen optional termId.
-  const effectiveTermId =
+  // while UPI / institutional events resolve per-event academicYear+semester first, then fall back to options.termId.
+  const hasYear =
+    item.academicYear !== undefined &&
+    item.academicYear !== null &&
+    String(item.academicYear).trim() !== '';
+  const hasSem =
+    item.semester !== undefined &&
+    item.semester !== null &&
+    String(item.semester).trim() !== '';
+  let effectiveTermId: string | null =
     category === 'national_holiday' || category === 'collective_leave'
       ? null
       : options.termId;
+  let effectiveTermLabel: string | null = effectiveTermId ? (options.termLabel ?? null) : null;
+
+  if (hasYear || hasSem) {
+    if (!hasYear || !hasSem) {
+      return {
+        status: 'invalid',
+        reason: 'Event must specify both academicYear and semester when mapping to a term.',
+      };
+    }
+    const yearCheck = validateAcademicYearFormat(item.academicYear);
+    if (!yearCheck.ok) {
+      return { status: 'invalid', reason: yearCheck.error };
+    }
+    const rawSem = typeof item.semester === 'string' ? item.semester.trim().toLowerCase() : '';
+    if (rawSem !== 'ganjil' && rawSem !== 'genap') {
+      return {
+        status: 'invalid',
+        reason: `Invalid event semester "${String(item.semester ?? '')}". Expected "ganjil" or "genap".`,
+      };
+    }
+    const resolved = options.resolveTermByYearSemester?.(
+      yearCheck.value,
+      rawSem as AcademicSemester
+    );
+    if (!resolved) {
+      return {
+        status: 'invalid',
+        reason: `No academic term found for ${rawSem === 'genap' ? 'Genap' : 'Ganjil'} ${yearCheck.value}. Include it in "terms" or create the term first.`,
+      };
+    }
+    effectiveTermId = resolved.id;
+    effectiveTermLabel = resolved.name;
+  }
 
   return {
     status: 'ready',
     event: {
       termId: effectiveTermId,
+      termLabel: effectiveTermLabel,
       title,
       startDate,
       endDate,

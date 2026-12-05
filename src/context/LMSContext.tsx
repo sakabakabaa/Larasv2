@@ -3248,16 +3248,32 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       options: { dryRun: boolean }
     ) => {
       const res = await api.academicCalendar.importEvents(payload, options, generateRequestId());
-      if (res.ok && !options.dryRun && res.data.createdEvents.length > 0) {
-        setAcademicCalendarEvents((prev) => {
-          const existingIds = new Set(prev.map((e) => e.id));
-          const added = res.data.createdEvents.filter((e) => !existingIds.has(e.id));
-          return [...prev, ...added].sort((a, b) => a.startDate.localeCompare(b.startDate));
-        });
-        pushToast(
-          t('academicCalendar.toast.imported', { count: res.data.createdEvents.length }),
-          'success'
-        );
+      if (res.ok && !options.dryRun) {
+        const createdTerms = res.data.createdTerms ?? [];
+        if (createdTerms.length > 0) {
+          setAcademicTerms((prev) => {
+            const hasNewCurrent = createdTerms.some((tItem) => tItem.isCurrent);
+            const base = hasNewCurrent
+              ? prev.map((tItem) => ({ ...tItem, isCurrent: false }))
+              : prev;
+            const existingIds = new Set(base.map((tItem) => tItem.id));
+            const added = createdTerms.filter((tItem) => !existingIds.has(tItem.id));
+            return [...base, ...added].sort((a, b) => a.startDate.localeCompare(b.startDate));
+          });
+        }
+        if (res.data.createdEvents.length > 0) {
+          setAcademicCalendarEvents((prev) => {
+            const existingIds = new Set(prev.map((e) => e.id));
+            const added = res.data.createdEvents.filter((e) => !existingIds.has(e.id));
+            return [...prev, ...added].sort((a, b) => a.startDate.localeCompare(b.startDate));
+          });
+        }
+        if (res.data.createdEvents.length > 0 || createdTerms.length > 0) {
+          pushToast(
+            t('academicCalendar.toast.imported', { count: res.data.createdEvents.length }),
+            'success'
+          );
+        }
       }
       return res;
     },

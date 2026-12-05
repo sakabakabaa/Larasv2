@@ -7,10 +7,12 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Loader2,
   Pencil,
   Plus,
   Search,
   ShieldAlert,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -24,7 +26,7 @@ import type {
   AcademicSemester,
   AcademicTerm,
 } from '../../types/lms';
-import type { AcademicCalendarImportResult } from '../../data/api';
+import { api, generateRequestId, type AcademicCalendarImportResult } from '../../data/api';
 import {
   ACADEMIC_EVENT_CATEGORIES,
   ACADEMIC_EXAM_KINDS,
@@ -188,6 +190,8 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
   const [importTermId, setImportTermId] = useState<string>('');
   const [importPreview, setImportPreview] = useState<AcademicCalendarImportResult | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [importExtracting, setImportExtracting] = useState(false);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -438,21 +442,73 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
     setImportRawText('');
     setImportTermId('');
     setImportPreview(null);
+    setImportWarnings([]);
+    setImportExtracting(false);
     setImportError(null);
     setImportModalOpen(true);
   };
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const isPdfOrImage =
+      file.type === 'application/pdf' ||
+      file.type.startsWith('image/') ||
+      /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+
+    if (isPdfOrImage) {
+      if (file.size > 12 * 1024 * 1024) {
+        setImportError('PDF/image file exceeds the 12 MB limit.');
+        return;
+      }
+      setImportError(null);
+      setImportWarnings([]);
+      setImportPreview(null);
+      setImportExtracting(true);
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          const res = await api.academicCalendar.extractFromPdf(
+            {
+              fileName: file.name,
+              mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'),
+              contentBase64: dataUrl,
+              termId: importTermId || null,
+            },
+            generateRequestId()
+          );
+          if (!res.ok) {
+            setImportError(res.error.message);
+            return;
+          }
+          setImportRawText(JSON.stringify(res.data.payload, null, 2));
+          setImportPreview(res.data.preview);
+          setImportWarnings(res.data.warnings ?? []);
+        } catch (err) {
+          setImportError(err instanceof Error ? err.message : 'Failed to extract calendar from PDF.');
+        } finally {
+          setImportExtracting(false);
+        }
+      };
+      reader.onerror = () => {
+        setImportExtracting(false);
+        setImportError('Could not read the selected file.');
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       setImportRawText(typeof reader.result === 'string' ? reader.result : '');
       setImportPreview(null);
+      setImportWarnings([]);
       setImportError(null);
     };
     reader.readAsText(file);
-    e.target.value = '';
   };
 
   const parseImportPayload = (): (V1CalendarJsonPayload & { termId?: string | null }) | null => {
@@ -1431,25 +1487,49 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
 
           <div className="flex flex-col justify-start">
             <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-              {t('academicCalendar.import.uploadLabel')}
+              {t('academicCalendar.import.uploadLabel')} (JSON / PDF)
             </label>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".json,.pdf,application/json,application/pdf,image/png,image/jpeg,image/webp"
               onChange={handleImportFileChange}
               className="hidden"
             />
             <button
               type="button"
+              disabled={importExtracting || importBusy}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] hover:border-[var(--brand-action)] transition-colors"
+              className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] hover:border-[var(--brand-action)] disabled:opacity-60 transition-colors"
             >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              {t('academicCalendar.import.chooseFile')}
+              {importExtracting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {importExtracting
+                ? 'Detecting semesters & dates from PDF…'
+                : `${t('academicCalendar.import.chooseFile')} (JSON / PDF)`}
             </button>
+            <p className="text-[11px] text-[var(--text-ink-3)] mt-1 inline-flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+              <span>PDFs &amp; images are auto-parsed with AI into editable JSON + preview.</span>
+            </p>
           </div>
         </div>
+
+        {importWarnings.length > 0 && (
+          <div className="rounded-xl border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] px-3 py-2 space-y-1">
+            <p className="text-[11px] font-semibold text-[var(--semantic-warning)]">
+              Notes from PDF extraction:
+            </p>
+            <ul className="list-disc list-inside text-[11px] text-[var(--text-ink-2)] space-y-0.5">
+              {importWarnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
@@ -1458,17 +1538,63 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
           <textarea
             rows={5}
             value={importRawText}
+            disabled={importExtracting}
             onChange={(e) => {
               setImportRawText(e.target.value);
               setImportPreview(null);
             }}
-            placeholder='{"events": [{"title": "Tahun Baru", "start": "2027-01-01", "category": "national"}]}'
-            className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-mono text-[var(--text-ink)]"
+            placeholder='{"terms": [...], "events": [{"title": "Tahun Baru", "start": "2027-01-01", "category": "national"}]}'
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-mono text-[var(--text-ink)] disabled:opacity-60"
           />
         </div>
 
         {importPreview && (
           <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
+            {importPreview.termRows && importPreview.termRows.length > 0 && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-ink-2)]">
+                  <span>{t('academicCalendar.tabs.terms')}</span>
+                  <span className="font-mono-tabular text-[var(--text-ink-3)]">
+                    +{importPreview.termSummary?.willCreate ?? 0} ·{' '}
+                    {importPreview.termSummary?.willMatchExisting ?? 0} existing
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {importPreview.termRows.map((tr) => (
+                    <div
+                      key={tr.index}
+                      className="flex items-center justify-between gap-2 text-xs bg-[var(--bg-surface)] rounded-lg px-2.5 py-1.5 border border-[var(--border-subtle)]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[var(--text-ink)]">{tr.name}</span>
+                        <span className="ml-2 font-mono-tabular text-[11px] text-[var(--text-ink-3)]">
+                          {tr.startDate} — {tr.endDate}
+                        </span>
+                        {tr.reason && tr.status === 'invalid' && (
+                          <div className="text-[10px] text-[var(--semantic-danger)]">{tr.reason}</div>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-[11px] font-semibold">
+                        {tr.status === 'create' && (
+                          <span className="text-[var(--semantic-success)]">
+                            {t('academicCalendar.import.rowCreate')}
+                          </span>
+                        )}
+                        {tr.status === 'match_existing' && (
+                          <span className="text-[var(--text-ink-3)]">Matched</span>
+                        )}
+                        {tr.status === 'invalid' && (
+                          <span className="text-[var(--semantic-danger)]">
+                            {t('academicCalendar.import.rowInvalid')}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
               <div className="p-2.5 rounded-xl bg-[var(--semantic-success-tint)]">
                 <div className="text-base font-bold font-mono-tabular text-[var(--semantic-success)]">
@@ -1518,7 +1644,14 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
                     {importPreview.rows.map((row) => (
                       <tr key={row.index}>
                         <td className="py-2 px-3 font-medium text-[var(--text-ink)]">
-                          {row.title}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{row.title}</span>
+                            {row.termLabel && (
+                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]">
+                                {row.termLabel}
+                              </span>
+                            )}
+                          </div>
                           {row.reason && (
                             <div className="text-[10px] text-[var(--text-ink-3)]">{row.reason}</div>
                           )}
@@ -1581,7 +1714,8 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
             disabled={
               importBusy ||
               !importPreview ||
-              importPreview.summary.willCreate === 0
+              (importPreview.summary.willCreate === 0 &&
+                (importPreview.termSummary?.willCreate ?? 0) === 0)
             }
             className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
           >

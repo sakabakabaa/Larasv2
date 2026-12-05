@@ -12,6 +12,9 @@ import {
   defaultBlocksTeachingForCategory,
   eventDuplicateKey,
   mapV1EventToAcademicEvent,
+  parseV1TermItem,
+  termLookupKey,
+  type ParsedCalendarTermInput,
 } from '../../src/shared/academicSchedule.ts';
 
 function mapTermRow(row: typeof academicTerms.$inferSelect): AcademicTerm {
@@ -418,11 +421,25 @@ export async function deleteAcademicCalendarEvent(eventId: string): Promise<bool
   return rows.length > 0;
 }
 
+export interface AcademicCalendarImportTermPreview {
+  index: number;
+  name: string;
+  academicYear: string;
+  semester: AcademicSemester | '';
+  startDate: string;
+  endDate: string;
+  teachingWeeks: number;
+  status: 'create' | 'match_existing' | 'invalid';
+  matchedTermId?: string;
+  reason?: string;
+}
+
 export interface AcademicCalendarImportRowPreview {
   index: number;
   title: string;
   startDate: string;
   endDate: string | null;
+  termLabel?: string | null;
   category?: AcademicCalendarEventCategory;
   examKind?: AcademicExamKind | null;
   blocksTeaching?: boolean;
@@ -439,22 +456,110 @@ export interface AcademicCalendarImportResult {
     willSkipCategories: number;
     invalid: number;
   };
+  termSummary?: {
+    total: number;
+    willCreate: number;
+    willMatchExisting: number;
+    invalid: number;
+  };
+  termRows?: AcademicCalendarImportTermPreview[];
   rows: AcademicCalendarImportRowPreview[];
+  createdTerms?: AcademicTerm[];
   createdEvents: AcademicCalendarEvent[];
 }
 
 export async function importAcademicCalendarEventsFromV1(params: {
   rawEvents: unknown[];
+  rawTerms?: unknown[];
   termId: string | null;
   sourceLabel?: string | null;
   sourceUrl?: string | null;
   dryRun: boolean;
 }): Promise<AcademicCalendarImportResult> {
-  const existing = await listAcademicCalendarEvents();
+  const [existing, existingTerms] = await Promise.all([
+    listAcademicCalendarEvents(),
+    listAcademicTerms(),
+  ]);
   const existingKeys = new Set(
     existing.map((e) => eventDuplicateKey(e.termId, e.title, e.startDate))
   );
   const seenInBatch = new Set<string>();
+
+  const termMap = new Map<string, { id: string; name: string }>();
+  const existingTermById = new Map<string, AcademicTerm>();
+  for (const t of existingTerms) {
+    existingTermById.set(t.id, t);
+    termMap.set(termLookupKey(t.academicYear, t.semester), { id: t.id, name: t.name });
+  }
+
+  const rawTerms = Array.isArray(params.rawTerms) ? params.rawTerms : [];
+  const termRows: AcademicCalendarImportTermPreview[] = [];
+  const termsToCreate: Array<{ id: string; input: ParsedCalendarTermInput }> = [];
+  let termWillCreate = 0;
+  let termWillMatch = 0;
+  let termInvalid = 0;
+
+  rawTerms.forEach((raw, index) => {
+    const obj =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    const parsed = parseV1TermItem(raw);
+    if (parsed.status === 'invalid') {
+      termInvalid += 1;
+      termRows.push({
+        index,
+        name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : `(term ${index + 1})`,
+        academicYear: typeof obj.academicYear === 'string' ? obj.academicYear.trim() : '',
+        semester:
+          obj.semester === 'ganjil' || obj.semester === 'genap' ? obj.semester : '',
+        startDate: typeof obj.startDate === 'string' ? obj.startDate.trim() : '',
+        endDate: typeof obj.endDate === 'string' ? obj.endDate.trim() : '',
+        teachingWeeks: Number(obj.teachingWeeks) || 16,
+        status: 'invalid',
+        reason: parsed.reason,
+      });
+      return;
+    }
+
+    const key = termLookupKey(parsed.term.academicYear, parsed.term.semester);
+    const matched = termMap.get(key);
+    if (matched) {
+      termWillMatch += 1;
+      termRows.push({
+        index,
+        name: matched.name,
+        academicYear: parsed.term.academicYear,
+        semester: parsed.term.semester,
+        startDate: parsed.term.startDate,
+        endDate: parsed.term.endDate,
+        teachingWeeks: parsed.term.teachingWeeks,
+        status: 'match_existing',
+        matchedTermId: matched.id,
+        reason: `Matched existing term "${matched.name}".`,
+      });
+      return;
+    }
+
+    const newId = `term-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-${index}`;
+    termMap.set(key, { id: newId, name: parsed.term.name });
+    termsToCreate.push({ id: newId, input: parsed.term });
+    termWillCreate += 1;
+    termRows.push({
+      index,
+      name: parsed.term.name,
+      academicYear: parsed.term.academicYear,
+      semester: parsed.term.semester,
+      startDate: parsed.term.startDate,
+      endDate: parsed.term.endDate,
+      teachingWeeks: parsed.term.teachingWeeks,
+      status: 'create',
+    });
+  });
+
+  const fallbackTermLabel = params.termId
+    ? (existingTermById.get(params.termId)?.name ?? null)
+    : null;
 
   const rows: AcademicCalendarImportRowPreview[] = [];
   const toCreate: Array<ReturnType<typeof mapV1EventToAcademicEvent> & { status: 'ready' }> = [];
@@ -465,17 +570,21 @@ export async function importAcademicCalendarEventsFromV1(params: {
   let invalid = 0;
 
   params.rawEvents.forEach((raw, index) => {
-    const obj = raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
+    const obj =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
     const rawTitle = typeof obj.title === 'string' ? obj.title.trim() : '';
     const rawStart = typeof obj.start === 'string' ? obj.start.trim() : '';
     const rawEnd = typeof obj.end === 'string' && obj.end.trim() ? obj.end.trim() : null;
 
     const mapped = mapV1EventToAcademicEvent(raw, {
       termId: params.termId,
+      termLabel: fallbackTermLabel,
       sourceLabel: params.sourceLabel,
       sourceUrl: params.sourceUrl,
+      resolveTermByYearSemester: (academicYear, semester) =>
+        termMap.get(termLookupKey(academicYear, semester)) ?? null,
     });
 
     if (mapped.status === 'skipped_category') {
@@ -516,6 +625,7 @@ export async function importAcademicCalendarEventsFromV1(params: {
         title: mapped.event.title,
         startDate: mapped.event.startDate,
         endDate: mapped.event.endDate,
+        termLabel: mapped.event.termLabel ?? null,
         category: mapped.event.category,
         examKind: mapped.event.examKind,
         blocksTeaching: mapped.event.blocksTeaching,
@@ -533,6 +643,7 @@ export async function importAcademicCalendarEventsFromV1(params: {
       title: mapped.event.title,
       startDate: mapped.event.startDate,
       endDate: mapped.event.endDate,
+      termLabel: mapped.event.termLabel ?? null,
       category: mapped.event.category,
       examKind: mapped.event.examKind,
       blocksTeaching: mapped.event.blocksTeaching,
@@ -540,12 +651,39 @@ export async function importAcademicCalendarEventsFromV1(params: {
     });
   });
 
+  const createdTerms: AcademicTerm[] = [];
   const createdEvents: AcademicCalendarEvent[] = [];
-  if (!params.dryRun && toCreate.length > 0) {
+  if (!params.dryRun && (termsToCreate.length > 0 || toCreate.length > 0)) {
     const db = getDb();
     const now = new Date();
     const inserted = await db.transaction(async (tx) => {
-      const results: AcademicCalendarEvent[] = [];
+      const insertedTerms: AcademicTerm[] = [];
+      for (const item of termsToCreate) {
+        if (item.input.isCurrent) {
+          await tx
+            .update(academicTerms)
+            .set({ isCurrent: false, updatedAt: now })
+            .where(eq(academicTerms.isCurrent, true));
+        }
+        const [termRow] = await tx
+          .insert(academicTerms)
+          .values({
+            id: item.id,
+            name: item.input.name,
+            academicYear: item.input.academicYear,
+            semester: item.input.semester,
+            startDate: item.input.startDate,
+            endDate: item.input.endDate,
+            teachingWeeks: item.input.teachingWeeks,
+            isCurrent: item.input.isCurrent,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+        insertedTerms.push(mapTermRow(termRow));
+      }
+
+      const insertedEvents: AcademicCalendarEvent[] = [];
       for (const item of toCreate) {
         const id = `ace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const [row] = await tx
@@ -566,11 +704,12 @@ export async function importAcademicCalendarEventsFromV1(params: {
             updatedAt: now,
           })
           .returning();
-        results.push(mapEventRow(row));
+        insertedEvents.push(mapEventRow(row));
       }
-      return results;
+      return { insertedTerms, insertedEvents };
     });
-    createdEvents.push(...inserted);
+    createdTerms.push(...inserted.insertedTerms);
+    createdEvents.push(...inserted.insertedEvents);
   }
 
   return {
@@ -582,7 +721,19 @@ export async function importAcademicCalendarEventsFromV1(params: {
       willSkipCategories,
       invalid,
     },
+    ...(rawTerms.length > 0
+      ? {
+          termSummary: {
+            total: rawTerms.length,
+            willCreate: termWillCreate,
+            willMatchExisting: termWillMatch,
+            invalid: termInvalid,
+          },
+          termRows,
+        }
+      : {}),
     rows,
+    ...(createdTerms.length > 0 ? { createdTerms } : {}),
     createdEvents,
   };
 }

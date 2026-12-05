@@ -2668,11 +2668,25 @@ export interface AcademicCalendarEventInput {
   note?: string | null;
 }
 
+export interface AcademicCalendarImportTermPreview {
+  index: number;
+  name: string;
+  academicYear: string;
+  semester: AcademicSemester | '';
+  startDate: string;
+  endDate: string;
+  teachingWeeks: number;
+  status: 'create' | 'match_existing' | 'invalid';
+  matchedTermId?: string;
+  reason?: string;
+}
+
 export interface AcademicCalendarImportRowPreview {
   index: number;
   title: string;
   startDate: string;
   endDate: string | null;
+  termLabel?: string | null;
   category?: AcademicCalendarEventCategory;
   examKind?: AcademicExamKind | null;
   blocksTeaching?: boolean;
@@ -2689,7 +2703,15 @@ export interface AcademicCalendarImportResult {
     willSkipCategories: number;
     invalid: number;
   };
+  termSummary?: {
+    total: number;
+    willCreate: number;
+    willMatchExisting: number;
+    invalid: number;
+  };
+  termRows?: AcademicCalendarImportTermPreview[];
   rows: AcademicCalendarImportRowPreview[];
+  createdTerms?: AcademicTerm[];
   createdEvents: AcademicCalendarEvent[];
 }
 
@@ -2697,6 +2719,13 @@ export interface CloseAcademicTermResult {
   term: AcademicTerm;
   closedEnrollmentCount: number;
   archivedCount: number;
+}
+
+export interface AcademicCalendarPdfExtractResult {
+  payload: V1CalendarJsonPayload;
+  preview: AcademicCalendarImportResult;
+  warnings: string[];
+  modelUsed: string;
 }
 
 export interface AcademicCalendarApi {
@@ -2733,6 +2762,15 @@ export interface AcademicCalendarApi {
     options: { dryRun: boolean },
     requestId: string
   ): Promise<Result<AcademicCalendarImportResult>>;
+  extractFromPdf(
+    payload: {
+      fileName: string;
+      mimeType: string;
+      contentBase64: string;
+      termId?: string | null;
+    },
+    requestId: string
+  ): Promise<Result<AcademicCalendarPdfExtractResult>>;
   exportEvents(): Promise<Result<V1CalendarJsonPayload>>;
 }
 

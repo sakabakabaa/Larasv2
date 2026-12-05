@@ -1,6 +1,7 @@
 import type {
   AcademicCalendarApi,
   AcademicCalendarImportRowPreview,
+  AcademicCalendarImportTermPreview,
 } from '../types';
 import { ApiError } from '../types';
 import type { AcademicCalendarEvent, AcademicTerm } from '../../../types/lms';
@@ -9,6 +10,9 @@ import {
   eventDuplicateKey,
   exportAcademicEventsToV1Json,
   mapV1EventToAcademicEvent,
+  parseV1TermItem,
+  termLookupKey,
+  type ParsedCalendarTermInput,
 } from '../../../shared/academicSchedule';
 import { MockStore } from './state';
 
@@ -198,18 +202,93 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
       return store.runMutation('academicCalendar.importEvents', requestId, () => {
         ensureArrays();
         const existing = store.workspace.academicCalendarEvents ?? [];
+        const existingTerms = store.workspace.academicTerms ?? [];
         const existingKeys = new Set(existing.map((e) => eventDuplicateKey(e.termId, e.title, e.startDate)));
         const seen = new Set<string>();
+        const now = new Date().toISOString();
+
+        const termMap = new Map<string, { id: string; name: string }>();
+        for (const t of existingTerms) {
+          termMap.set(termLookupKey(t.academicYear, t.semester), { id: t.id, name: t.name });
+        }
+
+        const rawTerms = Array.isArray(payload.terms) ? payload.terms : [];
+        const termRows: AcademicCalendarImportTermPreview[] = [];
+        const termsToCreate: Array<{ id: string; input: ParsedCalendarTermInput }> = [];
+        let termWillCreate = 0;
+        let termWillMatch = 0;
+        let termInvalid = 0;
+
+        rawTerms.forEach((raw, index) => {
+          const parsed = parseV1TermItem(raw);
+          if (parsed.status === 'invalid') {
+            termInvalid += 1;
+            termRows.push({
+              index,
+              name: raw.name?.trim() || `(term ${index + 1})`,
+              academicYear: raw.academicYear?.trim() ?? '',
+              semester: raw.semester === 'ganjil' || raw.semester === 'genap' ? raw.semester : '',
+              startDate: raw.startDate?.trim() ?? '',
+              endDate: raw.endDate?.trim() ?? '',
+              teachingWeeks: Number(raw.teachingWeeks) || 16,
+              status: 'invalid',
+              reason: parsed.reason,
+            });
+            return;
+          }
+          const key = termLookupKey(parsed.term.academicYear, parsed.term.semester);
+          const matched = termMap.get(key);
+          if (matched) {
+            termWillMatch += 1;
+            termRows.push({
+              index,
+              name: matched.name,
+              academicYear: parsed.term.academicYear,
+              semester: parsed.term.semester,
+              startDate: parsed.term.startDate,
+              endDate: parsed.term.endDate,
+              teachingWeeks: parsed.term.teachingWeeks,
+              status: 'match_existing',
+              matchedTermId: matched.id,
+              reason: `Matched existing term "${matched.name}".`,
+            });
+            return;
+          }
+          const newId = `term-${Date.now().toString(36)}-${index}`;
+          termMap.set(key, { id: newId, name: parsed.term.name });
+          termsToCreate.push({ id: newId, input: parsed.term });
+          termWillCreate += 1;
+          termRows.push({
+            index,
+            name: parsed.term.name,
+            academicYear: parsed.term.academicYear,
+            semester: parsed.term.semester,
+            startDate: parsed.term.startDate,
+            endDate: parsed.term.endDate,
+            teachingWeeks: parsed.term.teachingWeeks,
+            status: 'create',
+          });
+        });
+
+        const fallbackTermLabel = payload.termId
+          ? (existingTerms.find((t) => t.id === payload.termId)?.name ?? null)
+          : null;
+
         const rows: AcademicCalendarImportRowPreview[] = [];
+        const createdTerms: AcademicTerm[] = [];
         const createdEvents: AcademicCalendarEvent[] = [];
         let willCreate = 0;
         let willSkipDuplicates = 0;
         let willSkipCategories = 0;
         let invalid = 0;
-        const now = new Date().toISOString();
 
         (payload.events ?? []).forEach((raw, index) => {
-          const mapped = mapV1EventToAcademicEvent(raw, { termId: payload.termId ?? null });
+          const mapped = mapV1EventToAcademicEvent(raw, {
+            termId: payload.termId ?? null,
+            termLabel: fallbackTermLabel,
+            resolveTermByYearSemester: (academicYear, semester) =>
+              termMap.get(termLookupKey(academicYear, semester)) ?? null,
+          });
           if (mapped.status === 'skipped_category') {
             willSkipCategories += 1;
             rows.push({
@@ -242,6 +321,7 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
               title: mapped.event.title,
               startDate: mapped.event.startDate,
               endDate: mapped.event.endDate,
+              termLabel: mapped.event.termLabel ?? null,
               category: mapped.event.category,
               examKind: mapped.event.examKind,
               blocksTeaching: mapped.event.blocksTeaching,
@@ -257,6 +337,7 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
             title: mapped.event.title,
             startDate: mapped.event.startDate,
             endDate: mapped.event.endDate,
+            termLabel: mapped.event.termLabel ?? null,
             category: mapped.event.category,
             examKind: mapped.event.examKind,
             blocksTeaching: mapped.event.blocksTeaching,
@@ -273,6 +354,26 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
           }
         });
 
+        if (!options.dryRun && termsToCreate.length > 0) {
+          let nextTerms = [...existingTerms];
+          for (const item of termsToCreate) {
+            if (item.input.isCurrent) {
+              nextTerms = nextTerms.map((t) => ({ ...t, isCurrent: false }));
+            }
+            const created: AcademicTerm = {
+              id: item.id,
+              ...item.input,
+              createdAt: now,
+              updatedAt: now,
+            };
+            createdTerms.push(created);
+            nextTerms.push(created);
+          }
+          store.workspace.academicTerms = nextTerms.sort((a, b) =>
+            a.startDate.localeCompare(b.startDate)
+          );
+        }
+
         if (!options.dryRun && createdEvents.length > 0) {
           store.workspace.academicCalendarEvents = [...existing, ...createdEvents].sort((a, b) =>
             a.startDate.localeCompare(b.startDate)
@@ -288,9 +389,30 @@ export function createMockAcademicCalendarApi(store: MockStore): AcademicCalenda
             willSkipCategories,
             invalid,
           },
+          ...(rawTerms.length > 0
+            ? {
+                termSummary: {
+                  total: rawTerms.length,
+                  willCreate: termWillCreate,
+                  willMatchExisting: termWillMatch,
+                  invalid: termInvalid,
+                },
+                termRows,
+              }
+            : {}),
           rows,
+          ...(createdTerms.length > 0 ? { createdTerms } : {}),
           createdEvents,
         };
+      });
+    },
+    extractFromPdf(_payload, requestId) {
+      return store.runMutation('academicCalendar.extractFromPdf', requestId, () => {
+        throw new ApiError({
+          code: 'VALIDATION_ERROR',
+          status: 400,
+          message: 'PDF AI extraction requires the live server backend (not available in offline mock mode).',
+        });
       });
     },
     exportEvents() {

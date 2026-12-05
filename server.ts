@@ -143,6 +143,10 @@ import { parseLiveStart } from './server/liveClassTime.ts';
 import * as calendarEventsRepo from './server/repositories/calendarEventsRepo.ts';
 import * as academicCalendarRepo from './server/repositories/academicCalendarRepo.ts';
 import {
+  extractAcademicCalendarFromPdf,
+  MAX_CALENDAR_PDF_BASE64_CHARS,
+} from './server/academicCalendarExtract.ts';
+import {
   isValidIsoDate,
   parseTimeToMinutes,
   validateCourseMeetingInput,
@@ -13882,6 +13886,17 @@ app.post('/api/academic-calendar/import', requireAuth, requireAdmin, async (req:
       return res.status(400).json({ error: 'Import payload cannot exceed 500 events at once.' });
     }
 
+    let rawTerms: unknown[] | undefined;
+    if (body.terms !== undefined) {
+      if (!Array.isArray(body.terms)) {
+        return res.status(400).json({ error: '"terms" must be an array when provided.' });
+      }
+      if (body.terms.length > 20) {
+        return res.status(400).json({ error: 'Import payload cannot exceed 20 academic terms at once.' });
+      }
+      rawTerms = body.terms;
+    }
+
     let termId: string | null = null;
     if (body.termId !== undefined && body.termId !== null && body.termId !== '') {
       if (typeof body.termId !== 'string') {
@@ -13907,13 +13922,15 @@ app.post('/api/academic-calendar/import', requireAuth, requireAdmin, async (req:
 
     const result = await academicCalendarRepo.importAcademicCalendarEventsFromV1({
       rawEvents,
+      rawTerms,
       termId,
       sourceLabel,
       sourceUrl,
       dryRun,
     });
 
-    if (!dryRun && result.createdEvents.length > 0) {
+    const createdTermCount = result.createdTerms?.length ?? 0;
+    if (!dryRun && (result.createdEvents.length > 0 || createdTermCount > 0)) {
       await auditRepo.appendAudit({
         category: 'admin',
         actorId: admin.id,
@@ -13922,12 +13939,82 @@ app.post('/api/academic-calendar/import', requireAuth, requireAdmin, async (req:
         action: 'Imported Academic Calendar Events',
         target: termId ? `Term ${termId}` : 'Global Calendar',
         targetId: termId ?? 'global',
-        details: `Created ${result.summary.willCreate}, skipped ${result.summary.willSkipDuplicates} duplicates, ${result.summary.willSkipCategories} non-calendar, ${result.summary.invalid} invalid.`,
+        details: `Created ${createdTermCount} term(s) and ${result.summary.willCreate} event(s), skipped ${result.summary.willSkipDuplicates} duplicates, ${result.summary.willSkipCategories} non-calendar, ${result.summary.invalid} invalid.`,
       });
     }
 
     return res.json(result);
   } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/academic-calendar/extract-pdf', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as {
+      fileName?: unknown;
+      mimeType?: unknown;
+      contentBase64?: unknown;
+      termId?: unknown;
+    };
+    const fileNameCheck = validateStringField(body.fileName, 'fileName', { required: false, maxLen: 255 });
+    if (!fileNameCheck.ok) return res.status(400).json({ error: fileNameCheck.error });
+    const mimeCheck = validateStringField(body.mimeType, 'mimeType', { required: false, maxLen: 120 });
+    if (!mimeCheck.ok) return res.status(400).json({ error: mimeCheck.error });
+    const b64Check = validateStringField(body.contentBase64, 'contentBase64', {
+      required: true,
+      maxLen: MAX_CALENDAR_PDF_BASE64_CHARS,
+      trim: false,
+    });
+    if (!b64Check.ok) return res.status(400).json({ error: b64Check.error });
+
+    let termId: string | null = null;
+    if (body.termId !== undefined && body.termId !== null && body.termId !== '') {
+      if (typeof body.termId !== 'string') {
+        return res.status(400).json({ error: 'termId must be a string or null.' });
+      }
+      const term = await academicCalendarRepo.findAcademicTermById(body.termId.trim());
+      if (!term) return res.status(404).json({ error: 'Referenced academic term not found.' });
+      termId = term.id;
+    }
+
+    const extracted = await extractAcademicCalendarFromPdf({
+      adminId: admin.id,
+      fileName: fileNameCheck.value || 'academic-calendar.pdf',
+      mimeType: mimeCheck.value,
+      contentBase64: b64Check.value!,
+      signal: disconnectSignal(res),
+    });
+
+    const sourceLabel =
+      Array.isArray(extracted.payload.sources) && extracted.payload.sources[0]?.label
+        ? extracted.payload.sources[0].label
+        : null;
+
+    const preview = await academicCalendarRepo.importAcademicCalendarEventsFromV1({
+      rawEvents: extracted.payload.events,
+      rawTerms: extracted.payload.terms,
+      termId,
+      sourceLabel,
+      sourceUrl: null,
+      dryRun: true,
+    });
+
+    return res.json({
+      payload: extracted.payload,
+      preview,
+      warnings: extracted.warnings,
+      modelUsed: extracted.modelUsed,
+    });
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      return res.status(status).json({ error: (err as Error).message });
+    }
     next(err);
   }
 });

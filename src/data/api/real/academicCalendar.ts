@@ -3,6 +3,7 @@ import { rawApiRequest, safeApiCall } from '../http';
 import type {
   AcademicCalendarApi,
   AcademicCalendarImportResult,
+  AcademicCalendarPdfExtractResult,
 } from '../types';
 import type { AcademicCalendarEvent, AcademicTerm } from '../../../types/lms';
 import type { V1CalendarJsonPayload } from '../../../shared/academicSchedule';
@@ -117,6 +118,15 @@ export function createRealAcademicCalendarApi(): AcademicCalendarApi {
         }
         return res;
       });
+    },
+    extractFromPdf(payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<AcademicCalendarPdfExtractResult>('/api/academic-calendar/extract-pdf', {
+          method: 'POST',
+          body: payload,
+          requestId,
+        })
+      );
     },
     exportEvents() {
       return safeApiCall(() =>

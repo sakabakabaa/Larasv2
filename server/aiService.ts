@@ -172,6 +172,7 @@ export async function generateTextWithAI(options: {
   prompt: string;
   jsonSchema?: Record<string, unknown>;
   inlineAudioOrImage?: { mimeType: string; data: string };
+  maxOutputTokens?: number;
   lecturerId?: string;
   signal?: AbortSignal;
   countRequest?: boolean;
@@ -209,7 +210,7 @@ export async function generateTextWithAI(options: {
             { type: 'image_url', image_url: { url: `data:${options.inlineAudioOrImage.mimeType};base64,${options.inlineAudioOrImage.data}` } },
           ] : options.prompt },
         ],
-        max_tokens: 4096,
+        max_tokens: Math.max(256, Math.min(32768, Math.round(options.maxOutputTokens ?? 4096))),
         ...(options.jsonSchema ? { response_format: { type: 'json_schema', json_schema: { name: 'response', strict: true, schema: options.jsonSchema } } } : {}),
       });
       const providerEndpoint = /\/chat\/completions\/?$/.test(provider.baseUrl)
@@ -312,7 +313,7 @@ export async function generateTextWithAI(options: {
             ...(options.jsonSchema
               ? { responseMimeType: 'application/json', responseSchema: options.jsonSchema }
               : {}),
-            maxOutputTokens: 4096,
+            maxOutputTokens: Math.max(256, Math.min(32768, Math.round(options.maxOutputTokens ?? 4096))),
           },
         });
         break;
