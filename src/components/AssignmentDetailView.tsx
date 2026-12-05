@@ -18,6 +18,7 @@ import {
   Paperclip,
   Play,
   RotateCcw,
+  Sparkles,
   Square,
   Trash2,
   Unlock,
@@ -27,7 +28,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useFilePreview } from '../context/FilePreviewContext';
 import { validateUploadFileSize } from '../shared/filePreview';
-import { useT, type TKey } from '../i18n';
+import { useI18n, type TKey } from '../i18n';
 import {
   downloadTextFile,
   formatDueLabel,
@@ -143,6 +144,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     updateAssignmentElements,
     deleteAssignment,
     markFeedbackRead,
+    openAssistantWithContext,
     unseenAssignmentNotificationIds,
     markNotificationTargetSeen,
     navigate,
@@ -151,7 +153,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     workspaceLoading,
   } = useLMS();
   const { openPreview } = useFilePreview();
-  const t = useT();
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
 
   const course = getCourseById(courseId);
   const assignment = assignments.find((a) => a.id === assignmentId);
@@ -876,7 +879,26 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 ? t('assignmentDetail.readAt', { at: submission.feedbackReadAt })
                 : t('assignmentDetail.confirmReviewed')}
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {course?.studentAILimits?.enabled &&
+                (course.studentAILimits.allowedFeatures ?? ['assistant', 'practice']).includes('assistant') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAssistantWithContext({
+                        courseId: course.id,
+                        mode: 'assistant',
+                        prompt: isEn
+                          ? `Help me understand my released feedback on "${assignment.title}" and give me 2 concrete ways to improve next time: `
+                          : `Bantu saya memahami umpan balik yang sudah dirilis untuk tugas "${assignment.title}" dan berikan 2 langkah konkret agar lebih baik ke depannya: `,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:opacity-90 transition-opacity"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Ask AI about feedback' : 'Tanya AI soal umpan balik'}</span>
+                  </button>
+                )}
               {!submission.feedbackReadAt && (
                 <button
                   type="button"

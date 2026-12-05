@@ -1871,5 +1871,53 @@ export const aiAgreementEvents = pgTable(
   ]
 );
 
+export const studentAiThreads = pgTable(
+  'student_ai_threads',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull().default('New study session'),
+    mode: text('mode').notNull().default('assistant'),
+    ...timestamps,
+  },
+  (table) => [
+    index('student_ai_threads_student_course_idx').on(
+      table.studentId,
+      table.courseId,
+      table.updatedAt
+    ),
+    index('student_ai_threads_student_updated_idx').on(table.studentId, table.updatedAt),
+  ]
+);
+
+export const studentAiMessages = pgTable(
+  'student_ai_messages',
+  {
+    id: text('id').primaryKey(),
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => studentAiThreads.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    mode: text('mode').notNull().default('assistant'),
+    text: text('text').notNull(),
+    modelUsed: text('model_used'),
+    sources: jsonb('sources').notNull().default(sql`'[]'::jsonb`),
+    toolsUsed: jsonb('tools_used').notNull().default(sql`'[]'::jsonb`),
+    practiceArtifacts: jsonb('practice_artifacts').notNull().default(sql`'[]'::jsonb`),
+    socraticGuardActive: boolean('socratic_guard_active').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('student_ai_messages_thread_created_idx').on(table.threadId, table.createdAt),
+    check('student_ai_messages_role_check', sql`${table.role} IN ('student', 'ai')`),
+  ]
+);
+
+
 
 

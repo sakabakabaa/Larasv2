@@ -323,6 +323,13 @@
       "when": 1796126000000,
       "tag": "0045_ai_usage_quotas",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796127000000,
+      "tag": "0046_student_ai_studio_threads",
+      "breakpoints": true
     }
   ]
 }

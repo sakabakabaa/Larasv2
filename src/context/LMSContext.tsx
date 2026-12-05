@@ -296,6 +296,18 @@ interface LMSContextValue {
   setSearchOpen: (open: boolean) => void;
   assistantOpen: boolean;
   setAssistantOpen: (open: boolean) => void;
+  assistantContextSeed: {
+    courseId?: string;
+    prompt: string;
+    mode?: import('../shared/studentStudio').StudentStudioMode;
+    nonce: number;
+  } | null;
+  openAssistantWithContext: (seed: {
+    courseId?: string;
+    prompt: string;
+    mode?: import('../shared/studentStudio').StudentStudioMode;
+  }) => void;
+  clearAssistantContextSeed: () => void;
   tourOpen: boolean;
   setTourOpen: (open: boolean) => void;
   chatOpen: boolean;
@@ -1059,6 +1071,26 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantContextSeed, setAssistantContextSeed] = useState<{
+    courseId?: string;
+    prompt: string;
+    mode?: import('../shared/studentStudio').StudentStudioMode;
+    nonce: number;
+  } | null>(null);
+  const openAssistantWithContext = useCallback(
+    (seed: {
+      courseId?: string;
+      prompt: string;
+      mode?: import('../shared/studentStudio').StudentStudioMode;
+    }) => {
+      setAssistantContextSeed({ ...seed, nonce: Date.now() });
+      setAssistantOpen(true);
+    },
+    []
+  );
+  const clearAssistantContextSeed = useCallback(() => {
+    setAssistantContextSeed(null);
+  }, []);
   const [tourOpen, setTourOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
@@ -5591,6 +5623,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSearchOpen,
     assistantOpen,
     setAssistantOpen,
+    assistantContextSeed,
+    openAssistantWithContext,
+    clearAssistantContextSeed,
     tourOpen,
     setTourOpen,
     chatOpen,

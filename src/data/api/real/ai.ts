@@ -151,6 +151,51 @@ export function createRealAiApi(): AiApi {
         })
       );
     },
+    listStudentThreads(courseId) {
+      const qs = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
+      return safeApiCall(() => rawApiRequest(`/api/ai/student/threads${qs}`));
+    },
+    createStudentThread(payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/ai/student/threads', {
+          method: 'POST',
+          body: payload,
+          requestId,
+        })
+      );
+    },
+    getStudentThread(threadId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/ai/student/threads/${encodeURIComponent(threadId)}`)
+      );
+    },
+    updateStudentThread(threadId, patch, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/ai/student/threads/${encodeURIComponent(threadId)}`, {
+          method: 'PATCH',
+          body: patch,
+          requestId,
+        })
+      );
+    },
+    deleteStudentThread(threadId, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/ai/student/threads/${encodeURIComponent(threadId)}`, {
+          method: 'DELETE',
+          requestId,
+        })
+      );
+    },
+    studentStudioChat(payload, requestId, signal) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/ai/student/chat', {
+          method: 'POST',
+          body: payload,
+          requestId,
+          signal,
+        })
+      );
+    },
     updateRecommendationStatus(recId, status, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(`/api/recommendations/${encodeURIComponent(recId)}`, {

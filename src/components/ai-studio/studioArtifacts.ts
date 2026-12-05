@@ -6,6 +6,7 @@ import type {
   LecturerActionType,
   UpdateVisualBlocksActionPayload,
 } from '../../shared/lecturerAssistant';
+import type { StudentStudioTurn } from '../../shared/studentStudio';
 import type { ProposalTurnItem, StudioChatTurn } from './studioTypes';
 
 export type StudioChartType = 'bar' | 'line' | 'area' | 'pie' | 'donut';
@@ -346,4 +347,47 @@ export function chartSpecToCsv(spec: StudioChartSpec): string {
     [label, ...spec.series.map((s) => s.values[idx] ?? 0)].map(escape).join(',')
   );
   return [header, ...rows].join('\n');
+}
+
+export interface StudentInteractivePracticeArtifact {
+  id: string;
+  kind: 'practice';
+  turnId: string;
+  courseId: string;
+  title: string;
+  subtitle?: string;
+  elements: ActivityElement[];
+  activities?: ActivityMeta[];
+}
+
+export type StudentStudioArtifact =
+  | StudioChartArtifact
+  | StudioSvgArtifact
+  | StudentInteractivePracticeArtifact;
+
+export function extractStudentThreadArtifacts(
+  turns: StudentStudioTurn[],
+  courseId: string
+): StudentStudioArtifact[] {
+  const artifacts: StudentStudioArtifact[] = [];
+  for (const turn of turns) {
+    if (turn.role !== 'ai' || turn.isError) continue;
+    for (const pa of turn.practiceArtifacts ?? []) {
+      if (Array.isArray(pa.elements) && pa.elements.length > 0) {
+        artifacts.push({
+          id: `${turn.id}:practice:${pa.id}`,
+          kind: 'practice',
+          turnId: turn.id,
+          courseId,
+          title: pa.title,
+          subtitle: pa.subtitle,
+          elements: pa.elements,
+          activities: pa.activities,
+        });
+      }
+    }
+    const mdArtifacts = extractFencedArtifactsFromMarkdown(turn.text, turn.id);
+    artifacts.push(...mdArtifacts);
+  }
+  return artifacts;
 }

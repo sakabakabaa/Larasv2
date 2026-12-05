@@ -11,8 +11,15 @@ import {
   type AiUsageRange,
 } from '../../../shared/aiUsageQuotas';
 import { AiApi, ApiError } from '../types';
+import {
+  deriveStudentThreadTitle,
+  type StudentStudioThreadDetail,
+  type StudentStudioTurn,
+} from '../../../shared/studentStudio';
 import { getMockStudentSectionId } from './files';
 import { MockStore } from './state';
+
+const mockStudentThreads = new Map<string, StudentStudioThreadDetail>();
 
 let mockQuotaDefaults: AiQuotaDefaults = { ...DEFAULT_AI_QUOTA_POLICY };
 const mockLecturerOverrides = new Map<
@@ -502,6 +509,116 @@ export function createMockAiApi(store: MockStore): AiApi {
           usedToday: nextUsed,
           sources,
         };
+      });
+    },
+    listStudentThreads(courseId) {
+      return store.runQuery(() => {
+        store.assertAcademic();
+        const items = Array.from(mockStudentThreads.values())
+          .filter((t) => !courseId || t.courseId === courseId)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .map(({ messages: _m, ...summary }) => summary);
+        return { threads: items };
+      });
+    },
+    createStudentThread(payload, requestId) {
+      return store.runMutation('ai.createStudentThread', requestId, () => {
+        store.assertAcademic();
+        const now = new Date().toISOString();
+        const thread: StudentStudioThreadDetail = {
+          id: `sth-mock-${Date.now().toString(36)}`,
+          courseId: payload.courseId,
+          title: payload.title?.trim() || 'New study session',
+          mode: payload.mode ?? 'assistant',
+          messageCount: 0,
+          createdAt: now,
+          updatedAt: now,
+          messages: [],
+        };
+        mockStudentThreads.set(thread.id, thread);
+        return { thread };
+      });
+    },
+    getStudentThread(threadId) {
+      return store.runQuery(() => {
+        store.assertAcademic();
+        const thread = mockStudentThreads.get(threadId);
+        if (!thread) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Study thread not found.' });
+        }
+        return { thread };
+      });
+    },
+    updateStudentThread(threadId, patch, requestId) {
+      return store.runMutation('ai.updateStudentThread', requestId, () => {
+        store.assertAcademic();
+        const thread = mockStudentThreads.get(threadId);
+        if (!thread) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Study thread not found.' });
+        }
+        if (patch.title?.trim()) thread.title = patch.title.trim();
+        if (patch.mode) thread.mode = patch.mode;
+        thread.updatedAt = new Date().toISOString();
+        const { messages: _m, ...summary } = thread;
+        return { thread: summary };
+      });
+    },
+    deleteStudentThread(threadId, requestId) {
+      return store.runMutation('ai.deleteStudentThread', requestId, () => {
+        store.assertAcademic();
+        mockStudentThreads.delete(threadId);
+        return { deleted: true, threadId };
+      });
+    },
+    studentStudioChat(payload, requestId) {
+      return store.runMutation('ai.studentStudioChat', requestId, () => {
+        store.assertAcademic();
+        const course = store.workspace.courses.find((c) => c.id === payload.courseId);
+        const nextUsed = (course?.studentAILimits.usedToday ?? 0) + 1;
+        if (course) {
+          course.studentAILimits = { ...course.studentAILimits, usedToday: nextUsed };
+        }
+        const now = new Date().toISOString();
+        let thread = payload.threadId ? mockStudentThreads.get(payload.threadId) : undefined;
+        if (!thread) {
+          thread = {
+            id: `sth-mock-${Date.now().toString(36)}`,
+            courseId: payload.courseId,
+            title: deriveStudentThreadTitle(payload.message),
+            mode: payload.mode,
+            messageCount: 0,
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+          };
+          mockStudentThreads.set(thread.id, thread);
+        }
+        const userMessage: StudentStudioTurn = {
+          id: `stm-u-${Date.now().toString(36)}`,
+          threadId: thread.id,
+          role: 'student',
+          mode: payload.mode,
+          text: payload.message,
+          createdAt: now,
+        };
+        const aiMessage: StudentStudioTurn = {
+          id: `stm-a-${Date.now().toString(36)}`,
+          threadId: thread.id,
+          role: 'ai',
+          mode: payload.mode,
+          text: `[Mock Study Studio (${payload.mode})] Let's work through "${payload.message}" step by step.`,
+          createdAt: now,
+          modelUsed: 'mock-study-studio',
+          sources: [],
+          toolsUsed: [],
+          practiceArtifacts: [],
+          socraticGuardActive: payload.mode === 'hint' || Boolean(course?.studentAILimits.hintsOnly),
+        };
+        thread.messages = [...thread.messages, userMessage, aiMessage];
+        thread.messageCount = thread.messages.length;
+        thread.updatedAt = now;
+        const { messages: _m, ...summary } = thread;
+        return { thread: summary, userMessage, aiMessage, usedToday: nextUsed };
       });
     },
     updateRecommendationStatus(recId, status, requestId) {

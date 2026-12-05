@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutGrid } from 'lucide-react';
+import { LayoutGrid, Sparkles } from 'lucide-react';
 import { generateRequestId, getApi } from '../data/api';
 import { useLMS } from '../context/LMSContext';
 import { useI18n } from '../i18n';
@@ -26,10 +26,12 @@ export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) =>
     getCourseById,
     toggleLessonComplete,
     refreshWorkspace,
+    openAssistantWithContext,
     pushToast,
     navigate,
   } = useLMS();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
 
   const course = getCourseById(courseId);
   const lesson = lessons.find((l) => l.id === lessonId && l.courseId === courseId);
@@ -51,6 +53,11 @@ export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) =>
       </div>
     );
   }
+
+  const canStudentAskAi =
+    role === 'mahasiswa' &&
+    Boolean(course.studentAILimits?.enabled) &&
+    (course.studentAILimits.allowedFeatures ?? ['assistant', 'practice']).includes('assistant');
 
   return (
     <LessonReader
@@ -75,6 +82,23 @@ export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) =>
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span>{t('courseOv.editVisual')}</span>
+          </button>
+        ) : canStudentAskAi ? (
+          <button
+            type="button"
+            onClick={() =>
+              openAssistantWithContext({
+                courseId: course.id,
+                mode: 'assistant',
+                prompt: isEn
+                  ? `Explain the key concepts from Week ${lesson.week} lesson "${lesson.title}" and give me 2 simple examples: `
+                  : `Jelaskan konsep utama dari materi Minggu ${lesson.week} "${lesson.title}" dan berikan 2 contoh sederhana: `,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:opacity-90 text-xs font-semibold transition-opacity whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Ask AI' : 'Tanya AI'}</span>
           </button>
         ) : undefined
       }

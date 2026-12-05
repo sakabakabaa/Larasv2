@@ -104,6 +104,12 @@ import type {
   LecturerChatHistoryItem,
 } from '../../shared/lecturerAssistant';
 import type {
+  StudentStudioMode,
+  StudentStudioThreadDetail,
+  StudentStudioThreadSummary,
+  StudentStudioTurn,
+} from '../../shared/studentStudio';
+import type {
   AdminAiDailyPoint,
   AdminAiLecturerRow,
   AdminAiUsageAnalytics,
@@ -2561,6 +2567,43 @@ export interface AiApi {
       output: string;
       usedToday?: number;
       sources?: { fileId: string; fileName: string; section?: string }[];
+    }>
+  >;
+  listStudentThreads(
+    courseId?: string
+  ): Promise<Result<{ threads: StudentStudioThreadSummary[] }>>;
+  createStudentThread(
+    payload: { courseId: string; title?: string; mode?: StudentStudioMode },
+    requestId: string
+  ): Promise<Result<{ thread: StudentStudioThreadDetail }>>;
+  getStudentThread(
+    threadId: string
+  ): Promise<Result<{ thread: StudentStudioThreadDetail }>>;
+  updateStudentThread(
+    threadId: string,
+    patch: { title?: string; mode?: StudentStudioMode },
+    requestId: string
+  ): Promise<Result<{ thread: StudentStudioThreadSummary }>>;
+  deleteStudentThread(
+    threadId: string,
+    requestId: string
+  ): Promise<Result<{ deleted: boolean; threadId: string }>>;
+  studentStudioChat(
+    payload: {
+      threadId?: string;
+      courseId: string;
+      message: string;
+      mode: StudentStudioMode;
+      language?: LanguageCode;
+    },
+    requestId: string,
+    signal?: AbortSignal
+  ): Promise<
+    Result<{
+      thread: StudentStudioThreadSummary;
+      userMessage: StudentStudioTurn;
+      aiMessage: StudentStudioTurn;
+      usedToday?: number;
     }>
   >;
   updateRecommendationStatus(

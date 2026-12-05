@@ -103,6 +103,9 @@ import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as gradebookRepo from './server/repositories/gradebookRepo.ts';
 import * as lessonPlansRepo from './server/repositories/lessonPlansRepo.ts';
 import * as learningProfilesRepo from './server/repositories/learningProfilesRepo.ts';
+import * as studentAiThreadsRepo from './server/repositories/studentAiThreadsRepo.ts';
+import { runStudentStudyAgent } from './server/ai/studentAgent.ts';
+import { normalizeStudentStudioMode } from './src/shared/studentStudio.ts';
 import * as selfEnrollRepo from './server/repositories/selfEnrollRepo.ts';
 import { buildLearningProfileAiDirective } from './src/shared/academicCohort.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
@@ -11716,6 +11719,241 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
     res.json({ output: result.text, modelUsed: result.modelUsed, sources: includedSources, ...(usedToday === undefined ? {} : { usedToday }) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
+  }
+});
+
+// ==========================================
+// 10B. STUDENT STUDY STUDIO (POSTGRES-BACKED THREADS + AGENT)
+// ==========================================
+app.get('/api/ai/student/threads', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Only enrolled students and course lecturers can access Study Studio.' });
+    }
+    const courseId = typeof req.query.courseId === 'string' && req.query.courseId.trim() ? req.query.courseId.trim() : undefined;
+    if (courseId) {
+      if (user.role === 'mahasiswa') {
+        const access = await assertUserCanAccessCourse(user, courseId);
+        if (!access.ok) return res.status(access.status).json({ error: access.error });
+      } else {
+        const ownership = await assertLecturerOwnsCourse(user, courseId);
+        if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+      }
+    }
+    const threads = await studentAiThreadsRepo.listStudentAiThreads(user.id, courseId);
+    res.json({ threads });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/ai/student/threads', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Only enrolled students and course lecturers can create Study Studio threads.' });
+    }
+    const { courseId, title, mode } = req.body as { courseId?: string; title?: string; mode?: string };
+    const cleanCourseId = String(courseId ?? '').trim();
+    if (!cleanCourseId) return res.status(400).json({ error: 'courseId is required.' });
+    if (user.role === 'mahasiswa') {
+      const access = await assertUserCanAccessCourse(user, cleanCourseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    } else {
+      const ownership = await assertLecturerOwnsCourse(user, cleanCourseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+    }
+    const thread = await studentAiThreadsRepo.createStudentAiThread({
+      studentId: user.id,
+      courseId: cleanCourseId,
+      title,
+      mode: normalizeStudentStudioMode(mode),
+    });
+    res.status(201).json({ thread });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/ai/student/threads/:threadId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
+    const thread = await studentAiThreadsRepo.getStudentAiThreadDetail(String(req.params.threadId), user.id);
+    if (!thread) return res.status(404).json({ error: 'Study thread not found.' });
+    res.json({ thread });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/ai/student/threads/:threadId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
+    const { title, mode } = req.body as { title?: string; mode?: string };
+    const updated = await studentAiThreadsRepo.updateStudentAiThreadMeta(
+      String(req.params.threadId),
+      user.id,
+      {
+        ...(typeof title === 'string' ? { title } : {}),
+        ...(typeof mode === 'string' ? { mode: normalizeStudentStudioMode(mode) } : {}),
+      }
+    );
+    if (!updated) return res.status(404).json({ error: 'Study thread not found.' });
+    res.json({ thread: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/ai/student/threads/:threadId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
+    const deleted = await studentAiThreadsRepo.deleteStudentAiThread(String(req.params.threadId), user.id);
+    if (!deleted) return res.status(404).json({ error: 'Study thread not found.' });
+    res.json({ deleted: true, threadId: String(req.params.threadId) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/ai/student/chat', requireAuth, async (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+    return res.status(403).json({ error: 'Only enrolled students and course lecturers can use Study Studio.' });
+  }
+  const { threadId, courseId, message, mode, language } = req.body as {
+    threadId?: string;
+    courseId?: string;
+    message?: string;
+    mode?: string;
+    language?: string;
+  };
+  const cleanMessage = typeof message === 'string' ? message.trim() : '';
+  if (!cleanMessage) return res.status(400).json({ error: 'Message is required.' });
+  const cleanCourseId = String(courseId ?? '').trim();
+  if (!cleanCourseId) return res.status(400).json({ error: 'courseId is required.' });
+
+  const normalizedMode = normalizeStudentStudioMode(mode);
+  let aiOwnerId = user.id;
+  let serverHintsOnly = false;
+  let allowPracticeTools = true;
+  let usedToday: number | undefined;
+
+  try {
+    if (user.role === 'mahasiswa') {
+      const access = await assertUserCanAccessCourse(user, cleanCourseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      const course = await coursesRepo.findCourseRowById(cleanCourseId);
+      if (!course) return res.status(404).json({ error: 'Course not found.' });
+      aiOwnerId = course.lecturerId;
+
+      const limits = course.studentAILimits as StudentAILimits;
+      if (limits.enabled === false) {
+        return res.status(403).json({ error: 'Student AI is paused for this course.' });
+      }
+      const requestedFeature = normalizedMode === 'assistant' ? 'assistant' : 'practice';
+      if (limits.allowedFeatures && !limits.allowedFeatures.includes(requestedFeature)) {
+        return res.status(403).json({ error: 'This AI feature is not enabled for the course.' });
+      }
+      serverHintsOnly = Boolean(limits.hintsOnly);
+      allowPracticeTools = !limits.allowedFeatures || limits.allowedFeatures.includes('practice');
+
+      const reserved = await aiSettingsRepo.reserveStudentAiMessage(
+        user.id,
+        cleanCourseId,
+        limits.dailyMessageLimit
+      );
+      if (reserved === null) {
+        return res.status(429).json({ error: 'Daily AI message limit reached for this course.' });
+      }
+      usedToday = reserved;
+    } else {
+      const ownership = await assertLecturerOwnsCourse(user, cleanCourseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+    }
+
+    // Ensure thread exists and belongs to the user & course
+    let activeThread = threadId
+      ? await studentAiThreadsRepo.getStudentAiThreadDetail(threadId, user.id)
+      : null;
+    if (activeThread && activeThread.courseId !== cleanCourseId) {
+      activeThread = null;
+    }
+    if (!activeThread) {
+      activeThread = await studentAiThreadsRepo.createStudentAiThread({
+        studentId: user.id,
+        courseId: cleanCourseId,
+        mode: normalizedMode,
+      });
+    }
+
+    const priorHistory = activeThread.messages.map((m) => ({
+      role: (m.role === 'ai' ? 'assistant' : 'user') as 'user' | 'assistant',
+      text: m.text,
+    }));
+
+    const { message: userMessage, updatedTitle } = await studentAiThreadsRepo.appendStudentAiMessage({
+      threadId: activeThread.id,
+      studentId: user.id,
+      role: 'student',
+      mode: normalizedMode,
+      text: cleanMessage,
+    });
+
+    const agentResult = await runStudentStudyAgent({
+      user: { id: user.id, name: user.name, role: user.role },
+      courseId: cleanCourseId,
+      lecturerOwnerId: aiOwnerId,
+      mode: normalizedMode,
+      message: cleanMessage,
+      language: language ?? user.language ?? 'id',
+      hintsOnly: serverHintsOnly,
+      allowPracticeTools,
+      history: priorHistory,
+      signal: disconnectSignal(res),
+    });
+
+    const { message: aiMessage } = await studentAiThreadsRepo.appendStudentAiMessage({
+      threadId: activeThread.id,
+      studentId: user.id,
+      role: 'ai',
+      mode: normalizedMode,
+      text: agentResult.output,
+      modelUsed: agentResult.modelUsed,
+      sources: agentResult.sources,
+      toolsUsed: agentResult.toolsUsed,
+      practiceArtifacts: agentResult.practiceArtifacts,
+      socraticGuardActive: agentResult.socraticGuardActive,
+    });
+
+    const updatedThreadSummary = {
+      id: activeThread.id,
+      courseId: activeThread.courseId,
+      title: updatedTitle ?? activeThread.title,
+      mode: normalizedMode,
+      messageCount: activeThread.messages.length + 2,
+      createdAt: activeThread.createdAt,
+      updatedAt: aiMessage.createdAt,
+    };
+
+    res.json({
+      thread: updatedThreadSummary,
+      userMessage,
+      aiMessage,
+      ...(usedToday === undefined ? {} : { usedToday }),
+    });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Study Studio request failed.' });
   }
 });
 
