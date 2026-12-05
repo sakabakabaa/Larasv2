@@ -97,93 +97,95 @@ export const ImageHotspotElement: React.FC<ImageHotspotElementProps> = ({
         )}
       </div>
 
-      {/* Responsive image canvas with percentage coordinates */}
-      <div
-        ref={containerRef}
-        onClick={handleImageClick}
-        className={`relative rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-canvas)] select-none ${
-          mode === 'quiz' && !readOnly ? 'cursor-crosshair' : ''
-        }`}
-      >
-        <img
-          src={element.mediaUrl}
-          alt={element.altText || element.title}
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="w-full h-auto max-h-[420px] object-contain block mx-auto"
-        />
+      {/* Responsive image canvas with percentage coordinates anchored tightly to the rendered image */}
+      <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex justify-center select-none">
+        <div
+          ref={containerRef}
+          onClick={handleImageClick}
+          className={`relative inline-block max-w-full ${
+            mode === 'quiz' && !readOnly ? 'cursor-crosshair' : ''
+          }`}
+        >
+          <img
+            src={element.mediaUrl}
+            alt={element.altText || element.title}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="max-w-full w-auto h-auto max-h-[420px] block"
+          />
 
-        {/* Explore Mode numbered pins */}
-        {mode === 'explore' &&
-          zones.map((zone, idx) => {
-            const isActive = activeExploreZone?.id === zone.id;
-            return (
-              <button
-                key={zone.id || idx}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedZoneId(zone.id);
-                }}
-                style={{ left: `${zone.xPct}%`, top: `${zone.yPct}%` }}
-                aria-label={zone.label || t('activity.hotspot.pinLabel', { index: idx + 1 })}
-                aria-pressed={isActive}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full font-mono-tabular text-xs font-bold flex items-center justify-center border-2 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
-                  isActive
-                    ? 'bg-[var(--brand-action)] text-white border-white scale-110 shadow-md z-20'
-                    : 'bg-[var(--bg-surface)] text-[var(--brand-text)] border-[var(--brand-action)] hover:scale-105 z-10'
-                }`}
-              >
-                {idx + 1}
-              </button>
-            );
-          })}
-
-        {/* Quiz Mode: show target regions ONLY in builder preview or after correctness reveal */}
-        {mode === 'quiz' &&
-          (showCorrectness || isPreview) &&
-          zones
-            .filter((z) => z.isTarget !== false)
-            .map((zone, idx) => {
-              const r = Math.max(4, Math.min(35, zone.radiusPct ?? 8));
+          {/* Explore Mode numbered pins */}
+          {mode === 'explore' &&
+            zones.map((zone, idx) => {
+              const isActive = activeExploreZone?.id === zone.id;
               return (
-                <div
+                <button
                   key={zone.id || idx}
-                  style={{
-                    left: `${zone.xPct}%`,
-                    top: `${zone.yPct}%`,
-                    width: `${r * 2}%`,
-                    aspectRatio: '1 / 1',
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedZoneId(zone.id);
                   }}
-                  title={zone.label}
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-[var(--status-success-border)] bg-[var(--status-success-bg)]/35 z-10"
-                />
+                  style={{ left: `${zone.xPct}%`, top: `${zone.yPct}%` }}
+                  aria-label={zone.label || t('activity.hotspot.pinLabel', { index: idx + 1 })}
+                  aria-pressed={isActive}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 before:content-[''] before:absolute before:-inset-1.5 rounded-full font-mono-tabular text-xs font-bold flex items-center justify-center border-2 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                    isActive
+                      ? 'bg-[var(--brand-action)] text-white border-white scale-110 shadow-md z-20'
+                      : 'bg-[var(--bg-surface)] text-[var(--brand-text)] border-[var(--brand-action)] hover:scale-105 z-10'
+                  }`}
+                >
+                  {idx + 1}
+                </button>
               );
             })}
 
-        {/* Quiz Mode: student's placed pin */}
-        {mode === 'quiz' && placedPin && (
-          <div
-            style={{ left: `${placedPin.xPct}%`, top: `${placedPin.yPct}%` }}
-            className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border-2 border-white flex items-center justify-center shadow-md z-20 ${
-              quizEval
-                ? quizEval.correct
-                  ? 'bg-[var(--status-success-fg)] text-white'
-                  : 'bg-[var(--status-danger-fg)] text-white'
-                : 'bg-[var(--brand-action)] text-white'
-            }`}
-          >
-            {quizEval ? (
-              quizEval.correct ? (
-                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+          {/* Quiz Mode: show target regions ONLY in builder preview or after correctness reveal */}
+          {mode === 'quiz' &&
+            (showCorrectness || isPreview) &&
+            zones
+              .filter((z) => z.isTarget !== false)
+              .map((zone, idx) => {
+                const r = Math.max(4, Math.min(35, zone.radiusPct ?? 8));
+                return (
+                  <div
+                    key={zone.id || idx}
+                    style={{
+                      left: `${zone.xPct}%`,
+                      top: `${zone.yPct}%`,
+                      width: `${r * 2}%`,
+                      aspectRatio: '1 / 1',
+                    }}
+                    title={zone.label}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-[var(--status-success-border)] bg-[var(--status-success-bg)]/35 z-10"
+                  />
+                );
+              })}
+
+          {/* Quiz Mode: student's placed pin */}
+          {mode === 'quiz' && placedPin && (
+            <div
+              style={{ left: `${placedPin.xPct}%`, top: `${placedPin.yPct}%` }}
+              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border-2 border-white flex items-center justify-center shadow-md z-20 ${
+                quizEval
+                  ? quizEval.correct
+                    ? 'bg-[var(--status-success-fg)] text-white'
+                    : 'bg-[var(--status-danger-fg)] text-white'
+                  : 'bg-[var(--brand-action)] text-white'
+              }`}
+            >
+              {quizEval ? (
+                quizEval.correct ? (
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                )
               ) : (
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              )
-            ) : (
-              <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-          </div>
-        )}
+                <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Explore Mode active callout panel + quick pin pills for keyboard/screen-reader accessibility */}

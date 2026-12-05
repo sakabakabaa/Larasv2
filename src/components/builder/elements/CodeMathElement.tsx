@@ -176,7 +176,7 @@ export const CodeMathElement: React.FC<CodeMathElementProps> = ({
                 ? 'activity.codeMath.studentCodePlaceholder'
                 : 'activity.codeMath.studentMathPlaceholder'
             )}
-            className="w-full p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] focus:border-[var(--brand-action)] focus:outline-none font-mono text-xs sm:text-sm text-[var(--text-ink)] leading-relaxed disabled:opacity-75"
+            className="w-full p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] focus:border-[var(--brand-action)] focus:outline-none font-mono text-base sm:text-sm text-[var(--text-ink)] leading-relaxed disabled:opacity-75"
           />
           {mode === 'math' && answerText.trim() && (
             <div className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center gap-2 overflow-x-auto">

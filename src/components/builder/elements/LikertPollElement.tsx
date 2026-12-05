@@ -30,13 +30,23 @@ export const LikertPollElement: React.FC<LikertPollElementProps> = ({
     selectedVal: number | null,
     onSelect: (num: number) => void,
     rowLabel: string
-  ) => (
+  ) => {
+    const denseScale = steps.length > 6;
+    return (
     <div className="space-y-1.5">
       <div
         role="radiogroup"
         aria-label={rowLabel}
-        className="grid gap-1.5"
-        style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
+        className={
+          denseScale
+            ? 'grid grid-cols-5 @[480px]:[grid-template-columns:var(--likert-cols)] gap-1.5'
+            : 'grid gap-1.5'
+        }
+        style={
+          denseScale
+            ? ({ '--likert-cols': `repeat(${steps.length}, minmax(0, 1fr))` } as React.CSSProperties)
+            : { gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }
+        }
       >
         {steps.map((num) => {
           const active = selectedVal === num;
@@ -64,7 +74,8 @@ export const LikertPollElement: React.FC<LikertPollElementProps> = ({
         <span className="truncate text-right">{maxLabel}</span>
       </div>
     </div>
-  );
+    );
+  };
 
   if (isMatrix) {
     const arr: (number | null)[] = statements.map((_, idx) => {

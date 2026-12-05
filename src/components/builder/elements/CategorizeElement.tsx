@@ -79,7 +79,7 @@ export const CategorizeElement: React.FC<CategorizeElementProps> = ({
                     e.dataTransfer.setData('text/plain', item.id);
                     setActiveItemId(item.id);
                   }}
-                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 min-h-[40px] text-sm transition-colors ${
+                  className={`inline-flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-full rounded-lg border px-3 py-2 min-h-[44px] text-sm transition-colors ${
                     isSelected
                       ? 'border-[var(--brand-action)] bg-[var(--brand-tint)] text-[var(--text-ink)] ring-2 ring-[var(--brand-action)]/25'
                       : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:border-[var(--brand-action)]/60'
@@ -89,7 +89,7 @@ export const CategorizeElement: React.FC<CategorizeElementProps> = ({
                     type="button"
                     disabled={readOnly}
                     onClick={() => setActiveItemId(isSelected ? null : item.id)}
-                    className="text-left break-words disabled:cursor-default"
+                    className="text-left break-words min-w-0 disabled:cursor-default"
                   >
                     {item.text}
                   </button>
@@ -100,7 +100,7 @@ export const CategorizeElement: React.FC<CategorizeElementProps> = ({
                       onChange={(e) => {
                         if (e.target.value) assignItem(item.id, e.target.value);
                       }}
-                      className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-1.5 py-1 text-[var(--text-ink-2)] max-w-[130px]"
+                      className="text-base sm:text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-2 py-1 min-h-[34px] text-[var(--text-ink-2)] max-w-full sm:max-w-[130px]"
                     >
                       <option value="">{t('activity.categorize.assignShort')}</option>
                       {categories.map((cat) => (
@@ -207,9 +207,9 @@ export const CategorizeElement: React.FC<CategorizeElementProps> = ({
                               type="button"
                               onClick={() => assignItem(item.id, '')}
                               aria-label={t('activity.categorize.removeItem', { item: item.text })}
-                              className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4" />
                             </button>
                           )}
                         </div>

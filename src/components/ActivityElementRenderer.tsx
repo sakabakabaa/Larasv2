@@ -1113,7 +1113,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onChange?.(e.target.value)}
             placeholder={t('activity.shortAnswer.placeholder')}
-            className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
           />
           <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
             <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
@@ -1225,7 +1225,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                         onChange?.(next);
                       }}
                       placeholder={t('activity.gapFill.blankPlaceholder', { index: segIdx + 1 })}
-                      className={`w-28 @[480px]:w-32 max-w-full min-h-[38px] shrink-0 px-2.5 py-1 text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] rounded-lg border focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 ${
+                      className={`w-28 @[480px]:w-32 max-w-full min-h-[40px] @[480px]:min-h-[38px] shrink-0 px-2.5 py-1 text-base sm:text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] rounded-lg border focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 ${
                         blankCorrect
                           ? 'border-[var(--semantic-success)] bg-[var(--semantic-success-tint)]'
                           : blankWrong
@@ -1256,7 +1256,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => onChange?.(e.target.value)}
                 placeholder={t('activity.passage.placeholder')}
-                className="w-full min-w-0 px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+                className="w-full min-w-0 px-3.5 py-2.5 text-base sm:text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
               />
               <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
                 <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
@@ -1279,7 +1279,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 ? 'activity.reflection.placeholder'
                 : 'activity.writing.placeholder'
             )}
-            className="w-full min-w-0 px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+            className="w-full min-w-0 px-3.5 py-2.5 text-base sm:text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-ink-3)] font-mono-tabular">
             <div className="flex flex-wrap items-center gap-3">
