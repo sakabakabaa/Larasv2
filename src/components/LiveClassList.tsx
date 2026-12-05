@@ -18,7 +18,7 @@ import {
 } from '../shared/liveClassHelpers';
 import { ConfirmDialog, EmptyState } from './states';
 import { useT, type TKey } from '../i18n';
-import { AnimatedAccordion, AnimatedProgressBar } from './motion';
+import { AnimatedAccordion, AnimatedPortalPopover, AnimatedProgressBar } from './motion';
 import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 
 export interface LiveClassListItem {
@@ -630,64 +630,73 @@ export const LiveClassList: React.FC<LiveClassListProps> = ({
       )}
 
       {/* Fixed-position row overflow menu */}
-      {openMenu && activeMenuItem && (
-        <div
-          ref={menuRef}
-          style={{ top: openMenu.top, right: openMenu.right }}
-          className="fixed z-50 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl py-1 text-xs"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu(null);
-              onOpenGrading(activeMenuItem);
-            }}
-            className="w-full px-3 py-2 text-left font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
-          >
-            <ClipboardCheck className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-            <span>{t('tugas.liveClass.actionGrade')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu(null);
-              onOpenSession(activeMenuItem);
-            }}
-            className="w-full px-3 py-2 text-left font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
-          >
-            <Radio className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-            <span>{t('tugas.liveClass.actionOpenSession')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu(null);
-              onOpenBuilder(activeMenuItem);
-            }}
-            className="w-full px-3 py-2 text-left font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
-          >
-            <LayoutGrid className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-            <span>{t('tugas.liveClass.actionBuilder')}</span>
-          </button>
-          {onDeleteSession && (
-            <>
-              <div className="my-1 border-t border-[var(--border-subtle)]" />
-              <button
-                type="button"
-                onClick={() => {
-                  const target = activeMenuItem;
-                  setOpenMenu(null);
-                  setDeleteTarget(target);
-                }}
-                className="w-full px-3 py-2 text-left font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center gap-2"
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{t('common.delete')}</span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      <AnimatedPortalPopover
+        open={Boolean(openMenu && activeMenuItem)}
+        placement="bottom-right"
+        role="menu"
+        panelRef={menuRef}
+        style={openMenu ? { top: openMenu.top, right: openMenu.right } : undefined}
+        className="fixed z-50 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl py-1 text-xs"
+      >
+        {activeMenuItem && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenGrading(activeMenuItem);
+              }}
+              className="w-full px-3 py-2 text-left font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+              <span>{t('tugas.liveClass.actionGrade')}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenSession(activeMenuItem);
+              }}
+              className="w-full px-3 py-2 text-left font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+            >
+              <Radio className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+              <span>{t('tugas.liveClass.actionOpenSession')}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenBuilder(activeMenuItem);
+              }}
+              className="w-full px-3 py-2 text-left font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+              <span>{t('tugas.liveClass.actionBuilder')}</span>
+            </button>
+            {onDeleteSession && (
+              <>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = activeMenuItem;
+                    setOpenMenu(null);
+                    setDeleteTarget(target);
+                  }}
+                  className="w-full px-3 py-2 text-left font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center gap-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('common.delete')}</span>
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </AnimatedPortalPopover>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

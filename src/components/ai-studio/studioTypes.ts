@@ -39,13 +39,17 @@ export interface StudioThread {
 
 export const TOOL_LABEL_MAP: Record<string, string> = {
   get_course_overview: 'Ringkasan kelas & RPS',
+  list_lessons: 'Daftar materi',
   list_assignments: 'Daftar tugas',
   list_live_sessions: 'Sesi live',
+  get_activity_elements: 'Blok Visual Builder',
   get_attendance_summary: 'Presensi',
   get_course_students: 'Daftar mahasiswa',
   search_course_files: 'Berkas kelas',
+  propose_create_lesson: 'Usulan materi visual',
   propose_create_assignment: 'Usulan draf tugas',
   propose_create_live_session: 'Usulan draf live',
+  propose_update_visual_blocks: 'Usulan edit blok visual',
   propose_create_announcement: 'Usulan pengumuman',
   propose_create_exam: 'Usulan jadwal ujian',
   propose_create_attendance_session: 'Usulan sesi presensi',

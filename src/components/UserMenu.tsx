@@ -15,11 +15,13 @@ import {
   Sun,
   User,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import { useI18n, type LocaleCode } from '../i18n';
 import type { ActiveRoute, SettingsSection } from '../shared/navigation';
-import { AnimatedPopover } from './motion';
+import { AnimatedPopover, CALM_EASE } from './motion';
 
 interface UserMenuProps {
   onAction?: () => void;
@@ -66,6 +68,7 @@ const LocaleFlag: React.FC<{ code: string }> = ({ code }) => {
 
 export const UserMenu: React.FC<UserMenuProps> = ({ onAction }) => {
   const { authUser, role, route, navigate, logout } = useLMS();
+  const { reducedMotion } = useMotionPreference();
   const { theme, setTheme } = useTheme();
   const { locale, setLocale, supportedLocales, t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -209,7 +212,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ onAction }) => {
         aria-haspopup="menu"
         aria-label={`${t('nav.userMenu.label')}: ${authUser.name}`}
         title={authUser.name}
-        className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+        className={`relative inline-flex items-center justify-center w-[34px] h-[34px] rounded-full border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
           open
             ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
             : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-2)]'
@@ -225,8 +228,22 @@ export const UserMenu: React.FC<UserMenuProps> = ({ onAction }) => {
         ariaLabel={t('nav.userMenu.label')}
         className="absolute right-0 mt-2 z-50 w-72 sm:w-80 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl overflow-hidden"
       >
+        <AnimatePresence mode="wait" initial={false}>
         {panel === 'main' ? (
-          <div>
+          <motion.div
+            key="main"
+            initial={{ opacity: 0, x: reducedMotion ? 0 : -10 }}
+            animate={{
+              opacity: 1,
+              x: 0,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.14, ease: CALM_EASE },
+            }}
+            exit={{
+              opacity: 0,
+              x: reducedMotion ? 0 : -10,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.09, ease: CALM_EASE },
+            }}
+          >
             {/* Identity Header */}
             <div className="px-4 pt-4 pb-3">
               <p className="text-sm font-semibold text-[var(--text-ink)] truncate leading-snug">
@@ -348,10 +365,24 @@ export const UserMenu: React.FC<UserMenuProps> = ({ onAction }) => {
                 <span>{t('nav.userMenu.signOut')}</span>
               </button>
             </div>
-          </div>
+          </motion.div>
         ) : (
           /* Language Sub-Panel */
-          <div className="p-3.5 space-y-3">
+          <motion.div
+            key="language"
+            initial={{ opacity: 0, x: reducedMotion ? 0 : 10 }}
+            animate={{
+              opacity: 1,
+              x: 0,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.14, ease: CALM_EASE },
+            }}
+            exit={{
+              opacity: 0,
+              x: reducedMotion ? 0 : 10,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.09, ease: CALM_EASE },
+            }}
+            className="p-3.5 space-y-3"
+          >
             <div className="flex items-start gap-2">
               <button
                 type="button"
@@ -431,8 +462,9 @@ export const UserMenu: React.FC<UserMenuProps> = ({ onAction }) => {
                 })
               )}
             </div>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
       </AnimatedPopover>
     </div>
   );

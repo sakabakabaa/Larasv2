@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { EyeOff, LayoutGrid, MoreVertical, Play, Sparkles, Trash2 } from 'lucide-react';
 import type { Assignment } from '../../types/lms';
 import { useLMS } from '../../context/LMSContext';
@@ -8,6 +7,7 @@ import {
   checkAssignmentPublishIssues,
   deriveAssignmentBriefFromElements,
 } from '../../shared/assignmentBuilder';
+import { AnimatedPortalPopover } from '../motion';
 import { ConfirmDialog } from '../states';
 
 export interface AssignmentActionsMenuProps {
@@ -194,17 +194,15 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
         <MoreVertical className="w-4 h-4" aria-hidden="true" />
       </button>
 
-      {open &&
-        coords &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ top: coords.top, left: coords.left }}
-            onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 w-[244px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xl"
-          >
+      <AnimatedPortalPopover
+        open={open && Boolean(coords)}
+        placement="bottom-right"
+        role="menu"
+        panelRef={menuRef}
+        style={coords ? { top: coords.top, left: coords.left } : undefined}
+        onClick={(e) => e.stopPropagation()}
+        className="fixed z-50 w-[244px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xl"
+      >
             {onOpenBuilder && (
               <button
                 type="button"
@@ -333,9 +331,7 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
                 )}
               </span>
             </button>
-          </div>,
-          document.body
-        )}
+      </AnimatedPortalPopover>
 
       <ConfirmDialog
         open={confirmUnpublishOpen}

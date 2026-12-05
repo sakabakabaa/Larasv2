@@ -2853,10 +2853,19 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         {filterPopover && (
           <motion.div
             key="files-filter-popover"
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-            transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -5 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              y: 0,
+              transition: reducedMotion ? { duration: 0.08 } : FAST_TRANSITION,
+            }}
+            exit={{
+              opacity: 0,
+              scale: reducedMotion ? 1 : 0.97,
+              y: reducedMotion ? 0 : -3,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.11, ease: [0.16, 1, 0.3, 1] },
+            }}
             style={{ top: filterPopover.top, right: filterPopover.right }}
             onClick={(e) => e.stopPropagation()}
             className="fixed z-50 w-72 bg-[var(--bg-surface)]/98 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl p-3.5 space-y-3.5 text-xs origin-top-right"
@@ -2995,10 +3004,19 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         {createMenu && isLecturer && location.kind !== 'trash' && (
           <motion.div
             key="files-create-menu"
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-            transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -5 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              y: 0,
+              transition: reducedMotion ? { duration: 0.08 } : FAST_TRANSITION,
+            }}
+            exit={{
+              opacity: 0,
+              scale: reducedMotion ? 1 : 0.97,
+              y: reducedMotion ? 0 : -3,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.11, ease: [0.16, 1, 0.3, 1] },
+            }}
             style={{ top: createMenu.top, right: createMenu.right }}
             onClick={(e) => e.stopPropagation()}
             className="fixed z-50 w-48 bg-[var(--bg-surface)]/98 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl py-1.5 text-xs text-[var(--text-ink-2)] origin-top-right"
@@ -3053,10 +3071,19 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         return (
           <motion.div
             key={`${contextMenu.target.type}:${contextMenu.target.id}`}
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-            transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -5 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              y: 0,
+              transition: reducedMotion ? { duration: 0.08 } : FAST_TRANSITION,
+            }}
+            exit={{
+              opacity: 0,
+              scale: reducedMotion ? 1 : 0.97,
+              y: reducedMotion ? 0 : -3,
+              transition: reducedMotion ? { duration: 0.08 } : { duration: 0.11, ease: [0.16, 1, 0.3, 1] },
+            }}
             style={{ top: contextMenu.y, left: contextMenu.x }}
             onClick={(e) => e.stopPropagation()}
             className="fixed z-50 w-52 bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl py-1.5 text-xs text-[var(--text-ink-2)] origin-top-left"

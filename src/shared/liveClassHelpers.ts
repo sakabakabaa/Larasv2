@@ -37,6 +37,9 @@ export const READING_FOLD_DEFAULT_OPEN_TYPES: ReadonlySet<ActivityElementType> =
   'audio',
   'video',
   'link_file',
+  'flashcards',
+  'accordion',
+  'code_math',
 ]);
 
 export type StudentPreClassState = 'dibatalkan' | 'tunggu' | 'checkin' | 'tutup';
@@ -633,10 +636,17 @@ export const OPEN_ENDED_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new Se
   'writing',
   'reflection',
   'passage',
+  'file_upload',
 ]);
 
-export function isOpenEndedElement(element: Pick<ActivityElement, 'type'>): boolean {
-  return OPEN_ENDED_ELEMENT_TYPES.has(element.type);
+export function isOpenEndedElement(
+  element: Pick<ActivityElement, 'type'> & { allowStudentResponse?: boolean; points?: number }
+): boolean {
+  if (OPEN_ENDED_ELEMENT_TYPES.has(element.type)) return true;
+  if (element.type === 'code_math') {
+    return Boolean(element.allowStudentResponse || (typeof element.points === 'number' && element.points > 0));
+  }
+  return false;
 }
 
 export function isAttemptLecturerGraded(
@@ -902,6 +912,28 @@ function formatElementAnswerForCsv(element: ActivityElement, answer: unknown): s
   if (answer === undefined || answer === null || answer === '') return '';
   if (element.type === 'mcq' && typeof answer === 'number') {
     return element.options?.[answer] ?? String(answer);
+  }
+  if (element.type === 'multi_select' && Array.isArray(answer)) {
+    return answer
+      .map((idx) => (typeof idx === 'number' ? element.options?.[idx] ?? String(idx) : String(idx ?? '')))
+      .join('; ');
+  }
+  if (element.type === 'categorize' && typeof answer === 'object' && !Array.isArray(answer)) {
+    const catById = new Map((element.categories ?? []).map((c) => [c.id, c.label]));
+    const itemById = new Map((element.categorizeItems ?? []).map((it) => [it.id, it.text]));
+    return Object.entries(answer as Record<string, unknown>)
+      .map(([itemId, catId]) => `${itemById.get(itemId) ?? itemId}=${catById.get(String(catId)) ?? String(catId ?? '')}`)
+      .join('; ');
+  }
+  if (element.type === 'hotspot' && typeof answer === 'object' && !Array.isArray(answer)) {
+    const rec = answer as Record<string, unknown>;
+    if (typeof rec.xPct === 'number' && typeof rec.yPct === 'number') {
+      return `(${Math.round(rec.xPct)}%, ${Math.round(rec.yPct)}%)`;
+    }
+  }
+  if (element.type === 'file_upload' && typeof answer === 'object' && !Array.isArray(answer)) {
+    const rec = answer as Record<string, unknown>;
+    if (typeof rec.fileName === 'string') return rec.fileName;
   }
   if (element.type === 'read_confirm') {
     return answer === true ? 'Confirmed' : '';

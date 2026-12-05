@@ -11,6 +11,7 @@ import {
   api,
   generateRequestId,
   unwrapResult,
+  type LecturerMonthlyUsageSummary,
   type RedactedAiStatus,
 } from '../data/api';
 import { ForbiddenState } from './states';
@@ -37,6 +38,8 @@ import {
   StudioInspectorPanel,
   type InspectorTab,
 } from './ai-studio/StudioInspectorPanel';
+import { VisualBlocksPreviewStage } from './ai/VisualBlocksPreviewStage';
+import type { VisualPreviewDrawerRequest } from './ai/LecturerActionCard';
 
 interface AIStudioViewProps {
   initialCourseId?: string;
@@ -72,6 +75,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<RedactedAiStatus | null>(null);
+  const [monthlyUsage, setMonthlyUsage] = useState<LecturerMonthlyUsageSummary | null>(null);
+  const [usageLoading, setUsageLoading] = useState(true);
+  const [usageError, setUsageError] = useState(false);
 
   // Desktop pane visibility + Mobile drawers
   const [leftOpenDesktop, setLeftOpenDesktop] = useState(true);
@@ -79,6 +85,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('context');
+  const [previewDrawer, setPreviewDrawer] = useState<VisualPreviewDrawerRequest | null>(null);
 
   // Keep selectedCourseId valid
   useEffect(() => {
@@ -93,17 +100,36 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     }
   }, [initialCourseId, courses, selectedCourseId]);
 
-  // Fetch AI provider status
+  const refreshLecturerUsage = useCallback(async (silent = false) => {
+    if (role !== 'dosen') return;
+    if (!silent) setUsageLoading(true);
+    try {
+      const res = await api.ai.getLecturerUsage();
+      if (res.ok) {
+        setMonthlyUsage(res.data);
+        setUsageError(false);
+      } else {
+        setUsageError(true);
+      }
+    } catch {
+      setUsageError(true);
+    } finally {
+      if (!silent) setUsageLoading(false);
+    }
+  }, [role]);
+
+  // Fetch AI provider status & lecturer monthly usage
   useEffect(() => {
     if (role !== 'dosen') return;
     let active = true;
     void api.ai.status().then((res) => {
       if (active && res.ok) setAiStatus(res.data);
     });
+    void refreshLecturerUsage(false);
     return () => {
       active = false;
     };
-  }, [role]);
+  }, [role, refreshLecturerUsage]);
 
   // Load multi-thread history when course or user changes
   useEffect(() => {
@@ -202,6 +228,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     if ('courseId' in route && route.courseId) ctx.courseId = route.courseId;
     if ('assignmentId' in route && route.assignmentId) ctx.assignmentId = route.assignmentId;
     if ('sessionId' in route && route.sessionId) ctx.sessionId = route.sessionId;
+    if ('lessonId' in route && route.lessonId) ctx.lessonId = route.lessonId;
     return ctx;
   }, [route]);
 
@@ -383,6 +410,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
               : th
           )
         );
+        void refreshLecturerUsage(true);
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : 'Gagal menghubungi asisten AI.';
         const errTurn: StudioChatTurn = {
@@ -410,6 +438,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       activeThread,
       activePageContext,
       pushToast,
+      refreshLecturerUsage,
       t,
     ]
   );
@@ -470,6 +499,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         }));
         pushToast(`Berhasil: ${result.title}`, 'success');
         await refreshWorkspace();
+        void refreshLecturerUsage(true);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Gagal menjalankan aksi.';
         updateProposalInTurn(turnId, proposalId, (prev) => ({
@@ -480,7 +510,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         pushToast(msg, 'error');
       }
     },
-    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace]
+    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace, refreshLecturerUsage]
   );
 
   const handleCancelProposal = useCallback(
@@ -495,7 +525,13 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
   const handleOpenExecutedEntity = useCallback(
     (result: ExecutedLecturerActionResult) => {
-      if (result.entityKind === 'assignment') {
+      if (result.entityKind === 'lesson') {
+        navigate({
+          view: 'lesson',
+          courseId: result.courseId,
+          lessonId: result.createdId,
+        });
+      } else if (result.entityKind === 'assignment') {
         navigate({
           view: 'assignment',
           courseId: result.courseId,
@@ -521,6 +557,33 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       }
     },
     [navigate]
+  );
+
+  const handleOpenInBuilder = useCallback(
+    (result: ExecutedLecturerActionResult) => {
+      const targetType =
+        result.builderTarget?.targetType ??
+        (result.entityKind === 'lesson'
+          ? 'lesson'
+          : result.entityKind === 'assignment'
+            ? 'assignment'
+            : result.entityKind === 'live_session'
+              ? 'live_class'
+              : null);
+      const targetId = result.builderTarget?.targetId ?? result.createdId;
+      if (!targetType || !targetId) {
+        handleOpenExecutedEntity(result);
+        return;
+      }
+      navigate({
+        view: 'builder',
+        courseId: result.courseId,
+        targetType,
+        targetId,
+        ...(targetType === 'live_class' ? { sessionId: targetId } : {}),
+      });
+    },
+    [navigate, handleOpenExecutedEntity]
   );
 
   const handleRunWorkflow = useCallback(
@@ -565,6 +628,10 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       onRenameThread={handleRenameThread}
       onDeleteThread={handleDeleteThread}
       onRunWorkflow={handleRunWorkflow}
+      monthlyUsage={monthlyUsage}
+      usageLoading={usageLoading}
+      usageError={usageError}
+      onRetryUsage={() => void refreshLecturerUsage(false)}
     />
   );
 
@@ -584,6 +651,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       onTogglePinWeek={handleTogglePinWeek}
       sessionProposals={sessionProposals}
       onOpenExecutedEntity={handleOpenExecutedEntity}
+      onOpenInBuilder={handleOpenInBuilder}
+      onOpenPreviewDrawer={setPreviewDrawer}
       recommendations={courseRecommendations}
       onUpdateRecommendation={(recId, status) => void updateRecommendationStatus(recId, status)}
       agentTasks={courseAgentTasks}
@@ -593,7 +662,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   );
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-4rem-var(--impersonation-bar-h))] min-h-[540px] w-full overflow-hidden bg-[var(--bg-canvas)]">
+    <div className="flex flex-col h-[calc(100dvh-var(--app-header-h)-var(--impersonation-bar-h))] min-h-[540px] w-full overflow-hidden bg-[var(--bg-canvas)]">
       {/* Slim Studio Sub-Header */}
       <div className="h-12 px-3 sm:px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -711,6 +780,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           onConfirmProposal={handleConfirmProposal}
           onCancelProposal={handleCancelProposal}
           onOpenExecutedEntity={handleOpenExecutedEntity}
+          onOpenInBuilder={handleOpenInBuilder}
+          onOpenPreviewDrawer={setPreviewDrawer}
           pinnedFiles={pinnedFiles}
           pinnedRpsWeeks={pinnedRpsWeeks}
           onUnpinFile={handleTogglePinFile}
@@ -779,6 +850,47 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           </button>
         </div>
         <div className="flex-1 min-h-0 overflow-hidden">{inspectorNode}</div>
+      </AnimatedDrawer>
+
+      {/* Wide Interactive Visual Builder Preview Drawer */}
+      <AnimatedDrawer
+        open={Boolean(previewDrawer)}
+        side="right"
+        onClose={() => setPreviewDrawer(null)}
+        ariaLabel={t('aiStudio.visualBuilder.drawerTitle')}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="w-[740px] max-w-[95vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden"
+      >
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">
+              {previewDrawer?.title || t('aiStudio.visualBuilder.drawerTitle')}
+            </h2>
+            {previewDrawer?.subtitle && (
+              <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                {previewDrawer.subtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setPreviewDrawer(null)}
+            aria-label="Close preview"
+            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[var(--bg-canvas)]">
+          {previewDrawer && (
+            <VisualBlocksPreviewStage
+              elements={previewDrawer.elements}
+              activities={previewDrawer.activities}
+              courseId={previewDrawer.courseId}
+              compact={false}
+            />
+          )}
+        </div>
       </AnimatedDrawer>
     </div>
   );

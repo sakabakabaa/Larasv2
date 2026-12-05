@@ -63,6 +63,42 @@ class AiProviderCallError extends Error {
   }
 }
 
+function extractGeminiTotalTokens(meta: unknown): number | undefined {
+  if (!meta || typeof meta !== 'object') return undefined;
+  const m = meta as {
+    totalTokenCount?: number;
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+  };
+  if (typeof m.totalTokenCount === 'number' && Number.isFinite(m.totalTokenCount) && m.totalTokenCount > 0) {
+    return Math.round(m.totalTokenCount);
+  }
+  const sum =
+    (typeof m.promptTokenCount === 'number' && Number.isFinite(m.promptTokenCount) ? m.promptTokenCount : 0) +
+    (typeof m.candidatesTokenCount === 'number' && Number.isFinite(m.candidatesTokenCount)
+      ? m.candidatesTokenCount
+      : 0);
+  return sum > 0 ? Math.round(sum) : undefined;
+}
+
+function extractOpenAiTotalTokens(usage: unknown): number | undefined {
+  if (!usage || typeof usage !== 'object') return undefined;
+  const u = usage as {
+    total_tokens?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+  };
+  if (typeof u.total_tokens === 'number' && Number.isFinite(u.total_tokens) && u.total_tokens > 0) {
+    return Math.round(u.total_tokens);
+  }
+  const sum =
+    (typeof u.prompt_tokens === 'number' && Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : 0) +
+    (typeof u.completion_tokens === 'number' && Number.isFinite(u.completion_tokens)
+      ? u.completion_tokens
+      : 0);
+  return sum > 0 ? Math.round(sum) : undefined;
+}
+
 function classifyAiFailure(
   error: unknown,
   timeoutAborted: boolean
@@ -210,9 +246,15 @@ export async function generateTextWithAI(options: {
         );
       }
       const rawBody = await readResponseLimited(resp, options.signal);
-      let data: { choices?: { message?: { content?: unknown } }[] };
+      let data: {
+        choices?: { message?: { content?: unknown } }[];
+        usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
+      };
       try {
-        data = JSON.parse(rawBody) as { choices?: { message?: { content?: unknown } }[] };
+        data = JSON.parse(rawBody) as {
+          choices?: { message?: { content?: unknown } }[];
+          usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
+        };
       } catch {
         throw new AiProviderCallError(
           'AI provider returned invalid JSON output.',
@@ -231,7 +273,15 @@ export async function generateTextWithAI(options: {
       }
       const rawContent = data.choices[0]?.message?.content;
       const out = (typeof rawContent === 'string' ? rawContent : '').slice(0, 250_000);
-      await incrementAiUsageRecord(usageActorId, options.feature, options.prompt.length, out.length, options.countRequest);
+      const actualTokens = extractOpenAiTotalTokens(data.usage);
+      await incrementAiUsageRecord(
+        usageActorId,
+        options.feature,
+        options.prompt.length,
+        out.length,
+        options.countRequest,
+        actualTokens
+      );
       return {
         text: out,
         modelUsed: choice.model || provider.model,
@@ -273,7 +323,15 @@ export async function generateTextWithAI(options: {
     }
 
     const text = (response.text ?? '').trim().slice(0, 250_000);
-    await incrementAiUsageRecord(usageActorId, options.feature, options.prompt.length, text.length, options.countRequest);
+    const actualTokens = extractGeminiTotalTokens(response.usageMetadata);
+    await incrementAiUsageRecord(
+      usageActorId,
+      options.feature,
+      options.prompt.length,
+      text.length,
+      options.countRequest,
+      actualTokens
+    );
     return { text, modelUsed: model, providerName: provider.name };
   } catch (error) {
     const callerCancelled = Boolean(options.signal?.aborted && !timeoutSignal.aborted);
@@ -378,6 +436,7 @@ export async function runAgenticChatWithAI(
           : undefined;
 
       let finalText = '';
+      let openAiActualTokens = 0;
       for (let step = 0; step < maxSteps; step += 1) {
         const payload = JSON.stringify({
           model,
@@ -432,6 +491,7 @@ export async function runAgenticChatWithAI(
               }>;
             };
           }>;
+          usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
         };
         try {
           data = JSON.parse(rawBody);
@@ -443,6 +503,9 @@ export async function runAgenticChatWithAI(
             'AI provider returned invalid JSON output.'
           );
         }
+
+        const stepTokens = extractOpenAiTotalTokens(data?.usage);
+        if (stepTokens) openAiActualTokens += stepTokens;
 
         const msg = data?.choices?.[0]?.message;
         const toolCalls = Array.isArray(msg?.tool_calls) ? msg!.tool_calls : [];
@@ -493,7 +556,8 @@ export async function runAgenticChatWithAI(
         options.feature,
         totalInputChars,
         out.length,
-        options.countRequest
+        options.countRequest,
+        openAiActualTokens > 0 ? openAiActualTokens : undefined
       );
       return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
     }
@@ -520,6 +584,7 @@ export async function runAgenticChatWithAI(
         : undefined;
 
     let finalText = '';
+    let geminiActualTokens = 0;
     for (let step = 0; step < maxSteps; step += 1) {
       let response;
       for (let attempt = 0; ; attempt += 1) {
@@ -539,6 +604,9 @@ export async function runAgenticChatWithAI(
           await delay(250 * 2 ** attempt, signal);
         }
       }
+
+      const stepTokens = extractGeminiTotalTokens(response.usageMetadata);
+      if (stepTokens) geminiActualTokens += stepTokens;
 
       const functionCalls = response.functionCalls ?? [];
       const textChunk = (response.text ?? '').trim();
@@ -600,7 +668,8 @@ export async function runAgenticChatWithAI(
       options.feature,
       totalInputChars,
       out.length,
-      options.countRequest
+      options.countRequest,
+      geminiActualTokens > 0 ? geminiActualTokens : undefined
     );
     return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
   } catch (error) {

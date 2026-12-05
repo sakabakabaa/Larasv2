@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
   Cpu,
   Power,
   RefreshCw,
@@ -20,6 +19,7 @@ import {
   type AIProviderConfig,
 } from '../../data/api';
 import { ErrorState, ForbiddenState, LogoLoader } from '../states';
+import { AdminAiUsageSection } from './AdminAiUsageSection';
 import { AdminBatchPreGradeSection } from './AdminBatchPreGradeSection';
 import { AdminAgreementReportSection } from './AdminAgreementReportSection';
 import { Select } from '../ui/controls';
@@ -58,18 +58,13 @@ const normalizeRouting = (
 
 export const AISettingsPanel: React.FC = () => {
   const { role, navigate, pushToast } = useLMS();
-  const { t, formatNumber } = useI18n();
+  const { t } = useI18n();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
   const [routing, setRouting] = useState<AIFeatureRouting | null>(null);
   const [defaultProviderId, setDefaultProviderId] = useState<string | null>(null);
-  const [usage, setUsage] = useState<{
-    totalRequests: number;
-    estimatedTokens: number;
-    byFeature: Record<string, number>;
-  } | null>(null);
   const [geminiConfigured, setGeminiConfigured] = useState(true);
   const [modelCatalog, setModelCatalog] = useState<string[]>([]);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -91,7 +86,6 @@ export const AISettingsPanel: React.FC = () => {
       const safeRouting = normalizeRouting(data.routing);
       setRouting(safeRouting);
       setDefaultProviderId(data.defaultProviderId ?? null);
-      setUsage(data.usage);
       setGeminiConfigured(data.geminiConfigured);
       const selected = data.providers.find(
         (provider) => provider.id === safeRouting.lecturerAssistant.providerId
@@ -282,41 +276,8 @@ export const AISettingsPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Usage & Server Status */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-          <p className="text-xs text-[var(--text-ink-3)]">{t('aiSettings.builtin.label')}</p>
-          <p className="text-sm font-semibold text-[var(--text-ink)] mt-1 flex items-center gap-1.5">
-            <CheckCircle2
-              className={`w-4 h-4 ${
-                geminiConfigured ? 'text-[var(--semantic-success)]' : 'text-[var(--semantic-warning)]'
-              }`}
-            />
-            {geminiConfigured ? t('aiSettings.builtin.active') : t('aiSettings.builtin.notConfigured')}
-          </p>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-            {t('aiSettings.builtin.hint')}
-          </p>
-        </div>
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-          <p className="text-xs text-[var(--text-ink-3)]">{t('aiSettings.usage.requestsLabel')}</p>
-          <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
-            {formatNumber(usage?.totalRequests ?? 0)}
-          </p>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-            {t('aiSettings.usage.requestsHint')}
-          </p>
-        </div>
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-          <p className="text-xs text-[var(--text-ink-3)]">{t('aiSettings.usage.tokensLabel')}</p>
-          <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
-            {formatNumber(usage?.estimatedTokens ?? 0)}
-          </p>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-            {t('aiSettings.usage.tokensHint')}
-          </p>
-        </div>
-      </div>
+      {/* Institutional AI Token Usage & Monthly Quotas Dashboard */}
+      <AdminAiUsageSection geminiConfiguredFallback={geminiConfigured} />
 
       {/* Registered Providers List */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">

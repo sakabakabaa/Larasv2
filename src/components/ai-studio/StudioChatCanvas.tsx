@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Blocks,
   BookOpen,
   CalendarPlus,
   Check,
   Copy,
   FilePlus2,
   FileText,
+  Layers,
   Paperclip,
   Send,
   Sparkles,
@@ -28,7 +30,11 @@ import {
 import { isNearScrollBottom } from '../../shared/chatMotionHelpers';
 import { useMotionPreference } from '../../context/MotionContext';
 import { SimpleMarkdown } from '../ai/SimpleMarkdown';
-import { LecturerActionCard } from '../ai/LecturerActionCard';
+import {
+  LecturerActionCard,
+  type VisualPreviewDrawerRequest,
+} from '../ai/LecturerActionCard';
+import { useI18n } from '../../i18n';
 import { TOOL_LABEL_MAP, type StudioChatTurn } from './studioTypes';
 
 interface StarterCard {
@@ -57,6 +63,8 @@ interface StudioChatCanvasProps {
   ) => Promise<void>;
   onCancelProposal: (turnId: string, proposalId: string) => void;
   onOpenExecutedEntity: (result: ExecutedLecturerActionResult) => void;
+  onOpenInBuilder: (result: ExecutedLecturerActionResult) => void;
+  onOpenPreviewDrawer: (req: VisualPreviewDrawerRequest) => void;
   pinnedFiles: CourseFile[];
   pinnedRpsWeeks: number[];
   onUnpinFile: (fileId: string) => void;
@@ -66,11 +74,17 @@ interface StudioChatCanvasProps {
   upcomingLiveTitle?: string | null;
 }
 
-const MODE_OPTIONS: Array<{ id: LecturerAssistantToolAction; label: string }> = [
-  { id: 'chat', label: 'Chat' },
-  { id: 'draft_assignment', label: 'Draf Tugas' },
-  { id: 'draft_rps', label: 'Draf RPS' },
-  { id: 'summarize_results', label: 'Ringkas Nilai' },
+const MODE_OPTIONS: Array<{
+  id: LecturerAssistantToolAction;
+  labelId: string;
+  labelEn: string;
+  accentIcon?: boolean;
+}> = [
+  { id: 'chat', labelId: 'Chat', labelEn: 'Chat' },
+  { id: 'build_visual', labelId: 'Visual Builder', labelEn: 'Visual Builder', accentIcon: true },
+  { id: 'draft_assignment', labelId: 'Draf Tugas', labelEn: 'Draft Assignment' },
+  { id: 'draft_rps', labelId: 'Draf RPS', labelEn: 'Draft RPS' },
+  { id: 'summarize_results', labelId: 'Ringkas Nilai', labelEn: 'Class Summary' },
 ];
 
 export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
@@ -86,6 +100,8 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   onConfirmProposal,
   onCancelProposal,
   onOpenExecutedEntity,
+  onOpenInBuilder,
+  onOpenPreviewDrawer,
   pinnedFiles,
   pinnedRpsWeeks,
   onUnpinFile,
@@ -94,6 +110,8 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   ungradedCount,
   upcomingLiveTitle,
 }) => {
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
   const { reducedMotion } = useMotionPreference();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -166,36 +184,75 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
 
   const starterCards: StarterCard[] = [
     {
-      id: 'starter-grading',
-      title: ungradedCount > 0 ? `Ringkas ${ungradedCount} tugas belum dinilai` : 'Ringkas progres kelas',
-      subtitle: 'Tinjau capaian tugas, sesi live, dan kehadiran mahasiswa',
-      mode: 'summarize_results',
-      prompt: 'Ringkas progres kelas ini dari tugas, sesi live, dan kehadiran mahasiswa, lalu sarankan 2 tindak lanjut.',
-      icon: Sparkles,
+      id: 'starter-visual-lesson',
+      title: isEn ? 'Build an interactive lesson' : 'Bangun materi interaktif',
+      subtitle: isEn
+        ? 'Generate flashcards, concept accordion, formula/code, and quiz blocks'
+        : 'Rancang flashcard, akordeon konsep, rumus/kode, dan kuis cek pemahaman',
+      mode: 'build_visual',
+      prompt: isEn
+        ? 'Build an interactive Visual Builder lesson aligned to our current RPS topic with a concept overview, flashcards, collapsible accordion, and a quick understanding check.'
+        : 'Buatkan materi interaktif baru di Visual Builder sesuai topik RPS kelas ini dengan ringkasan konsep, kartu flashcard, akordeon pendalaman, dan kuis cek pemahaman.',
+      icon: Layers,
     },
     {
-      id: 'starter-tugas',
-      title: 'Buat draf tugas baru',
-      subtitle: 'Susun brief, instruksi, dan rubrik siap simpan sebagai draf',
-      mode: 'draft_assignment',
-      prompt: 'Buatkan draf tugas baru yang sesuai dengan materi terbaru di RPS lengkap dengan instruksi dan rubrik penilaian.',
+      id: 'starter-visual-assignment',
+      title: isEn ? 'Create interactive assignment' : 'Buat draf tugas interaktif',
+      subtitle: isEn
+        ? 'Mix auto-graded quizzes, categorization, and essay/media upload blocks'
+        : 'Gabungkan kuis otomatis, kategorisasi, dan esai atau unggah media',
+      mode: 'build_visual',
+      prompt: isEn
+        ? 'Create a draft interactive assignment in the Visual Builder with multi-select and categorization checks plus a written/media response and rubric.'
+        : 'Buatkan draf tugas interaktif baru dengan blok Visual Builder (pilihan ganda/multi-select, kategorisasi, dan respons tertulis/unggah media) lengkap dengan rubrik penilaian.',
       icon: FilePlus2,
     },
     {
-      id: 'starter-live',
-      title: upcomingLiveTitle ? `Siapkan sesi live berikutnya` : 'Jadwalkan live class baru',
-      subtitle: upcomingLiveTitle ? `Terdekat: ${upcomingLiveTitle}` : 'Buat jadwal sesi live lengkap dengan aktivitas pembuka',
-      mode: 'chat',
-      prompt: 'Jadwalkan sesi live class baru untuk pertemuan berikutnya lengkap dengan 2 aktivitas latihan pembuka.',
+      id: 'starter-visual-live',
+      title: upcomingLiveTitle
+        ? isEn
+          ? 'Build next live class activities'
+          : 'Siapkan sesi live interaktif'
+        : isEn
+          ? 'Schedule interactive live class'
+          : 'Jadwalkan live class interaktif',
+      subtitle: upcomingLiveTitle
+        ? `${isEn ? 'Upcoming' : 'Terdekat'}: ${upcomingLiveTitle}`
+        : isEn
+          ? 'Add live confidence polls, True/False sorting, and quick checks'
+          : 'Tambahkan polling skala, kategorisasi Benar/Salah, dan latihan cepat',
+      mode: 'build_visual',
+      prompt: isEn
+        ? 'Schedule a draft live class session with Visual Builder warm-up blocks: a confidence rating poll, a multi-select concept check, and a True/False categorization block.'
+        : 'Jadwalkan sesi live class baru lengkap dengan blok Visual Builder pembuka: polling skala kepercayaan diri, kuis multi-select, dan kategorisasi Benar/Salah.',
       icon: CalendarPlus,
     },
     {
-      id: 'starter-rps',
-      title: 'Perbarui minggu RPS',
-      subtitle: 'Tinjau topik, CPMK, dan asesmen tiap pertemuan',
-      mode: 'draft_rps',
-      prompt: 'Tinjau RPS kelas ini dan usulkan pembaruan topik serta aktivitas untuk minggu perkuliahan berikutnya.',
-      icon: BookOpen,
+      id: 'starter-visual-update',
+      title:
+        ungradedCount > 0 && toolAction !== 'build_visual'
+          ? isEn
+            ? `Summarize ${ungradedCount} ungraded submissions`
+            : `Ringkas ${ungradedCount} tugas belum dinilai`
+          : isEn
+            ? 'Enhance an existing item'
+            : 'Perkaya materi / tugas yang ada',
+      subtitle:
+        ungradedCount > 0 && toolAction !== 'build_visual'
+          ? isEn
+            ? 'Review assignments, live sessions, and attendance with next steps'
+            : 'Tinjau capaian tugas, sesi live, dan kehadiran mahasiswa'
+          : isEn
+            ? 'Inspect current Visual Builder blocks and append interactive practice'
+            : 'Periksa blok yang sudah ada lalu tambahkan latihan interaktif baru',
+      mode: ungradedCount > 0 && toolAction !== 'build_visual' ? 'summarize_results' : 'build_visual',
+      prompt:
+        ungradedCount > 0 && toolAction !== 'build_visual'
+          ? 'Ringkas progres kelas ini dari tugas, sesi live, dan kehadiran mahasiswa, lalu sarankan 2 tindak lanjut.'
+          : isEn
+            ? 'Inspect the existing lessons and assignments in this course, then propose appending 3 complementary interactive Visual Builder blocks to the one that would benefit most.'
+            : 'Periksa daftar materi dan tugas di kelas ini, lalu usulkan penambahan 3 blok interaktif Visual Builder pada item yang paling membutuhkan latihan aktif.',
+      icon: ungradedCount > 0 && toolAction !== 'build_visual' ? Sparkles : Blocks,
     },
   ];
 
@@ -224,11 +281,17 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   <Sparkles className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-ink)]">
-                  {course ? `Asisten untuk ${course.code} · ${course.title}` : 'AI Studio Dosen'}
+                  {course
+                    ? isEn
+                      ? `Assistant for ${course.code} · ${course.title}`
+                      : `Asisten untuk ${course.code} · ${course.title}`
+                    : 'AI Studio Dosen'}
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--text-ink-3)] max-w-lg mx-auto">
                   {termLabel ? `${termLabel} · ` : ''}
-                  Tanyakan data kelas, rancang RPS, buat draf tugas, atau jadwalkan live class dengan konfirmasi langsung.
+                  {isEn
+                    ? 'Build interactive Lessons, Assignments, and Live Class blocks with live preview, draft RPS weeks, or query class data.'
+                    : 'Bangun Materi, Tugas, dan Kelas Live interaktif di Visual Builder dengan pratinjau langsung, rancang RPS, atau tinjau data kelas.'}
                 </p>
               </div>
 
@@ -320,6 +383,8 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                                     }
                                     onDiscard={() => onCancelProposal(turn.id, item.proposal.id)}
                                     onOpenCreated={onOpenExecutedEntity}
+                                    onOpenInBuilder={onOpenInBuilder}
+                                    onOpenPreviewDrawer={onOpenPreviewDrawer}
                                   />
                                 ))}
                               </div>
@@ -396,13 +461,14 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => onChangeToolAction(opt.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                       active
                         ? 'bg-[var(--brand-action)] text-white'
                         : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                     }`}
                   >
-                    {opt.label}
+                    {opt.accentIcon && <Blocks className="w-3 h-3" aria-hidden="true" />}
+                    <span>{isEn ? opt.labelEn : opt.labelId}</span>
                   </button>
                 );
               })}
@@ -473,9 +539,15 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
               onKeyDown={handleKeyDown}
               disabled={loading || !course}
               placeholder={
-                course
-                  ? `Tanya atau minta asisten untuk ${course.code}… (Enter kirim, Shift+Enter baris baru)`
-                  : 'Pilih kelas terlebih dahulu…'
+                !course
+                  ? isEn
+                    ? 'Select a course first…'
+                    : 'Pilih kelas terlebih dahulu…'
+                  : toolAction === 'build_visual'
+                    ? t('aiStudio.visualBuilder.composerPlaceholder')
+                    : isEn
+                      ? `Ask or instruct assistant for ${course.code}… (Enter to send, Shift+Enter for new line)`
+                      : `Tanya atau minta asisten untuk ${course.code}… (Enter kirim, Shift+Enter baris baru)`
               }
               className="flex-1 resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
             />

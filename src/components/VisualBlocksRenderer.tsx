@@ -14,6 +14,7 @@ export interface QuestionBlockMeta {
 
 interface VisualBlocksRendererProps {
   elements: ActivityElement[];
+  courseId?: string;
   readOnly?: boolean;
   showResults?: boolean;
   answers?: Record<string, unknown>;
@@ -25,6 +26,7 @@ interface VisualBlocksRendererProps {
 
 export const VisualBlocksRenderer: React.FC<VisualBlocksRendererProps> = ({
   elements,
+  courseId,
   readOnly = false,
   showResults = false,
   answers,
@@ -98,6 +100,7 @@ export const VisualBlocksRenderer: React.FC<VisualBlocksRendererProps> = ({
                   <ActivityElementRenderer
                     element={element}
                     index={index}
+                    courseId={courseId}
                     value={effectiveAnswers[element.id]}
                     onChange={(val) => handleChange(element.id, val)}
                     readOnly={readOnly}

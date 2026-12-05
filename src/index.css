@@ -46,6 +46,7 @@
     --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --impersonation-bar-h: 0px;
+    --app-header-h: 3rem;
 
     /* LARAS Light Palette */
     --bg-canvas: #f5f6f8;
@@ -645,7 +646,6 @@
     border: 0.5px solid var(--ctl-menu-border);
     box-shadow: var(--ctl-menu-shadow);
     color: var(--text-ink);
-    animation: ctl-popover-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   @supports ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {

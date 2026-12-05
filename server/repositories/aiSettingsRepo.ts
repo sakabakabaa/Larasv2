@@ -1,8 +1,30 @@
-import { eq, and, sql, asc } from 'drizzle-orm';
+import { eq, and, sql, asc, gte, lte } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { aiProviders as aiProvidersTable, aiSettings as aiSettingsTable, aiUsageDaily } from '../db/schema.ts';
+import {
+  aiLecturerQuotas,
+  aiProviders as aiProvidersTable,
+  aiSettings as aiSettingsTable,
+  aiUsageDaily,
+  users,
+} from '../db/schema.ts';
 import { decryptSecret, encryptSecret, maskSecret } from '../ai/secretCrypto.ts';
 import { resolveAiRoute } from '../ai/routingResolver.ts';
+import {
+  combineQuotaStatuses,
+  computeQuotaStatus,
+  getMonthBounds,
+  getRangeBounds,
+  normalizeQuotaDefaults,
+  normalizeUsageFeatureKey,
+  type AdminAiDailyPoint,
+  type AdminAiLecturerRow,
+  type AdminAiUsageAnalytics,
+  type AiFeatureUsageItem,
+  type AiLecturerQuotaOverride,
+  type AiQuotaDefaults,
+  type AiUsageRange,
+  type LecturerMonthlyUsageSummary,
+} from '../../src/shared/aiUsageQuotas.ts';
 
 export interface CustomProviderConfig {
   id: string;
@@ -375,20 +397,27 @@ export async function incrementAiUsageRecord(
   feature: keyof FeatureModelRouting,
   promptLen: number,
   outputLen: number,
-  countRequest = true
+  countRequest = true,
+  actualTokens?: number
 ): Promise<void> {
   const db = getDb();
   const now = new Date();
   const day = now.toISOString().slice(0, 10);
   const id = `${lecturerId}:${feature}:${day}`;
-  await db.insert(aiUsageDaily)
+  const tokensToAdd =
+    typeof actualTokens === 'number' && Number.isFinite(actualTokens) && actualTokens > 0
+      ? Math.round(actualTokens)
+      : Math.max(0, Math.round((promptLen + outputLen) / 3.5));
+
+  await db
+    .insert(aiUsageDaily)
     .values({
       id,
       lecturerId,
       feature,
       day,
       requests: countRequest ? 1 : 0,
-      estimatedTokens: Math.round((promptLen + outputLen) / 3.5),
+      estimatedTokens: tokensToAdd,
       createdAt: now,
       updatedAt: now,
     })
@@ -396,10 +425,506 @@ export async function incrementAiUsageRecord(
       target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
       set: {
         requests: sql`${aiUsageDaily.requests} + ${countRequest ? 1 : 0}`,
-        estimatedTokens: sql`${aiUsageDaily.estimatedTokens} + ${Math.round((promptLen + outputLen) / 3.5)}`,
+        estimatedTokens: sql`${aiUsageDaily.estimatedTokens} + ${tokensToAdd}`,
         updatedAt: now,
       },
     });
+}
+
+export async function incrementActivityGenerationRecord(
+  lecturerId: string,
+  count = 1
+): Promise<void> {
+  const safeCount = Math.max(1, Math.round(count));
+  const db = getDb();
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  const feature = 'activityGeneration';
+  const id = `${lecturerId}:${feature}:${day}`;
+  await db
+    .insert(aiUsageDaily)
+    .values({
+      id,
+      lecturerId,
+      feature,
+      day,
+      requests: safeCount,
+      estimatedTokens: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
+      set: {
+        requests: sql`${aiUsageDaily.requests} + ${safeCount}`,
+        updatedAt: now,
+      },
+    });
+}
+
+export async function getAiQuotaDefaults(): Promise<AiQuotaDefaults> {
+  const db = getDb();
+  const [row] = await db
+    .select({ quotaDefaults: aiSettingsTable.quotaDefaults })
+    .from(aiSettingsTable)
+    .where(eq(aiSettingsTable.id, 'default'))
+    .limit(1);
+  return normalizeQuotaDefaults(row?.quotaDefaults);
+}
+
+export async function updateAiQuotaDefaults(
+  defaults: AiQuotaDefaults
+): Promise<AiQuotaDefaults> {
+  const db = getDb();
+  const now = new Date();
+  const normalized = normalizeQuotaDefaults(defaults);
+  const [existing] = await db
+    .select()
+    .from(aiSettingsTable)
+    .where(eq(aiSettingsTable.id, 'default'))
+    .limit(1);
+
+  if (!existing) {
+    await db.insert(aiSettingsTable).values({
+      id: 'default',
+      defaultProviderId: null,
+      routing: DEFAULT_ROUTING,
+      usage: DEFAULT_USAGE,
+      quotaDefaults: normalized,
+      createdAt: now,
+      updatedAt: now,
+    });
+  } else {
+    await db
+      .update(aiSettingsTable)
+      .set({
+        quotaDefaults: normalized,
+        updatedAt: now,
+      })
+      .where(eq(aiSettingsTable.id, 'default'));
+  }
+  return normalized;
+}
+
+export async function upsertLecturerQuotaOverride(params: {
+  lecturerId: string;
+  monthlyTokenLimit: number | null;
+  monthlyGenerationLimit: number | null;
+  note: string | null;
+  updatedBy: string;
+}): Promise<AiLecturerQuotaOverride> {
+  const db = getDb();
+  const now = new Date();
+  await db
+    .insert(aiLecturerQuotas)
+    .values({
+      lecturerId: params.lecturerId,
+      monthlyTokenLimit: params.monthlyTokenLimit,
+      monthlyGenerationLimit: params.monthlyGenerationLimit,
+      note: params.note,
+      updatedBy: params.updatedBy,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [aiLecturerQuotas.lecturerId],
+      set: {
+        monthlyTokenLimit: params.monthlyTokenLimit,
+        monthlyGenerationLimit: params.monthlyGenerationLimit,
+        note: params.note,
+        updatedBy: params.updatedBy,
+        updatedAt: now,
+      },
+    });
+
+  return {
+    lecturerId: params.lecturerId,
+    monthlyTokenLimit: params.monthlyTokenLimit,
+    monthlyGenerationLimit: params.monthlyGenerationLimit,
+    note: params.note,
+    updatedBy: params.updatedBy,
+    updatedAt: now.toISOString(),
+  };
+}
+
+export async function deleteLecturerQuotaOverride(lecturerId: string): Promise<void> {
+  const db = getDb();
+  await db
+    .delete(aiLecturerQuotas)
+    .where(eq(aiLecturerQuotas.lecturerId, lecturerId));
+}
+
+export async function getLecturerMonthlyUsageSummary(
+  lecturerId: string,
+  now = new Date()
+): Promise<LecturerMonthlyUsageSummary> {
+  const db = getDb();
+  const month = getMonthBounds(now);
+
+  const [quotaDefaults, overrideRows, usageRows] = await Promise.all([
+    getAiQuotaDefaults(),
+    db
+      .select()
+      .from(aiLecturerQuotas)
+      .where(eq(aiLecturerQuotas.lecturerId, lecturerId))
+      .limit(1),
+    db
+      .select()
+      .from(aiUsageDaily)
+      .where(
+        and(
+          eq(aiUsageDaily.lecturerId, lecturerId),
+          gte(aiUsageDaily.day, month.startDay),
+          lte(aiUsageDaily.day, month.endDay),
+          sql`${aiUsageDaily.feature} NOT LIKE 'student:%'`
+        )
+      ),
+  ]);
+
+  const override = overrideRows[0];
+  const tokenLimit = override?.monthlyTokenLimit ?? quotaDefaults.monthlyTokenLimit;
+  const generationLimit =
+    override?.monthlyGenerationLimit ?? quotaDefaults.monthlyGenerationLimit;
+  const hasCustomOverride = Boolean(
+    override && (override.monthlyTokenLimit !== null || override.monthlyGenerationLimit !== null)
+  );
+
+  let tokensUsed = 0;
+  let generationsUsed = 0;
+  let requestsThisMonth = 0;
+  const featureMap = new Map<string, { tokens: number; requests: number }>();
+
+  for (const row of usageRows) {
+    tokensUsed += row.estimatedTokens;
+    if (row.feature === 'activityGeneration') {
+      generationsUsed += row.requests;
+      continue;
+    }
+    if (row.feature === 'rpsAndActivity') {
+      generationsUsed += row.requests;
+    }
+    requestsThisMonth += row.requests;
+    const key = normalizeUsageFeatureKey(row.feature);
+    const prev = featureMap.get(key) ?? { tokens: 0, requests: 0 };
+    featureMap.set(key, {
+      tokens: prev.tokens + row.estimatedTokens,
+      requests: prev.requests + row.requests,
+    });
+  }
+
+  const byFeature: AiFeatureUsageItem[] = Array.from(featureMap.entries())
+    .map(([feature, stats]) => ({
+      feature,
+      tokens: stats.tokens,
+      requests: stats.requests,
+      sharePct: tokensUsed > 0 ? Math.round((stats.tokens / tokensUsed) * 100) : 0,
+    }))
+    .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+
+  const tokenEval = computeQuotaStatus(tokensUsed, tokenLimit, quotaDefaults.warningThresholdPct);
+  const genEval = computeQuotaStatus(
+    generationsUsed,
+    generationLimit,
+    quotaDefaults.warningThresholdPct
+  );
+
+  return {
+    monthKey: month.monthKey,
+    resetsAt: month.resetsAt,
+    tokensUsed,
+    tokenLimit,
+    tokenPct: tokenEval.pct,
+    generationsUsed,
+    generationLimit,
+    generationPct: genEval.pct,
+    requestsThisMonth,
+    warningThresholdPct: quotaDefaults.warningThresholdPct,
+    tokenStatus: tokenEval.status,
+    generationStatus: genEval.status,
+    status: combineQuotaStatuses(tokenEval.status, genEval.status),
+    hasCustomOverride,
+    overrideNote: override?.note ?? null,
+    byFeature,
+  };
+}
+
+export async function getAdminAiUsageAnalytics(
+  range: AiUsageRange,
+  now = new Date()
+): Promise<AdminAiUsageAnalytics> {
+  const db = getDb();
+  const rangeBounds = getRangeBounds(range, now);
+  const monthBounds = getMonthBounds(now);
+
+  const queryMinDay =
+    rangeBounds.prevStartDay < monthBounds.startDay
+      ? rangeBounds.prevStartDay
+      : monthBounds.startDay;
+  const queryMaxDay =
+    rangeBounds.endDay > monthBounds.endDay ? rangeBounds.endDay : monthBounds.endDay;
+
+  const [quotaDefaults, activeProviders, lecturerUsers, overrideRows, allUsageRows] =
+    await Promise.all([
+      getAiQuotaDefaults(),
+      db
+        .select({ id: aiProvidersTable.id })
+        .from(aiProvidersTable)
+        .where(eq(aiProvidersTable.active, true)),
+      db
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          initials: users.initials,
+        })
+        .from(users)
+        .where(eq(users.role, 'dosen'))
+        .orderBy(asc(users.name)),
+      db.select().from(aiLecturerQuotas),
+      db
+        .select()
+        .from(aiUsageDaily)
+        .where(and(gte(aiUsageDaily.day, queryMinDay), lte(aiUsageDaily.day, queryMaxDay))),
+    ]);
+
+  const overrideMap = new Map(overrideRows.map((o) => [o.lecturerId, o]));
+  const dailyMap = new Map<string, AdminAiDailyPoint>();
+  for (const day of rangeBounds.days) {
+    dailyMap.set(day, { day, tokens: 0, requests: 0, generations: 0 });
+  }
+
+  let totalTokens = 0;
+  let totalRequests = 0;
+  let totalGenerations = 0;
+  let prevTokens = 0;
+  let prevRequests = 0;
+
+  const featureTotals = new Map<string, { tokens: number; requests: number }>();
+
+  interface LecturerAccumulator {
+    rangeTokens: number;
+    rangeRequests: number;
+    rangeGenerations: number;
+    monthlyTokens: number;
+    monthlyGenerations: number;
+    featureTokens: Map<string, number>;
+    lastActiveDay: string | null;
+  }
+
+  const lecStats = new Map<string, LecturerAccumulator>();
+  const getAcc = (id: string): LecturerAccumulator => {
+    let acc = lecStats.get(id);
+    if (!acc) {
+      acc = {
+        rangeTokens: 0,
+        rangeRequests: 0,
+        rangeGenerations: 0,
+        monthlyTokens: 0,
+        monthlyGenerations: 0,
+        featureTokens: new Map<string, number>(),
+        lastActiveDay: null,
+      };
+      lecStats.set(id, acc);
+    }
+    return acc;
+  };
+
+  const lecturerIdSet = new Set(lecturerUsers.map((u) => u.id));
+
+  for (const row of allUsageRows) {
+    const isStudentRow = row.feature.startsWith('student:');
+    const isActivityGenRow = row.feature === 'activityGeneration';
+    const isRpsActivityRow = row.feature === 'rpsAndActivity';
+    const inRange = row.day >= rangeBounds.startDay && row.day <= rangeBounds.endDay;
+    const inPrev = row.day >= rangeBounds.prevStartDay && row.day <= rangeBounds.prevEndDay;
+    const inMonth = row.day >= monthBounds.startDay && row.day <= monthBounds.endDay;
+
+    if (inRange) {
+      totalTokens += row.estimatedTokens;
+      if (isActivityGenRow) {
+        totalGenerations += row.requests;
+      } else {
+        totalRequests += row.requests;
+        if (isRpsActivityRow) totalGenerations += row.requests;
+        const fKey = normalizeUsageFeatureKey(row.feature);
+        const prevF = featureTotals.get(fKey) ?? { tokens: 0, requests: 0 };
+        featureTotals.set(fKey, {
+          tokens: prevF.tokens + row.estimatedTokens,
+          requests: prevF.requests + row.requests,
+        });
+      }
+
+      const dayPoint = dailyMap.get(row.day);
+      if (dayPoint) {
+        dayPoint.tokens += row.estimatedTokens;
+        if (isActivityGenRow) {
+          dayPoint.generations += row.requests;
+        } else {
+          dayPoint.requests += row.requests;
+          if (isRpsActivityRow) dayPoint.generations += row.requests;
+        }
+      }
+    } else if (inPrev) {
+      prevTokens += row.estimatedTokens;
+      if (!isActivityGenRow) {
+        prevRequests += row.requests;
+      }
+    }
+
+    // Per-lecturer attribution (exclude student:* rows and system placeholder)
+    if (!isStudentRow && row.lecturerId !== 'system' && lecturerIdSet.has(row.lecturerId)) {
+      const acc = getAcc(row.lecturerId);
+      if (inRange) {
+        acc.rangeTokens += row.estimatedTokens;
+        if (isActivityGenRow) {
+          acc.rangeGenerations += row.requests;
+        } else {
+          acc.rangeRequests += row.requests;
+          if (isRpsActivityRow) acc.rangeGenerations += row.requests;
+          const fKey = normalizeUsageFeatureKey(row.feature);
+          acc.featureTokens.set(
+            fKey,
+            (acc.featureTokens.get(fKey) ?? 0) + (row.estimatedTokens || row.requests)
+          );
+        }
+      }
+      if (inMonth) {
+        acc.monthlyTokens += row.estimatedTokens;
+        if (isActivityGenRow || isRpsActivityRow) {
+          acc.monthlyGenerations += row.requests;
+        }
+      }
+      if (
+        (row.estimatedTokens > 0 || row.requests > 0) &&
+        (!acc.lastActiveDay || row.day > acc.lastActiveDay)
+      ) {
+        acc.lastActiveDay = row.day;
+      }
+    }
+  }
+
+  const dailySeries = rangeBounds.days.map((d) => dailyMap.get(d)!);
+  const byFeature: AiFeatureUsageItem[] = Array.from(featureTotals.entries())
+    .map(([feature, stats]) => ({
+      feature,
+      tokens: stats.tokens,
+      requests: stats.requests,
+      sharePct: totalTokens > 0 ? Math.round((stats.tokens / totalTokens) * 100) : 0,
+    }))
+    .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+
+  let activeLecturers = 0;
+  let nearLimitLecturers = 0;
+  let overLimitLecturers = 0;
+
+  const lecturers: AdminAiLecturerRow[] = lecturerUsers
+    .map((u) => {
+      const acc = lecStats.get(u.id);
+      const override = overrideMap.get(u.id);
+      const tokenLimit = override?.monthlyTokenLimit ?? quotaDefaults.monthlyTokenLimit;
+      const generationLimit =
+        override?.monthlyGenerationLimit ?? quotaDefaults.monthlyGenerationLimit;
+      const hasCustomOverride = Boolean(
+        override &&
+          (override.monthlyTokenLimit !== null || override.monthlyGenerationLimit !== null)
+      );
+
+      const rangeTokens = acc?.rangeTokens ?? 0;
+      const rangeRequests = acc?.rangeRequests ?? 0;
+      const rangeGenerations = acc?.rangeGenerations ?? 0;
+      const monthlyTokens = acc?.monthlyTokens ?? 0;
+      const monthlyGenerations = acc?.monthlyGenerations ?? 0;
+
+      if (rangeTokens > 0 || rangeRequests > 0 || rangeGenerations > 0) {
+        activeLecturers += 1;
+      }
+
+      const tokenEval = computeQuotaStatus(
+        monthlyTokens,
+        tokenLimit,
+        quotaDefaults.warningThresholdPct
+      );
+      const genEval = computeQuotaStatus(
+        monthlyGenerations,
+        generationLimit,
+        quotaDefaults.warningThresholdPct
+      );
+      const status = combineQuotaStatuses(tokenEval.status, genEval.status);
+      if (status === 'exceeded') overLimitLecturers += 1;
+      else if (status === 'approaching') nearLimitLecturers += 1;
+
+      let topFeature: string | null = null;
+      if (acc && acc.featureTokens.size > 0) {
+        let bestWeight = -1;
+        for (const [feat, weight] of acc.featureTokens.entries()) {
+          if (weight > bestWeight) {
+            bestWeight = weight;
+            topFeature = feat;
+          }
+        }
+      }
+
+      return {
+        lecturerId: u.id,
+        name: u.name,
+        email: u.email,
+        initials: u.initials,
+        rangeTokens,
+        rangeRequests,
+        rangeGenerations,
+        monthlyTokens,
+        tokenLimit,
+        tokenPct: tokenEval.pct,
+        monthlyGenerations,
+        generationLimit,
+        generationPct: genEval.pct,
+        status,
+        hasCustomOverride,
+        overrideTokenLimit: override?.monthlyTokenLimit ?? null,
+        overrideGenerationLimit: override?.monthlyGenerationLimit ?? null,
+        overrideNote: override?.note ?? null,
+        topFeature,
+        lastActiveDay: acc?.lastActiveDay ?? null,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.monthlyTokens - a.monthlyTokens ||
+        b.rangeTokens - a.rangeTokens ||
+        a.name.localeCompare(b.name)
+    );
+
+  const tokenDeltaPct =
+    prevTokens > 0 ? Math.round(((totalTokens - prevTokens) / prevTokens) * 100) : null;
+
+  const activeProviderCount =
+    (Boolean(process.env.GEMINI_API_KEY) ? 1 : 0) +
+    activeProviders.filter((p) => p.id !== 'builtin-gemini').length;
+
+  return {
+    range,
+    startDay: rangeBounds.startDay,
+    endDay: rangeBounds.endDay,
+    monthKey: monthBounds.monthKey,
+    resetsAt: monthBounds.resetsAt,
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    activeProviderCount,
+    totals: {
+      tokens: totalTokens,
+      requests: totalRequests,
+      generations: totalGenerations,
+      activeLecturers,
+      nearLimitLecturers,
+      overLimitLecturers,
+      prevTokens,
+      prevRequests,
+      tokenDeltaPct,
+    },
+    dailySeries,
+    byFeature,
+    quotaDefaults,
+    lecturers,
+  };
 }
 
 export async function reserveStudentAiMessage(studentId: string, courseId: string, limit: number): Promise<number | null> {

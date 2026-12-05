@@ -224,6 +224,57 @@ export function checkAssignmentPublishIssues(params: {
           issue: 'Sorting list block needs at least two non-empty items.',
         });
       }
+    } else if (el.type === 'multi_select') {
+      const options = Array.isArray(el.options) ? el.options : [];
+      const correct = Array.isArray(el.correctOptionIndices) ? el.correctOptionIndices : [];
+      const validCorrect = correct.filter(
+        (idx) => typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < options.length
+      );
+      const alreadyReported = mustFix.some(
+        (m) => m.elementId === el.id && m.code === 'multiSelectAnswerMissing'
+      );
+      if (!alreadyReported && (options.length < 2 || validCorrect.length === 0 || options.some((o) => !String(o ?? '').trim()))) {
+        mustFix.push({
+          elementId: el.id,
+          title: elTitle,
+          code: 'multiSelectAnswerMissing',
+          issue: 'Multi-select block needs valid non-empty options and at least one correct answer.',
+        });
+      }
+    } else if (el.type === 'categorize') {
+      const cats = Array.isArray(el.categories) ? el.categories : [];
+      const catIds = new Set(cats.map((c) => c.id));
+      const items = Array.isArray(el.categorizeItems) ? el.categorizeItems : [];
+      const alreadyReported = mustFix.some(
+        (m) => m.elementId === el.id && m.code === 'categorizeInvalid'
+      );
+      if (
+        !alreadyReported &&
+        (cats.length < 2 ||
+          items.length < 2 ||
+          cats.some((c) => !c.label?.trim()) ||
+          items.some((it) => !it.text?.trim() || !it.categoryId || !catIds.has(it.categoryId)))
+      ) {
+        mustFix.push({
+          elementId: el.id,
+          title: elTitle,
+          code: 'categorizeInvalid',
+          issue: 'Categorize block needs labeled categories and items assigned to valid categories.',
+        });
+      }
+    } else if (el.type === 'hotspot' && el.hotspotMode === 'quiz') {
+      const targets = (Array.isArray(el.hotspots) ? el.hotspots : []).filter((z) => z.isTarget !== false);
+      const alreadyReported = mustFix.some(
+        (m) => m.elementId === el.id && m.code === 'hotspotZonesMissing'
+      );
+      if (!alreadyReported && targets.length === 0) {
+        mustFix.push({
+          elementId: el.id,
+          title: elTitle,
+          code: 'hotspotZonesMissing',
+          issue: 'Hotspot quiz block needs at least one target zone.',
+        });
+      }
     }
   }
 

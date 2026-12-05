@@ -3,6 +3,7 @@ export {
   AnimatedDrawer,
   AnimatedModal,
   AnimatedPopover,
+  AnimatedPortalPopover,
   AnimatedProgressBar,
   AnimatedSheet,
   CALM_EASE,
@@ -20,6 +21,7 @@ export {
   SlidingTabIndicator,
   SOFT_SPRING,
   StaggerItem,
+  type AnimatedPopoverProps,
   type PaneSide,
   type PopoverPlacement,
 } from './MotionPrimitives';

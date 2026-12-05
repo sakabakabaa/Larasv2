@@ -39,13 +39,28 @@ export type LiveElementClassification =
 
 const ANSWERABLE_TYPES: ReadonlySet<ActivityElementType> = new Set([
   'mcq',
+  'multi_select',
   'short_answer',
   'sort_list',
   'pair_match',
+  'categorize',
   'gap_fill',
   'writing',
   'reflection',
+  'hotspot',
+  'likert_poll',
+  'code_math',
+  'file_upload',
 ]);
+
+export function isLiveAnswerableElement(element: ActivityElement): boolean {
+  if (!ANSWERABLE_TYPES.has(element.type)) return false;
+  if (element.type === 'hotspot') return element.hotspotMode === 'quiz';
+  if (element.type === 'code_math') {
+    return Boolean(element.allowStudentResponse || (Number.isFinite(element.points) && element.points > 0));
+  }
+  return true;
+}
 
 /**
  * Known closed-vocabulary tokens across German, Indonesian, and English exercises.
@@ -459,7 +474,7 @@ export function getElementClosedTokenKey(element: ActivityElement): ClosedTokenE
  * - Open essays (`writing`, `reflection` without closed-token key) -> `manual_essay` (AI-eligible)
  */
 export function classifyLiveElement(element: ActivityElement): LiveElementClassification {
-  if (!ANSWERABLE_TYPES.has(element.type)) {
+  if (!isLiveAnswerableElement(element)) {
     return 'non_answerable';
   }
 
@@ -477,17 +492,34 @@ export function classifyLiveElement(element: ActivityElement): LiveElementClassi
         Boolean(element.options?.[element.correctOptionIndex]?.trim());
       return valid ? 'keyed_standard' : 'manual_no_key';
     }
+    case 'multi_select': {
+      const opts = element.options ?? [];
+      const valid = (element.correctOptionIndices ?? []).some(
+        (idx) => typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && Boolean(opts[idx]?.trim())
+      );
+      return valid ? 'keyed_standard' : 'manual_no_key';
+    }
     case 'gap_fill':
       return (element.gapAnswers ?? []).some((a) => Boolean(nonEmptyText(a)))
         ? 'keyed_standard'
         : 'manual_no_key';
     case 'pair_match':
       return (element.pairs ?? []).length > 0 ? 'keyed_standard' : 'manual_no_key';
+    case 'categorize':
+      return (element.categories ?? []).length > 0 &&
+        (element.categorizeItems ?? []).some((it) => Boolean(it.categoryId))
+        ? 'keyed_standard'
+        : 'manual_no_key';
     case 'sort_list': {
       const tokens = getSortListAnswerKey(element);
       return tokens.length > 0 || (element.sortItems ?? []).length > 0
         ? 'keyed_standard'
         : 'manual_no_key';
+    }
+    case 'hotspot': {
+      if (element.hotspotMode !== 'quiz') return 'non_answerable';
+      const hasTargets = (element.hotspots ?? []).some((z) => z.isTarget !== false);
+      return hasTargets ? 'keyed_standard' : 'manual_no_key';
     }
     case 'short_answer': {
       const keyText = nonEmptyText(element.answerKeyText);
@@ -502,6 +534,10 @@ export function classifyLiveElement(element: ActivityElement): LiveElementClassi
       }
       return 'keyed_standard';
     }
+    case 'likert_poll':
+    case 'code_math':
+    case 'file_upload':
+      return 'manual_no_key';
     case 'writing':
     case 'reflection':
       return 'manual_essay';

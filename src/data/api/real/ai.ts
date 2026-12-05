@@ -7,6 +7,40 @@ export function createRealAiApi(): AiApi {
     status() {
       return safeApiCall(() => rawApiRequest('/api/ai/status'));
     },
+    getLecturerUsage() {
+      return safeApiCall(() => rawApiRequest('/api/ai/lecturer-usage'));
+    },
+    getAdminUsage(range = 'month') {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/admin/ai-usage?range=${encodeURIComponent(range)}`)
+      );
+    },
+    updateQuotaDefaults(payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/admin/ai-quotas/defaults', {
+          method: 'PATCH',
+          body: payload,
+          requestId,
+        })
+      );
+    },
+    setLecturerQuotaOverride(lecturerId, payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/admin/ai-quotas/lecturers/${encodeURIComponent(lecturerId)}`, {
+          method: 'PUT',
+          body: payload,
+          requestId,
+        })
+      );
+    },
+    resetLecturerQuotaOverride(lecturerId, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/admin/ai-quotas/lecturers/${encodeURIComponent(lecturerId)}`, {
+          method: 'DELETE',
+          requestId,
+        })
+      );
+    },
     getSettings() {
       return safeApiCall(() => rawApiRequest('/api/ai/settings'));
     },

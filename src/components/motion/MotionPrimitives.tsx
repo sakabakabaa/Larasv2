@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, type Transition } from 'motion/react';
 import { useMotionPreference } from '../../context/MotionContext';
 import {
@@ -470,50 +471,83 @@ export const CollapsiblePane: React.FC<{
 };
 
 /**
- * Origin-aware floating popover / action menu with crisp scale-lift entrance.
+ * Origin-aware floating popover / action menu with crisp scale-lift entrance & exit.
  */
-export const AnimatedPopover: React.FC<{
+export interface AnimatedPopoverProps {
   open: boolean;
   placement?: PopoverPlacement;
   role?: 'menu' | 'dialog' | 'listbox';
+  id?: string;
   ariaLabel?: string;
+  ariaMultiselectable?: boolean;
   className?: string;
   style?: React.CSSProperties;
+  panelRef?: React.Ref<HTMLDivElement>;
+  onMouseDown?: React.MouseEventHandler<HTMLDivElement>;
+  onClick?: React.MouseEventHandler<HTMLDivElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  onExitComplete?: () => void;
+  dataPenilaianPopover?: boolean;
+  dataCtlPopover?: boolean;
   children: React.ReactNode;
-}> = ({
+}
+
+export const AnimatedPopover: React.FC<AnimatedPopoverProps> = ({
   open,
   placement = 'bottom-right',
   role,
+  id,
   ariaLabel,
+  ariaMultiselectable,
   className = '',
   style,
+  panelRef,
+  onMouseDown,
+  onClick,
+  onKeyDown,
+  onExitComplete,
+  dataPenilaianPopover,
+  dataCtlPopover,
   children,
 }) => {
   const { reducedMotion } = useMotionPreference();
   const origin = getPopoverOrigin(placement, reducedMotion);
 
   return (
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={onExitComplete}>
       {open && (
         <motion.div
+          ref={panelRef}
+          id={id}
           role={role}
           aria-label={ariaLabel}
+          aria-multiselectable={ariaMultiselectable ? 'true' : undefined}
+          data-penilaian-popover={dataPenilaianPopover ? '' : undefined}
+          data-ctl-popover={dataCtlPopover ? 'true' : undefined}
+          onMouseDown={onMouseDown}
+          onClick={onClick}
+          onKeyDown={onKeyDown}
           initial={{
             opacity: 0,
             scale: origin.initialScale,
             y: origin.initialY,
           }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            transition: reducedMotion
+              ? { duration: 0.08 }
+              : { duration: 0.15, ease: CALM_EASE },
+          }}
           exit={{
             opacity: 0,
             scale: reducedMotion ? 1 : 0.97,
             y: reducedMotion ? 0 : Math.round(origin.initialY * 0.6),
-          }}
-          transition={
-            reducedMotion
+            transition: reducedMotion
               ? { duration: 0.08 }
-              : { duration: 0.15, ease: CALM_EASE }
-          }
+              : { duration: 0.11, ease: CALM_EASE },
+          }}
           style={{ transformOrigin: origin.transformOrigin, ...style }}
           className={className}
         >
@@ -522,6 +556,16 @@ export const AnimatedPopover: React.FC<{
       )}
     </AnimatePresence>
   );
+};
+
+/**
+ * Portaled origin-aware floating popover for fixed-coordinate menus and context popups.
+ * Keeps the portal mounted around AnimatePresence so exiting menus freeze their
+ * measured coordinates and animate smoothly out before unmounting.
+ */
+export const AnimatedPortalPopover: React.FC<AnimatedPopoverProps> = (props) => {
+  if (typeof document === 'undefined') return null;
+  return createPortal(<AnimatedPopover {...props} />, document.body);
 };
 
 /**

@@ -12,6 +12,7 @@ import type {
   ActivityElement,
   AnnotationSeverity,
   Assignment,
+  StudentElementMediaRef,
   Submission,
   TextAnnotation,
 } from '../../types/lms';
@@ -25,6 +26,7 @@ import { segmentTextWithAnnotations } from '../../shared/submissionRevisions';
 import { formatIsoTimestamp } from '../../utils/formatters';
 import { VisualBlocksRenderer } from '../VisualBlocksRenderer';
 import { MarkedAnswerScript } from './MarkedAnswerScript';
+import { StudentMediaPreview } from './StudentMediaPreview';
 import { useT } from '../../i18n';
 import { Select } from '../ui/controls';
 
@@ -367,6 +369,178 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
         );
       }
 
+      case 'multi_select': {
+        const chosenSet = new Set(
+          Array.isArray(answer)
+            ? answer.filter((v): v is number => typeof v === 'number')
+            : []
+        );
+        const correctSet = new Set(element.correctOptionIndices ?? []);
+        return (
+          <div className="space-y-1.5">
+            {(element.options ?? []).map((opt, idx) => {
+              const isChosen = chosenSet.has(idx);
+              const isCorrect = correctSet.has(idx);
+              const letter = String.fromCharCode(65 + idx);
+              return (
+                <div
+                  key={idx}
+                  className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                    isChosen && isCorrect
+                      ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/40 text-[var(--text-ink)] font-medium'
+                      : isChosen && !isCorrect
+                      ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/40 text-[var(--text-ink)] font-medium'
+                      : isCorrect
+                      ? 'bg-[var(--semantic-success-tint)]/50 border-[var(--semantic-success)]/30 text-[var(--text-ink-2)]'
+                      : 'bg-[var(--bg-surface-2)]/50 border-[var(--border-subtle)] text-[var(--text-ink-3)]'
+                  }`}
+                >
+                  <span className="min-w-0 break-words">
+                    <span className="font-mono font-semibold mr-2">{letter}.</span>
+                    {opt}
+                  </span>
+                  <span className="shrink-0 flex items-center gap-1 text-[11px]">
+                    {isChosen && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]">
+                        {t('gradingQueue.interactive.studentPick')}
+                      </span>
+                    )}
+                    {isCorrect && (
+                      <CheckCircle2
+                        className="w-3.5 h-3.5 text-[var(--semantic-success)]"
+                        aria-label={t('gradingQueue.interactive.correctKey')}
+                      />
+                    )}
+                    {isChosen && !isCorrect && (
+                      <XCircle
+                        className="w-3.5 h-3.5 text-[var(--semantic-danger)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        );
+      }
+
+      case 'categorize': {
+        const studentMap =
+          answer && typeof answer === 'object' && !Array.isArray(answer)
+            ? (answer as Record<string, string>)
+            : {};
+        const catLabels = new Map((element.categories ?? []).map((c) => [c.id, c.label]));
+        return (
+          <div className="space-y-1.5">
+            {(element.categorizeItems ?? []).map((item) => {
+              const givenId = studentMap[item.id] ?? '';
+              const givenLabel = catLabels.get(givenId) ?? '—';
+              const expectedLabel = item.categoryId
+                ? (catLabels.get(item.categoryId) ?? '—')
+                : '—';
+              const match = Boolean(givenId) && givenId === item.categoryId;
+              return (
+                <div
+                  key={item.id}
+                  className={`px-3 py-2 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    match
+                      ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/35'
+                      : 'bg-[var(--semantic-danger-tint)]/70 border-[var(--semantic-danger)]/35'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="font-semibold text-[var(--text-ink)]">{item.text}</span>
+                    <span className="text-[var(--text-ink-3)]">→</span>
+                    <span className="font-medium text-[var(--text-ink)]">{givenLabel}</span>
+                    {!match && (
+                      <span className="text-[11px] text-[var(--text-ink-2)]">
+                        ({t('gradingQueue.interactive.expected')}: {expectedLabel})
+                      </span>
+                    )}
+                  </div>
+                  {match ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" />
+                  ) : (
+                    <XCircle className="w-3.5 h-3.5 text-[var(--semantic-danger)] shrink-0" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      }
+
+      case 'hotspot': {
+        const click =
+          answer && typeof answer === 'object' && !Array.isArray(answer)
+            ? (answer as { xPct?: unknown; yPct?: unknown })
+            : null;
+        const hasCoord =
+          click && typeof click.xPct === 'number' && typeof click.yPct === 'number';
+        const targets = (element.hotspots ?? []).filter((h) => h.isTarget);
+        const hit =
+          hasCoord &&
+          targets.some((z) => {
+            const dx = (click.xPct as number) - z.xPct;
+            const dy = (click.yPct as number) - z.yPct;
+            const r = Math.max(2, z.radiusPct ?? 8);
+            return dx * dx + dy * dy <= r * r;
+          });
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-xs">
+            <div className="space-y-0.5">
+              <p className="font-mono-tabular font-semibold text-[var(--text-ink)]">
+                {hasCoord
+                  ? `(${Math.round(click.xPct as number)}%, ${Math.round(click.yPct as number)}%)`
+                  : t('gradingQueue.interactive.emptyAnswer')}
+              </p>
+              {targets.length > 0 && (
+                <p className="text-[11px] text-[var(--text-ink-3)]">
+                  {t('gradingQueue.interactive.expected')}:{' '}
+                  {targets.map((z) => `${z.label} (${z.xPct}%, ${z.yPct}%)`).join(', ')}
+                </p>
+              )}
+            </div>
+            {hasCoord &&
+              (hit ? (
+                <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />
+              ) : (
+                <XCircle className="w-4 h-4 text-[var(--semantic-danger)] shrink-0" />
+              ))}
+          </div>
+        );
+      }
+
+      case 'likert_poll': {
+        const statements = (element.scaleStatements ?? []).filter((s) => s.trim().length > 0);
+        const max = element.scaleMax ?? 5;
+        if (statements.length > 0 && Array.isArray(answer)) {
+          return (
+            <div className="space-y-1.5">
+              {statements.map((st, idx) => (
+                <div
+                  key={idx}
+                  className="px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-xs flex items-center justify-between gap-2"
+                >
+                  <span className="text-[var(--text-ink-2)]">{st}</span>
+                  <span className="font-mono-tabular font-semibold text-[var(--brand-text)] shrink-0">
+                    {typeof answer[idx] === 'number' ? `${answer[idx]}/${max}` : '—'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        }
+        return (
+          <p className="text-xs font-mono-tabular font-semibold text-[var(--brand-text)]">
+            {typeof answer === 'number'
+              ? `${answer} / ${max}`
+              : t('gradingQueue.interactive.emptyAnswer')}
+          </p>
+        );
+      }
+
       case 'read_confirm':
         return (
           <p className="text-xs font-medium text-[var(--text-ink-2)]">
@@ -510,6 +684,7 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
           </div>
           <VisualBlocksRenderer
             elements={elements}
+            courseId={assignment.courseId}
             answers={activeAnswers}
             readOnly
             showResults
@@ -590,7 +765,21 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
 
                   {/* Question Answer Body */}
                   <div className="p-4">
-                    {isOpenEnded ? (
+                    {element.type === 'file_upload' ? (
+                      answer &&
+                      typeof answer === 'object' &&
+                      !Array.isArray(answer) &&
+                      typeof (answer as StudentElementMediaRef).mediaId === 'string' ? (
+                        <StudentMediaPreview
+                          courseId={assignment.courseId}
+                          media={answer as StudentElementMediaRef}
+                        />
+                      ) : (
+                        <p className="text-xs italic text-[var(--text-ink-3)]">
+                          {t('gradingQueue.interactive.emptyAnswer')}
+                        </p>
+                      )
+                    ) : isOpenEnded ? (
                       <div className="space-y-3">
                         {openText ? (
                           isLatestRevision ? (

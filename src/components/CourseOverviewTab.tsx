@@ -828,7 +828,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
         {/* Sticky Class Switch & Filter Chips Toolbar */}
         {overviewModel.totalWeeks > 0 && (
-          <div className="sticky top-[calc(var(--impersonation-bar-h)+4rem)] z-20 -mx-1 px-1 py-2 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-[var(--border-subtle)]/70">
+          <div className="sticky top-[calc(var(--impersonation-bar-h)+var(--app-header-h))] z-20 -mx-1 px-1 py-2 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-[var(--border-subtle)]/70">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                 {/* Class Switch: segmented pills (<= 5 classes) or dropdown (> 5 classes); hidden for students & <= 1 class */}

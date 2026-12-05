@@ -1,6 +1,9 @@
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarCheck, ChevronDown, Search } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useMotionPreference } from '../../context/MotionContext';
+import { CALM_EASE } from '../motion';
 import type { AttendanceCellChange, AttendanceSession, AttendanceStatus } from '../../types/lms';
 import type { ClassSection } from '../../data/api/types';
 import {
@@ -192,7 +195,8 @@ interface FloatingPanelProps {
  */
 function FloatingPanel({ anchor, label, role, onClose, children }: FloatingPanelProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const { reducedMotion } = useMotionPreference();
+  const [pos, setPos] = useState<{ top: number; left: number; opensUpward: boolean } | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -202,10 +206,12 @@ function FloatingPanel({ anchor, label, role, onClose, children }: FloatingPanel
     const margin = 8;
     const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin));
     let top = anchor.bottom + gap;
+    let opensUpward = false;
     if (top + height > window.innerHeight - margin) {
       top = Math.max(margin, anchor.top - height - gap);
+      opensUpward = true;
     }
-    setPos({ top, left });
+    setPos({ top, left, opensUpward });
   }, [anchor]);
 
   useEffect(() => {
@@ -231,8 +237,10 @@ function FloatingPanel({ anchor, label, role, onClose, children }: FloatingPanel
     };
   }, [onClose]);
 
+  const initialY = reducedMotion ? 0 : pos?.opensUpward ? 5 : -5;
+
   return (
-    <div
+    <motion.div
       ref={ref}
       role={role}
       aria-label={label}
@@ -244,13 +252,40 @@ function FloatingPanel({ anchor, label, role, onClose, children }: FloatingPanel
           onClose(true);
         }
       }}
-      style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
-      className={`fixed z-50 min-w-56 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[0_14px_36px_-10px_rgba(20,24,31,0.18)] ${
-        pos ? 'att-popover-enter' : ''
-      }`}
+      initial={{
+        opacity: 0,
+        scale: reducedMotion ? 1 : 0.96,
+        y: initialY,
+      }}
+      animate={{
+        opacity: 1,
+        scale: 1,
+        y: 0,
+        transition: reducedMotion
+          ? { duration: 0.08 }
+          : { duration: 0.15, ease: CALM_EASE },
+      }}
+      exit={{
+        opacity: 0,
+        scale: reducedMotion ? 1 : 0.97,
+        y: reducedMotion ? 0 : Math.round(initialY * 0.6),
+        transition: reducedMotion
+          ? { duration: 0.08 }
+          : { duration: 0.11, ease: CALM_EASE },
+      }}
+      style={
+        pos
+          ? {
+              top: pos.top,
+              left: pos.left,
+              transformOrigin: pos.opensUpward ? 'bottom left' : 'top left',
+            }
+          : { top: 0, left: 0, visibility: 'hidden', transformOrigin: 'top left' }
+      }
+      className="fixed z-50 min-w-56 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[0_14px_36px_-10px_rgba(20,24,31,0.18)]"
     >
       {children}
-    </div>
+    </motion.div>
   );
 }
 
@@ -1062,56 +1097,64 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
         </div>
       )}
 
-      {panelCell
-        ? createPortal(
-            <FloatingPanel
-              anchor={panelCell.anchor}
-              role="dialog"
-              label={t('attendanceMatrix.popover.label')}
-              onClose={closePanel}
-            >
-              <CellPopover
-                selectionCount={rectCellCount(rect)}
-                currentStatus={focusedCell?.status ?? null}
-                initialNote={focusedCell?.note ?? ''}
-                onPick={applyFromPanel}
-                onClear={() => applyFromPanel({ status: null })}
-              />
-            </FloatingPanel>,
-            document.body
-          )
-        : null}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {panelCell && (
+              <FloatingPanel
+                key="attendance-cell-popover"
+                anchor={panelCell.anchor}
+                role="dialog"
+                label={t('attendanceMatrix.popover.label')}
+                onClose={closePanel}
+              >
+                <CellPopover
+                  selectionCount={rectCellCount(rect)}
+                  currentStatus={focusedCell?.status ?? null}
+                  initialNote={focusedCell?.note ?? ''}
+                  onPick={applyFromPanel}
+                  onClear={() => applyFromPanel({ status: null })}
+                />
+              </FloatingPanel>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
-      {panel?.kind === 'export'
-        ? createPortal(
-            <FloatingPanel
-              anchor={panel.anchor}
-              role="menu"
-              label={t('attendanceMatrix.export.menuLabel')}
-              onClose={closePanel}
-            >
-              <div className="p-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => exportMatrix('xlsx')}
-                  className="block w-full rounded-md px-3 py-2 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
-                >
-                  {t('attendanceMatrix.export.xlsx')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => exportMatrix('csv')}
-                  className="block w-full rounded-md px-3 py-2 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
-                >
-                  {t('attendanceMatrix.export.csv')}
-                </button>
-              </div>
-            </FloatingPanel>,
-            document.body
-          )
-        : null}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {panel?.kind === 'export' && (
+              <FloatingPanel
+                key="attendance-export-menu"
+                anchor={panel.anchor}
+                role="menu"
+                label={t('attendanceMatrix.export.menuLabel')}
+                onClose={closePanel}
+              >
+                <div className="p-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => exportMatrix('xlsx')}
+                    className="block w-full rounded-md px-3 py-2 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                  >
+                    {t('attendanceMatrix.export.xlsx')}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => exportMatrix('csv')}
+                    className="block w-full rounded-md px-3 py-2 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                  >
+                    {t('attendanceMatrix.export.csv')}
+                  </button>
+                </div>
+              </FloatingPanel>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       <PasteDialog
         open={dialog === 'paste'}
@@ -1137,33 +1180,37 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
         onCreate={createMeetings}
       />
 
-      {panelColumn
-        ? createPortal(
-            <FloatingPanel
-              anchor={panelColumn.anchor}
-              role="menu"
-              label={t('attendanceMatrix.columnMenu.label', {
-                date: columnMeta[panelColumn.col]?.dateLabel ?? '',
-              })}
-              onClose={closePanel}
-            >
-              <div className="p-1">
-                {COLUMN_ACTIONS.map((item) => (
-                  <button
-                    key={item.action}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => applyColumnAction(panelColumn.col, item.action)}
-                    className="block w-full rounded-md px-3 py-2 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
-                  >
-                    {t(item.labelKey)}
-                  </button>
-                ))}
-              </div>
-            </FloatingPanel>,
-            document.body
-          )
-        : null}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {panelColumn && (
+              <FloatingPanel
+                key={`attendance-col-menu-${panelColumn.col}`}
+                anchor={panelColumn.anchor}
+                role="menu"
+                label={t('attendanceMatrix.columnMenu.label', {
+                  date: columnMeta[panelColumn.col]?.dateLabel ?? '',
+                })}
+                onClose={closePanel}
+              >
+                <div className="p-1">
+                  {COLUMN_ACTIONS.map((item) => (
+                    <button
+                      key={item.action}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => applyColumnAction(panelColumn.col, item.action)}
+                      className="block w-full rounded-md px-3 py-2 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                    >
+                      {t(item.labelKey)}
+                    </button>
+                  ))}
+                </div>
+              </FloatingPanel>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };

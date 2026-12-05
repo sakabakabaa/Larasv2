@@ -7,6 +7,7 @@ import {
 import { computeRubricHash } from '../../../shared/gradingRules';
 import { ActivityElement, ActivityMeta, ActivityVersion } from '../../../types/lms';
 import { ApiError, BuilderApi } from '../types';
+import { decodeBase64ToBytes, storeMockBinary } from './binaryStore';
 import { MockStore } from './state';
 
 export function createMockBuilderApi(store: MockStore): BuilderApi {
@@ -249,6 +250,37 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
             bodyText: line,
             points: 0,
           })),
+        };
+      });
+    },
+    uploadActivityMedia(courseId, payload, requestId) {
+      return store.runMutation('builder.uploadActivityMedia', requestId, () => {
+        const bytes = decodeBase64ToBytes(payload.contentBase64);
+        if (!bytes || bytes.byteLength === 0) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'Uploaded file is empty.' });
+        }
+        if (bytes.byteLength > 15 * 1024 * 1024) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'File exceeds the 15 MB upload limit.' });
+        }
+        const hex = `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 14)}`.padEnd(20, '0').slice(0, 24);
+        const mediaId = `am_${hex}`;
+        const safeName = (payload.fileName || 'upload.bin').slice(0, 160);
+        const cleanMime = (payload.mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+        storeMockBinary(`activity-media:${mediaId}`, {
+          bytes,
+          mimeType: cleanMime,
+          fileName: safeName,
+        });
+        return {
+          media: {
+            mediaId,
+            courseId,
+            fileName: safeName,
+            mimeType: cleanMime,
+            sizeBytes: bytes.byteLength,
+            kind: payload.kind,
+            ...(typeof payload.durationSec === 'number' ? { durationSec: Math.round(payload.durationSec) } : {}),
+          },
         };
       });
     },

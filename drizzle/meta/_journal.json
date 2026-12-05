@@ -316,6 +316,13 @@
       "when": 1796125000000,
       "tag": "0044_academic_term_current_and_curriculum_semester",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796126000000,
+      "tag": "0045_ai_usage_quotas",
+      "breakpoints": true
     }
   ]
 }

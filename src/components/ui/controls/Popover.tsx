@@ -1,5 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { useMotionPreference } from '../../../context/MotionContext';
+import { getPopoverOrigin, type PopoverPlacement } from '../../../shared/motionHelpers';
+import { CALM_EASE } from '../../motion/MotionPrimitives';
 
 export interface PopoverProps {
   open: boolean;
@@ -35,13 +39,13 @@ export const Popover: React.FC<PopoverProps> = ({
   className = '',
   children,
 }) => {
+  const { reducedMotion } = useMotionPreference();
   const contentRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
   const [pos, setPos] = useState<PopoverPosition | null>(null);
 
   useLayoutEffect(() => {
     if (!open) {
-      setPos(null);
       return;
     }
     const trigger = triggerRef.current;
@@ -138,27 +142,63 @@ export const Popover: React.FC<PopoverProps> = ({
     };
   }, [open, onOpenChange, triggerRef]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
+
+  const placementKey: PopoverPlacement =
+    (pos?.placement ?? 'bottom') === 'top'
+      ? align === 'end'
+        ? 'top-right'
+        : 'top-left'
+      : align === 'end'
+        ? 'bottom-right'
+        : 'bottom-left';
+  const origin = getPopoverOrigin(placementKey, reducedMotion);
 
   return createPortal(
-    <div
-      ref={contentRef}
-      data-ctl-popover="true"
-      data-placement={pos?.placement ?? 'bottom'}
-      onMouseDown={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed',
-        top: pos ? pos.top : -9999,
-        left: pos ? pos.left : -9999,
-        minWidth: pos ? pos.minWidth : undefined,
-        maxHeight: pos ? pos.maxHeight : maxHeight,
-        zIndex: 'var(--ctl-z-popover)' as unknown as number,
-        visibility: pos ? 'visible' : 'hidden',
-      }}
-      className={`ctl-menu ${className}`.trim()}
-    >
-      {children}
-    </div>,
+    <AnimatePresence onExitComplete={() => setPos(null)}>
+      {open && (
+        <motion.div
+          ref={contentRef}
+          data-ctl-popover="true"
+          data-placement={pos?.placement ?? 'bottom'}
+          onMouseDown={(e) => e.stopPropagation()}
+          initial={{
+            opacity: 0,
+            scale: origin.initialScale,
+            y: origin.initialY,
+          }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            transition: reducedMotion
+              ? { duration: 0.08 }
+              : { duration: 0.15, ease: CALM_EASE },
+          }}
+          exit={{
+            opacity: 0,
+            scale: reducedMotion ? 1 : 0.97,
+            y: reducedMotion ? 0 : Math.round(origin.initialY * 0.6),
+            transition: reducedMotion
+              ? { duration: 0.08 }
+              : { duration: 0.11, ease: CALM_EASE },
+          }}
+          style={{
+            position: 'fixed',
+            top: pos ? pos.top : -9999,
+            left: pos ? pos.left : -9999,
+            minWidth: pos ? pos.minWidth : undefined,
+            maxHeight: pos ? pos.maxHeight : maxHeight,
+            zIndex: 'var(--ctl-z-popover)' as unknown as number,
+            visibility: pos ? 'visible' : 'hidden',
+            transformOrigin: origin.transformOrigin,
+          }}
+          className={`ctl-menu ${className}`.trim()}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 };

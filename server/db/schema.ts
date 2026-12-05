@@ -1257,6 +1257,7 @@ export const aiSettings = pgTable('ai_settings', {
   defaultProviderId: text('default_provider_id'),
   routing: jsonb('routing').notNull(),
   usage: jsonb('usage').notNull(),
+  quotaDefaults: jsonb('quota_defaults'),
   ...timestamps,
 });
 
@@ -1269,6 +1270,17 @@ export const aiUsageDaily = pgTable('ai_usage_daily', {
   estimatedTokens: integer('estimated_tokens').notNull().default(0),
   ...timestamps,
 }, (table) => [uniqueIndex('ai_usage_daily_lecturer_feature_day_uq').on(table.lecturerId, table.feature, table.day)]);
+
+export const aiLecturerQuotas = pgTable('ai_lecturer_quotas', {
+  lecturerId: text('lecturer_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  monthlyTokenLimit: integer('monthly_token_limit'),
+  monthlyGenerationLimit: integer('monthly_generation_limit'),
+  note: text('note'),
+  updatedBy: text('updated_by'),
+  ...timestamps,
+});
 
 // ==========================================
 // 9. ERROR & HEALTH LOG (P4.1)

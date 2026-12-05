@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, ListFilter } from 'lucide-react';
 import { useT } from '../../i18n';
+import { AnimatedPortalPopover } from '../motion';
 
 const MENU_WIDTH_PX = 224; // w-56
 
@@ -38,7 +39,6 @@ export function HeaderSortMenu({
 
   useLayoutEffect(() => {
     if (!open) {
-      setPos(null);
       return;
     }
     const btn = buttonRef.current;
@@ -96,19 +96,24 @@ export function HeaderSortMenu({
         {sortDir === 'desc' && <ArrowDown className="w-3 h-3" aria-hidden="true" />}
       </button>
 
-      {open && pos && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={label}
-          data-penilaian-popover
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{ position: 'fixed', top: pos.top, left: pos.left, maxHeight: pos.maxHeight }}
-          className="w-56 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs normal-case tracking-normal font-normal text-[var(--text-ink)]"
-        >
-          {children}
-        </div>
-      )}
+      <AnimatedPortalPopover
+        open={open && Boolean(pos)}
+        placement={align === 'left' ? 'bottom-left' : 'bottom-right'}
+        role="menu"
+        ariaLabel={label}
+        panelRef={menuRef}
+        dataPenilaianPopover
+        onMouseDown={(e) => e.stopPropagation()}
+        onExitComplete={() => setPos(null)}
+        style={
+          pos
+            ? { position: 'fixed', top: pos.top, left: pos.left, maxHeight: pos.maxHeight }
+            : undefined
+        }
+        className="w-56 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs normal-case tracking-normal font-normal text-[var(--text-ink)]"
+      >
+        {children}
+      </AnimatedPortalPopover>
     </div>
   );
 }

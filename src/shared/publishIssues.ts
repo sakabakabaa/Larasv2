@@ -34,6 +34,13 @@ const BUILDER_TEXT_FIELD_LIMITS: ReadonlyArray<readonly [string, number]> = [
   ['answerKeyText', 10000],
   ['gapTemplate', 20000],
   ['captions', 20000],
+  ['scaleMinLabel', 200],
+  ['scaleMaxLabel', 200],
+  ['codeLanguage', 60],
+  ['codeSnippet', 50000],
+  ['formulaLatex', 10000],
+  ['hotspotMode', 40],
+  ['stemMode', 40],
 ];
 
 export function isSafeBuilderUrl(raw: string): boolean {
@@ -77,7 +84,7 @@ export function validateBuilderText(elements: unknown): string | null {
         return `${urlField} must be a valid http(s) or app-relative URL.`;
       }
     }
-    for (const arrField of ['options', 'sortItems', 'gapAnswers'] as const) {
+    for (const arrField of ['options', 'sortItems', 'gapAnswers', 'scaleStatements', 'acceptedMediaKinds'] as const) {
       const arr = el[arrField];
       if (arr !== undefined) {
         if (!Array.isArray(arr)) return `${arrField} must be an array.`;
@@ -86,6 +93,74 @@ export function validateBuilderText(elements: unknown): string | null {
           if (typeof item !== 'string') return `${arrField} items must be text.`;
           if (item.length > 2000) return `${arrField} item is too long.`;
         }
+      }
+    }
+    if (el.correctOptionIndices !== undefined) {
+      if (!Array.isArray(el.correctOptionIndices)) return 'correctOptionIndices must be an array.';
+      if (el.correctOptionIndices.length > 100) return 'correctOptionIndices has too many items.';
+      for (const idx of el.correctOptionIndices) {
+        if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) {
+          return 'correctOptionIndices items must be non-negative integers.';
+        }
+      }
+    }
+    if (el.flashcards !== undefined) {
+      if (!Array.isArray(el.flashcards)) return 'flashcards must be an array.';
+      if (el.flashcards.length > 100) return 'flashcards has too many items.';
+      for (const card of el.flashcards) {
+        if (!card || typeof card !== 'object' || Array.isArray(card)) return 'flashcards items must be objects.';
+        const c = card as Record<string, unknown>;
+        if (c.id !== undefined && (typeof c.id !== 'string' || c.id.length > 200)) return 'flashcards.id is invalid.';
+        if (c.front !== undefined && (typeof c.front !== 'string' || c.front.length > 2000)) return 'flashcards.front is invalid.';
+        if (c.back !== undefined && (typeof c.back !== 'string' || c.back.length > 5000)) return 'flashcards.back is invalid.';
+        if (c.hint !== undefined && (typeof c.hint !== 'string' || c.hint.length > 1000)) return 'flashcards.hint is invalid.';
+      }
+    }
+    if (el.accordionItems !== undefined) {
+      if (!Array.isArray(el.accordionItems)) return 'accordionItems must be an array.';
+      if (el.accordionItems.length > 50) return 'accordionItems has too many items.';
+      for (const item of el.accordionItems) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return 'accordionItems items must be objects.';
+        const a = item as Record<string, unknown>;
+        if (a.id !== undefined && (typeof a.id !== 'string' || a.id.length > 200)) return 'accordionItems.id is invalid.';
+        if (a.heading !== undefined && (typeof a.heading !== 'string' || a.heading.length > 500)) return 'accordionItems.heading is invalid.';
+        if (a.body !== undefined && (typeof a.body !== 'string' || a.body.length > 15000)) return 'accordionItems.body is invalid.';
+      }
+    }
+    if (el.categories !== undefined) {
+      if (!Array.isArray(el.categories)) return 'categories must be an array.';
+      if (el.categories.length > 20) return 'categories has too many items.';
+      for (const cat of el.categories) {
+        if (!cat || typeof cat !== 'object' || Array.isArray(cat)) return 'categories items must be objects.';
+        const c = cat as Record<string, unknown>;
+        if (c.id !== undefined && (typeof c.id !== 'string' || c.id.length > 200)) return 'categories.id is invalid.';
+        if (c.label !== undefined && (typeof c.label !== 'string' || c.label.length > 300)) return 'categories.label is invalid.';
+      }
+    }
+    if (el.categorizeItems !== undefined) {
+      if (!Array.isArray(el.categorizeItems)) return 'categorizeItems must be an array.';
+      if (el.categorizeItems.length > 100) return 'categorizeItems has too many items.';
+      for (const item of el.categorizeItems) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return 'categorizeItems items must be objects.';
+        const it = item as Record<string, unknown>;
+        if (it.id !== undefined && (typeof it.id !== 'string' || it.id.length > 200)) return 'categorizeItems.id is invalid.';
+        if (it.text !== undefined && (typeof it.text !== 'string' || it.text.length > 1000)) return 'categorizeItems.text is invalid.';
+        if (it.categoryId !== undefined && (typeof it.categoryId !== 'string' || it.categoryId.length > 200)) return 'categorizeItems.categoryId is invalid.';
+      }
+    }
+    if (el.hotspots !== undefined) {
+      if (!Array.isArray(el.hotspots)) return 'hotspots must be an array.';
+      if (el.hotspots.length > 50) return 'hotspots has too many items.';
+      for (const zone of el.hotspots) {
+        if (!zone || typeof zone !== 'object' || Array.isArray(zone)) return 'hotspots items must be objects.';
+        const z = zone as Record<string, unknown>;
+        if (z.id !== undefined && (typeof z.id !== 'string' || z.id.length > 200)) return 'hotspots.id is invalid.';
+        if (typeof z.xPct !== 'number' || !Number.isFinite(z.xPct) || z.xPct < 0 || z.xPct > 100) return 'hotspots.xPct must be 0..100.';
+        if (typeof z.yPct !== 'number' || !Number.isFinite(z.yPct) || z.yPct < 0 || z.yPct > 100) return 'hotspots.yPct must be 0..100.';
+        if (z.radiusPct !== undefined && (typeof z.radiusPct !== 'number' || !Number.isFinite(z.radiusPct) || z.radiusPct < 1 || z.radiusPct > 50)) return 'hotspots.radiusPct is invalid.';
+        if (z.label !== undefined && (typeof z.label !== 'string' || z.label.length > 300)) return 'hotspots.label is invalid.';
+        if (z.detail !== undefined && (typeof z.detail !== 'string' || z.detail.length > 4000)) return 'hotspots.detail is invalid.';
+        if (z.isTarget !== undefined && typeof z.isTarget !== 'boolean') return 'hotspots.isTarget must be boolean.';
       }
     }
     if (el.pairs !== undefined) {
@@ -112,8 +187,14 @@ export function validateBuilderText(elements: unknown): string | null {
         if (typeof s.detail === 'string' && s.detail.length > 10000) return 'explainerSteps.detail is too long.';
       }
     }
-    if (el.showGerman !== undefined && typeof el.showGerman !== 'boolean') return 'showGerman must be a boolean.';
-    if (el.showIndonesianSubtitle !== undefined && typeof el.showIndonesianSubtitle !== 'boolean') return 'showIndonesianSubtitle must be a boolean.';
+    for (const boolField of ['showGerman', 'showIndonesianSubtitle', 'accordionAllowMultiple', 'partialCredit', 'allowStudentResponse'] as const) {
+      if (el[boolField] !== undefined && typeof el[boolField] !== 'boolean') return `${boolField} must be a boolean.`;
+    }
+    for (const numField of ['scaleMin', 'scaleMax', 'maxUploadMb'] as const) {
+      if (el[numField] !== undefined && (typeof el[numField] !== 'number' || !Number.isFinite(el[numField]))) {
+        return `${numField} must be a number.`;
+      }
+    }
   }
   return null;
 }
@@ -142,6 +223,35 @@ export function checkPublishIssues(elements: BuilderElementLike[], activities?: 
       add('mediaUrlInvalid', 'Media URL must be a valid http(s) or app-relative URL.');
     }
     if (el.type === 'mcq' && (!Array.isArray(el.options) || !el.options.length || !Number.isInteger(el.correctOptionIndex))) add('mcqAnswerMissing', 'Multiple choice block needs a correct answer.');
+    if (el.type === 'multi_select') {
+      const opts = Array.isArray(el.options) ? el.options : [];
+      const correct = Array.isArray(el.correctOptionIndices) ? el.correctOptionIndices : [];
+      if (opts.length < 2 || correct.length === 0) add('multiSelectAnswerMissing', 'Multi-select block needs at least two options and one correct answer.');
+    }
+    if (el.type === 'categorize') {
+      const cats = Array.isArray(el.categories) ? el.categories : [];
+      const items = Array.isArray(el.categorizeItems) ? el.categorizeItems : [];
+      if (cats.length < 2 || items.length < 2) add('categorizeInvalid', 'Categorize block needs at least two categories and two items.');
+    }
+    if (el.type === 'flashcards') {
+      const cards = Array.isArray(el.flashcards) ? el.flashcards : [];
+      if (cards.length === 0) add('flashcardsEmpty', 'Flashcards block needs at least one card.');
+    }
+    if (el.type === 'accordion') {
+      const items = Array.isArray(el.accordionItems) ? el.accordionItems : [];
+      if (items.length === 0) add('accordionEmpty', 'Accordion block needs at least one section.');
+    }
+    if (el.type === 'hotspot') {
+      if (!el.mediaUrl) add('hotspotImageMissing', 'Image hotspot block needs an image.');
+      const zones = Array.isArray(el.hotspots) ? el.hotspots : [];
+      if (zones.length === 0) add('hotspotZonesMissing', 'Image hotspot block needs at least one pin or target zone.');
+    }
+    if (el.type === 'code_math') {
+      const hasSnippet = String(el.codeSnippet ?? '').trim().length > 0;
+      const hasFormula = String(el.formulaLatex ?? '').trim().length > 0;
+      const hasInstruction = String(el.instruction ?? '').trim().length > 0;
+      if (!hasSnippet && !hasFormula && !hasInstruction) add('codeMathEmpty', 'Code or math block needs content.');
+    }
     if (el.type === 'video' && !String(el.captions ?? '').trim()) warnings.push({ elementId, title, issue: 'Add captions for this video.', code: 'videoCaptionsSuggested' });
   }
   if (Array.isArray(activities) && activities.length > 0) {

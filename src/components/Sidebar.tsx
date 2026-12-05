@@ -196,7 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <div className="flex flex-1 h-full flex-col bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none">
       {/* 1. LARAS Brand Header + Collapse / Expand Control */}
       <div
-        className={`h-16 flex items-center px-3 shrink-0 overflow-hidden border-b border-[var(--border-subtle)]/70 ${
+        className={`h-[var(--app-header-h)] flex items-center px-3 shrink-0 overflow-hidden border-b border-[var(--border-subtle)]/70 ${
           collapsed ? 'justify-center' : 'justify-between'
         }`}
       >
@@ -207,7 +207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={t('nav.sidebar.openShortcut')}
             aria-label={t('nav.sidebar.open')}
             aria-expanded={false}
-            className="group/expand inline-flex items-center justify-center w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] transition-colors"
+            className="group/expand inline-flex items-center justify-center w-9 h-9 rounded-lg hover:bg-[var(--bg-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] transition-colors"
           >
             <span className="inline-flex items-center justify-center group-hover/expand:hidden group-focus-visible/expand:hidden [@media(hover:none)]:hidden">
               <LarasLogo variant="icon" size="sm" />
@@ -219,7 +219,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => handleNavClick(() => navigate({ view: 'beranda' }))}
-              className="flex items-center px-1 py-1 rounded-xl whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+              className="flex items-center px-1 py-0.5 rounded-lg whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
               aria-label={t('nav.sidebar.brandHome')}
             >
               <LarasLogo variant="full" size="sm" showTagline={true} />

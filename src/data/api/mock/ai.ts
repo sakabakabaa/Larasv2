@@ -1,8 +1,24 @@
 import { AgentTask } from '../../../types/lms';
 import { canStudentSeeFile } from '../../../shared/fileVisibility';
+import {
+  DEFAULT_AI_QUOTA_POLICY,
+  combineQuotaStatuses,
+  computeQuotaStatus,
+  getMonthBounds,
+  getRangeBounds,
+  normalizeQuotaDefaults,
+  type AiQuotaDefaults,
+  type AiUsageRange,
+} from '../../../shared/aiUsageQuotas';
 import { AiApi, ApiError } from '../types';
 import { getMockStudentSectionId } from './files';
 import { MockStore } from './state';
+
+let mockQuotaDefaults: AiQuotaDefaults = { ...DEFAULT_AI_QUOTA_POLICY };
+const mockLecturerOverrides = new Map<
+  string,
+  { monthlyTokenLimit: number | null; monthlyGenerationLimit: number | null; note: string | null }
+>();
 
 export function createMockAiApi(store: MockStore): AiApi {
   return {
@@ -42,6 +58,154 @@ export function createMockAiApi(store: MockStore): AiApi {
             practiceAndQuiz: resolveFeature('practiceAndQuiz'),
           },
         };
+      });
+    },
+    getLecturerUsage() {
+      return store.runQuery(() => {
+        store.assertDosen();
+        const month = getMonthBounds();
+        const uid = store.currentUser?.id ?? 'lecturer-1';
+        const override = mockLecturerOverrides.get(uid);
+        const tokenLimit = override?.monthlyTokenLimit ?? mockQuotaDefaults.monthlyTokenLimit;
+        const generationLimit =
+          override?.monthlyGenerationLimit ?? mockQuotaDefaults.monthlyGenerationLimit;
+        const tokensUsed = 48_200;
+        const generationsUsed = 14;
+        const tEval = computeQuotaStatus(tokensUsed, tokenLimit, mockQuotaDefaults.warningThresholdPct);
+        const gEval = computeQuotaStatus(
+          generationsUsed,
+          generationLimit,
+          mockQuotaDefaults.warningThresholdPct
+        );
+        return {
+          monthKey: month.monthKey,
+          resetsAt: month.resetsAt,
+          tokensUsed,
+          tokenLimit,
+          tokenPct: tEval.pct,
+          generationsUsed,
+          generationLimit,
+          generationPct: gEval.pct,
+          requestsThisMonth: 38,
+          warningThresholdPct: mockQuotaDefaults.warningThresholdPct,
+          tokenStatus: tEval.status,
+          generationStatus: gEval.status,
+          status: combineQuotaStatuses(tEval.status, gEval.status),
+          hasCustomOverride: Boolean(override),
+          overrideNote: override?.note ?? null,
+          byFeature: [
+            { feature: 'lecturerAssistant', tokens: 32_400, requests: 24, sharePct: 67 },
+            { feature: 'gradingDraft', tokens: 10_200, requests: 9, sharePct: 21 },
+            { feature: 'rpsAndActivity', tokens: 5_600, requests: 5, sharePct: 12 },
+          ],
+        };
+      });
+    },
+    getAdminUsage(range: AiUsageRange = 'month') {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        const month = getMonthBounds();
+        const bounds = getRangeBounds(range);
+        const dailySeries = bounds.days.map((day, idx) => ({
+          day,
+          tokens: 6_500 + ((idx * 3_100) % 14_000),
+          requests: 6 + (idx % 9),
+          generations: 1 + (idx % 4),
+        }));
+        const totalTokens = dailySeries.reduce((s, d) => s + d.tokens, 0);
+        const totalRequests = dailySeries.reduce((s, d) => s + d.requests, 0);
+        const totalGenerations = dailySeries.reduce((s, d) => s + d.generations, 0);
+        const override = mockLecturerOverrides.get('u-dosen-1');
+        const tokenLimit = override?.monthlyTokenLimit ?? mockQuotaDefaults.monthlyTokenLimit;
+        const generationLimit =
+          override?.monthlyGenerationLimit ?? mockQuotaDefaults.monthlyGenerationLimit;
+        const tEval = computeQuotaStatus(48_200, tokenLimit, mockQuotaDefaults.warningThresholdPct);
+        const gEval = computeQuotaStatus(14, generationLimit, mockQuotaDefaults.warningThresholdPct);
+        const status = combineQuotaStatuses(tEval.status, gEval.status);
+        return {
+          range,
+          startDay: bounds.startDay,
+          endDay: bounds.endDay,
+          monthKey: month.monthKey,
+          resetsAt: month.resetsAt,
+          geminiConfigured: true,
+          activeProviderCount: store.aiProviders.filter((p) => p.active !== false).length,
+          totals: {
+            tokens: totalTokens,
+            requests: totalRequests,
+            generations: totalGenerations,
+            activeLecturers: 1,
+            nearLimitLecturers: status === 'approaching' ? 1 : 0,
+            overLimitLecturers: status === 'exceeded' ? 1 : 0,
+            prevTokens: Math.round(totalTokens * 0.88),
+            prevRequests: Math.round(totalRequests * 0.9),
+            tokenDeltaPct: 14,
+          },
+          dailySeries,
+          byFeature: [
+            { feature: 'lecturerAssistant', tokens: Math.round(totalTokens * 0.62), requests: Math.round(totalRequests * 0.58), sharePct: 62 },
+            { feature: 'gradingDraft', tokens: Math.round(totalTokens * 0.24), requests: Math.round(totalRequests * 0.22), sharePct: 24 },
+            { feature: 'rpsAndActivity', tokens: Math.round(totalTokens * 0.14), requests: Math.round(totalRequests * 0.2), sharePct: 14 },
+          ],
+          quotaDefaults: { ...mockQuotaDefaults },
+          lecturers: [
+            {
+              lecturerId: 'u-dosen-1',
+              name: 'Dr. Larasati',
+              email: 'larasati@university.edu',
+              initials: 'DL',
+              rangeTokens: totalTokens,
+              rangeRequests: totalRequests,
+              rangeGenerations: totalGenerations,
+              monthlyTokens: 48_200,
+              tokenLimit,
+              tokenPct: tEval.pct,
+              monthlyGenerations: 14,
+              generationLimit,
+              generationPct: gEval.pct,
+              status,
+              hasCustomOverride: Boolean(override),
+              overrideTokenLimit: override?.monthlyTokenLimit ?? null,
+              overrideGenerationLimit: override?.monthlyGenerationLimit ?? null,
+              overrideNote: override?.note ?? null,
+              topFeature: 'lecturerAssistant',
+              lastActiveDay: bounds.endDay,
+            },
+          ],
+        };
+      });
+    },
+    updateQuotaDefaults(payload, requestId) {
+      return store.runMutation('ai.updateQuotaDefaults', requestId, () => {
+        store.assertAdmin();
+        mockQuotaDefaults = normalizeQuotaDefaults(payload);
+        return { quotaDefaults: { ...mockQuotaDefaults } };
+      });
+    },
+    setLecturerQuotaOverride(lecturerId, payload, requestId) {
+      return store.runMutation('ai.setLecturerQuotaOverride', requestId, () => {
+        store.assertAdmin();
+        const next = {
+          monthlyTokenLimit: payload.monthlyTokenLimit,
+          monthlyGenerationLimit: payload.monthlyGenerationLimit,
+          note: payload.note ?? null,
+        };
+        mockLecturerOverrides.set(lecturerId, next);
+        return {
+          override: {
+            lecturerId,
+            ...next,
+            updatedBy: store.currentUser?.id ?? 'admin',
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+    resetLecturerQuotaOverride(lecturerId, requestId) {
+      return store.runMutation('ai.resetLecturerQuotaOverride', requestId, () => {
+        store.assertAdmin();
+        mockLecturerOverrides.delete(lecturerId);
+        return { ok: true };
       });
     },
     getSettings() {
@@ -175,12 +339,27 @@ export function createMockAiApi(store: MockStore): AiApi {
       return store.runMutation('ai.executeLecturerAction', requestId, () => {
         store.assertDosen();
         const raw = (payload.payload ?? {}) as Record<string, unknown>;
-        const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : 'AI Created Item';
+        const title =
+          typeof raw.title === 'string' && raw.title.trim()
+            ? raw.title.trim()
+            : typeof raw.targetTitle === 'string' && raw.targetTitle.trim()
+              ? raw.targetTitle.trim()
+              : 'AI Created Item';
+        const targetType =
+          raw.targetType === 'lesson' || raw.targetType === 'assignment' || raw.targetType === 'live_class'
+            ? raw.targetType
+            : undefined;
         const entityKind =
-          payload.actionType === 'create_assignment'
+          payload.actionType === 'create_lesson'
+            ? 'lesson'
+            : payload.actionType === 'create_assignment'
             ? 'assignment'
             : payload.actionType === 'create_live_session'
             ? 'live_session'
+            : payload.actionType === 'update_visual_blocks'
+            ? targetType === 'live_class'
+              ? 'live_session'
+              : targetType ?? 'lesson'
             : payload.actionType === 'create_announcement'
             ? 'announcement'
             : payload.actionType === 'create_exam'
@@ -188,14 +367,33 @@ export function createMockAiApi(store: MockStore): AiApi {
             : payload.actionType === 'update_rps_week'
             ? 'rps'
             : 'attendance';
+        const createdId =
+          payload.actionType === 'update_visual_blocks' && typeof raw.targetId === 'string' && raw.targetId
+            ? raw.targetId
+            : `mock-${entityKind}-${Date.now().toString(36)}`;
+        const builderTargetType =
+          entityKind === 'lesson'
+            ? 'lesson'
+            : entityKind === 'assignment'
+            ? 'assignment'
+            : entityKind === 'live_session'
+            ? 'live_class'
+            : undefined;
         return {
           ok: true as const,
           actionType: payload.actionType,
           courseId: payload.courseId,
-          createdId: `mock-${entityKind}-${Date.now().toString(36)}`,
+          createdId,
           title,
           entityKind,
-          draft: entityKind === 'assignment' || entityKind === 'live_session',
+          draft:
+            payload.actionType === 'create_lesson' ||
+            payload.actionType === 'create_assignment' ||
+            payload.actionType === 'create_live_session',
+          ...(Array.isArray(raw.elements) ? { elementCount: raw.elements.length } : {}),
+          ...(builderTargetType
+            ? { builderTarget: { targetType: builderTargetType, targetId: createdId } }
+            : {}),
         };
       });
     },

@@ -1,3 +1,4 @@
+import * as aiSettingsRepo from '../repositories/aiSettingsRepo.ts';
 import * as assignmentsRepo from '../repositories/assignmentsRepo.ts';
 import * as auditRepo from '../repositories/auditRepo.ts';
 import * as coursesRepo from '../repositories/coursesRepo.ts';
@@ -7,14 +8,27 @@ import * as filesRepo from '../repositories/filesRepo.ts';
 import * as liveSessionsRepo from '../repositories/liveSessionsRepo.ts';
 import * as submissionsRepo from '../repositories/submissionsRepo.ts';
 import { runAgenticChatWithAI, type AgentChatMessage, type AgentToolDeclaration } from '../aiService.ts';
-import { createDefaultElement } from '../../src/data/builderCatalog.ts';
+import { createDefaultElement, makeElementId } from '../../src/data/builderCatalog.ts';
 import { buildDocFromGroups } from '../../src/shared/activityBuilder.ts';
+import {
+  normalizeActivitiesMeta,
+  normalizeElementActivityIds,
+  validateActivities,
+} from '../../src/shared/activities.ts';
+import {
+  ALL_VISUAL_ELEMENT_TYPES,
+  normalizeAiVisualElements,
+  summarizeElementForAgent,
+} from '../../src/shared/aiVisualBuilder.ts';
+import { validateBuilderText } from '../../src/shared/publishIssues.ts';
 import type {
   ActivityElement,
+  ActivityMeta,
   AssignmentCategory,
   AttendanceCellChange,
   AttendanceStatus,
   CourseSection,
+  LessonType,
 } from '../../src/types/lms.ts';
 import type {
   AttendanceChangePreviewRow,
@@ -22,6 +36,7 @@ import type {
   CreateAssignmentActionPayload,
   CreateAttendanceSessionActionPayload,
   CreateExamActionPayload,
+  CreateLessonActionPayload,
   CreateLiveSessionActionPayload,
   ExecutedLecturerActionResult,
   LecturerActionPayload,
@@ -33,6 +48,9 @@ import type {
   LiveStarterElementInput,
   UpdateAttendanceCellsActionPayload,
   UpdateRpsWeekActionPayload,
+  UpdateVisualBlocksActionPayload,
+  VisualBlocksEditMode,
+  VisualBuilderTargetType,
 } from '../../src/shared/lecturerAssistant.ts';
 
 const VALID_ASSIGNMENT_CATEGORIES = new Set<AssignmentCategory>([
@@ -42,6 +60,13 @@ const VALID_ASSIGNMENT_CATEGORIES = new Set<AssignmentCategory>([
   'Final',
   'Labs',
   'Essays',
+]);
+
+const VALID_LESSON_TYPES = new Set<LessonType>(['reading', 'slides', 'video', 'lab']);
+const VALID_VISUAL_TARGET_TYPES = new Set<VisualBuilderTargetType>([
+  'lesson',
+  'assignment',
+  'live_class',
 ]);
 
 function defaultDatePlusDays(days: number): string {
@@ -59,6 +84,41 @@ function normalizeIsoDate(raw: unknown, fallbackDays: number): string {
 function normalizeString(raw: unknown, fallback = '', maxLen = 4000): string {
   if (typeof raw !== 'string') return fallback;
   return raw.trim().slice(0, maxLen);
+}
+
+function normalizeLessonPayload(raw: Record<string, unknown>): CreateLessonActionPayload {
+  const title = normalizeString(raw.title, 'Materi Baru', 200);
+  const topic = normalizeString(raw.topic, title, 200);
+  const rawWeek = Number(raw.week);
+  const week = Number.isInteger(rawWeek) ? Math.max(1, Math.min(24, rawWeek)) : 1;
+  const rawType = normalizeString(raw.type, 'reading', 20) as LessonType;
+  const type: LessonType = VALID_LESSON_TYPES.has(rawType) ? rawType : 'reading';
+  const duration = normalizeString(raw.duration, '20 min', 60) || '20 min';
+  const summary = normalizeString(raw.summary, '', 600);
+  const normalized = normalizeAiVisualElements(raw.elements, raw.activities);
+  const elements =
+    normalized.elements.length > 0
+      ? normalized.elements
+      : [
+          {
+            ...createDefaultElement('text', 'full'),
+            title,
+            instruction: summary || 'Pelajari konsep utama pada materi ini.',
+            bodyText: summary || title,
+            points: 0,
+          },
+        ];
+
+  return {
+    title,
+    topic,
+    week,
+    type,
+    duration,
+    summary: summary || elements[0]?.instruction || title,
+    elements,
+    ...(normalized.activities ? { activities: normalized.activities } : {}),
+  };
 }
 
 function normalizeAssignmentPayload(raw: Record<string, unknown>): CreateAssignmentActionPayload {
@@ -98,16 +158,27 @@ function normalizeAssignmentPayload(raw: Record<string, unknown>): CreateAssignm
         .slice(0, 10)
     : [];
 
+  const normalizedVisual = normalizeAiVisualElements(raw.elements, raw.activities);
+  const elementPointSum = normalizedVisual.elements.reduce((sum, el) => sum + (el.points ?? 0), 0);
+  const computedPoints =
+    criteria.length > 0
+      ? criteria.reduce((sum, c) => sum + c.maxPoints, 0)
+      : elementPointSum > 0 && raw.points === undefined
+        ? elementPointSum
+        : points;
+
   return {
     title,
     category,
     dueDate,
     dueTime,
-    points: criteria.length > 0 ? criteria.reduce((sum, c) => sum + c.maxPoints, 0) : points,
+    points: computedPoints,
     brief,
     instructions,
     criteria,
     published: false,
+    ...(normalizedVisual.elements.length > 0 ? { elements: normalizedVisual.elements } : {}),
+    ...(normalizedVisual.activities ? { activities: normalizedVisual.activities } : {}),
   };
 }
 
@@ -165,6 +236,10 @@ function normalizeLiveSessionPayload(raw: Record<string, unknown>): CreateLiveSe
   const rpsWeek =
     rawWeek !== null && Number.isInteger(rawWeek) && rawWeek >= 1 && rawWeek <= 24 ? rawWeek : null;
   const starterElements = normalizeStarterElements(raw.starterElements);
+  const normalizedVisual = normalizeAiVisualElements(
+    Array.isArray(raw.elements) && raw.elements.length > 0 ? raw.elements : raw.starterElements,
+    raw.activities
+  );
 
   return {
     title,
@@ -173,6 +248,8 @@ function normalizeLiveSessionPayload(raw: Record<string, unknown>): CreateLiveSe
     durationMinutes,
     rpsWeek,
     ...(starterElements.length > 0 ? { starterElements } : {}),
+    ...(normalizedVisual.elements.length > 0 ? { elements: normalizedVisual.elements } : {}),
+    ...(normalizedVisual.activities ? { activities: normalizedVisual.activities } : {}),
   };
 }
 
@@ -201,6 +278,184 @@ function normalizeAttendancePayload(raw: Record<string, unknown>): CreateAttenda
   };
 }
 
+const VISUAL_ELEMENT_ITEM_SCHEMA = {
+  type: 'object',
+  description:
+    'A Visual Builder block. Pick from all 23 types and populate only the fields relevant to that type.',
+  properties: {
+    type: {
+      type: 'string',
+      enum: [...ALL_VISUAL_ELEMENT_TYPES],
+      description: 'Visual Builder element type.',
+    },
+    title: { type: 'string', description: 'Concise block heading.' },
+    instruction: { type: 'string', description: 'Short guidance or question prompt for students.' },
+    layoutWidth: {
+      type: 'string',
+      enum: ['full', 'half'],
+      description: 'Use "half" on two consecutive blocks to place them side-by-side.',
+    },
+    partTitle: {
+      type: 'string',
+      description: 'Optional activity part/section name to group blocks into multi-part tabs.',
+    },
+    points: { type: 'integer', description: 'Points (0 for content/study blocks; >0 for graded items).' },
+    plannedMinutes: { type: 'integer', description: 'Estimated student minutes for this block.' },
+    explanation: { type: 'string', description: 'Feedback/explanation shown after quiz check.' },
+    bodyText: { type: 'string', description: 'Body content for "text" blocks.' },
+    passageText: { type: 'string', description: 'Primary source excerpt for "passage" blocks.' },
+    linkLabel: { type: 'string', description: 'Button label for "link_file" blocks.' },
+    linkUrl: { type: 'string', description: 'Safe https:// URL for "link_file" blocks.' },
+    mediaName: { type: 'string', description: 'Suggested diagram/clip filename for image/video/audio.' },
+    altText: { type: 'string', description: 'Accessible description for image/hotspot.' },
+    stemMode: { type: 'string', enum: ['code', 'math'], description: 'Mode for "code_math".' },
+    codeLanguage: { type: 'string', description: 'Language e.g. python, sql, typescript for "code_math".' },
+    codeSnippet: { type: 'string', description: 'Code snippet for "code_math" (stemMode: code).' },
+    formulaLatex: { type: 'string', description: 'LaTeX formula for "code_math" (stemMode: math).' },
+    allowStudentResponse: {
+      type: 'boolean',
+      description: 'Whether students can enter a response under a "code_math" block.',
+    },
+    explainerSteps: {
+      type: 'array',
+      description: 'Steps for "explainer" blocks.',
+      items: {
+        type: 'object',
+        properties: { heading: { type: 'string' }, detail: { type: 'string' } },
+        required: ['heading', 'detail'],
+      },
+    },
+    flashcards: {
+      type: 'array',
+      description: 'Cards for "flashcards" blocks.',
+      items: {
+        type: 'object',
+        properties: {
+          front: { type: 'string' },
+          back: { type: 'string' },
+          hint: { type: 'string' },
+        },
+        required: ['front', 'back'],
+      },
+    },
+    accordionItems: {
+      type: 'array',
+      description: 'Expandable items for "accordion" blocks.',
+      items: {
+        type: 'object',
+        properties: { heading: { type: 'string' }, body: { type: 'string' } },
+        required: ['heading', 'body'],
+      },
+    },
+    accordionAllowMultiple: { type: 'boolean', description: 'Allow opening multiple accordion sections.' },
+    hotspotMode: { type: 'string', enum: ['explore', 'quiz'], description: 'Mode for "hotspot".' },
+    hotspots: {
+      type: 'array',
+      description: 'Annotated pins for "hotspot" blocks (coordinates 5..95).',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          detail: { type: 'string' },
+          xPct: { type: 'number' },
+          yPct: { type: 'number' },
+          isTarget: { type: 'boolean' },
+        },
+        required: ['label', 'xPct', 'yPct'],
+      },
+    },
+    options: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Choices for "mcq" or "multi_select".',
+    },
+    correctOptionIndex: { type: 'integer', description: '0-based correct choice index for "mcq".' },
+    correctOptionIndices: {
+      type: 'array',
+      items: { type: 'integer' },
+      description: '0-based correct choice indices for "multi_select".',
+    },
+    partialCredit: { type: 'boolean', description: 'Enable partial credit for "multi_select".' },
+    gapTemplate: {
+      type: 'string',
+      description: 'Sentence containing ___ placeholders for "gap_fill".',
+    },
+    gapAnswers: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Ordered answers matching each ___ blank in "gap_fill".',
+    },
+    sortItems: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Items in the CORRECT order for "sort_list".',
+    },
+    pairs: {
+      type: 'array',
+      description: 'Matching pairs for "pair_match".',
+      items: {
+        type: 'object',
+        properties: { left: { type: 'string' }, right: { type: 'string' } },
+        required: ['left', 'right'],
+      },
+    },
+    categories: {
+      type: 'array',
+      description: 'Buckets (2-6) for "categorize", e.g. [{ label: "True" }, { label: "False" }].',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, label: { type: 'string' } },
+        required: ['label'],
+      },
+    },
+    categorizeItems: {
+      type: 'array',
+      description: 'Cards to classify for "categorize". Match categoryLabel to a bucket label.',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          categoryLabel: { type: 'string' },
+          categoryIndex: { type: 'integer' },
+        },
+        required: ['text'],
+      },
+    },
+    answerKeyText: { type: 'string', description: 'Reference answer for "short_answer".' },
+    minWords: { type: 'integer', description: 'Minimum word target for "writing".' },
+    scaleMin: { type: 'integer', description: 'Minimum rating (0 or 1) for "likert_poll".' },
+    scaleMax: { type: 'integer', description: 'Maximum rating (3-10, usually 5) for "likert_poll".' },
+    scaleMinLabel: { type: 'string', description: 'Low-end label for "likert_poll".' },
+    scaleMaxLabel: { type: 'string', description: 'High-end label for "likert_poll".' },
+    scaleStatements: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Optional matrix statements for "likert_poll".',
+    },
+    acceptedMediaKinds: {
+      type: 'array',
+      items: { type: 'string', enum: ['document', 'image', 'audio'] },
+      description: 'Accepted upload kinds for "file_upload".',
+    },
+    maxUploadMb: { type: 'integer', description: 'Max upload size in MB (1-50) for "file_upload".' },
+  },
+  required: ['type', 'title'],
+};
+
+const VISUAL_ACTIVITIES_SCHEMA = {
+  type: 'array',
+  description: 'Optional named multi-part activity tabs grouping the Visual Builder blocks.',
+  items: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      title: { type: 'string' },
+      plannedMinutes: { type: 'integer' },
+    },
+    required: ['title'],
+  },
+};
+
 const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
   {
     name: 'get_course_overview',
@@ -212,9 +467,18 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
     },
   },
   {
+    name: 'list_lessons',
+    description:
+      'List all lessons (materi) in the selected course with IDs, week numbers, topics, types, durations, and visual builder block counts.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
     name: 'list_assignments',
     description:
-      'List all assignments (tugas) in the selected course with due dates, points, published status, and submission/grading statistics.',
+      'List all assignments (tugas) in the selected course with due dates, points, published status, visual block counts, and submission/grading statistics.',
     parameters: {
       type: 'object',
       properties: {},
@@ -223,10 +487,30 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
   {
     name: 'list_live_sessions',
     description:
-      'List all live class sessions in the selected course with scheduled dates, times, status, RPS week, and student check-in/submission counts.',
+      'List all live class sessions in the selected course with scheduled dates, times, status, RPS week, visual block counts, and student check-in/submission counts.',
     parameters: {
       type: 'object',
       properties: {},
+    },
+  },
+  {
+    name: 'get_activity_elements',
+    description:
+      'Inspect the existing Visual Builder blocks and activity parts of a specific lesson, assignment, or live class session in this course before proposing additions or edits.',
+    parameters: {
+      type: 'object',
+      properties: {
+        targetType: {
+          type: 'string',
+          enum: ['lesson', 'assignment', 'live_class'],
+          description: 'Type of course item to inspect.',
+        },
+        targetId: {
+          type: 'string',
+          description: 'ID of the lesson, assignment, or live class session.',
+        },
+      },
+      required: ['targetType', 'targetId'],
     },
   },
   {
@@ -267,9 +551,36 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
     },
   },
   {
+    name: 'propose_create_lesson',
+    description:
+      'Propose creating a new interactive Lesson (materi) built with Visual Builder blocks for lecturer preview and confirmation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Clear lesson title.' },
+        topic: { type: 'string', description: 'Lesson topic matching the RPS week.' },
+        week: { type: 'integer', description: 'RPS week number (1-24).' },
+        type: {
+          type: 'string',
+          enum: ['reading', 'slides', 'video', 'lab'],
+          description: 'Lesson format category.',
+        },
+        duration: { type: 'string', description: 'Estimated duration e.g. "25 min".' },
+        summary: { type: 'string', description: 'Short 1-2 sentence overview of learning goals.' },
+        activities: VISUAL_ACTIVITIES_SCHEMA,
+        elements: {
+          type: 'array',
+          description: 'Visual Builder elements (1-30 blocks) forming the interactive lesson.',
+          items: VISUAL_ELEMENT_ITEM_SCHEMA,
+        },
+      },
+      required: ['title', 'elements'],
+    },
+  },
+  {
     name: 'propose_create_assignment',
     description:
-      'Propose creating a new DRAFT assignment (tugas) for the lecturer to review and confirm. Never publishes immediately. Use this whenever the lecturer asks to create or draft a tugas/assignment.',
+      'Propose creating a new DRAFT assignment (tugas) with optional rich Visual Builder blocks (all 23 element types), rubric criteria, and instructions for lecturer preview and confirmation. Never publishes immediately.',
     parameters: {
       type: 'object',
       properties: {
@@ -280,7 +591,7 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
           description: 'Assignment category.',
         },
         dueDate: { type: 'string', description: 'Due date in YYYY-MM-DD format.' },
-        dueTime: { type: 'string', description: 'Due time such as 23:59 or 11:59 PM.' },
+        dueTime: { type: 'string', description: 'Due time such as 23:59.' },
         points: { type: 'integer', description: 'Total points (e.g. 100).' },
         brief: { type: 'string', description: 'Short assignment overview/brief.' },
         instructions: {
@@ -303,6 +614,12 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
             required: ['title', 'maxPoints'],
           },
         },
+        activities: VISUAL_ACTIVITIES_SCHEMA,
+        elements: {
+          type: 'array',
+          description: 'Optional Visual Builder blocks (up to 30) to populate the assignment canvas directly.',
+          items: VISUAL_ELEMENT_ITEM_SCHEMA,
+        },
       },
       required: ['title', 'brief'],
     },
@@ -310,7 +627,7 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
   {
     name: 'propose_create_live_session',
     description:
-      'Propose creating a new DRAFT live class session for the lecturer to review and confirm. Use this whenever the lecturer asks to create, schedule, or set up a live class session.',
+      'Propose creating a new DRAFT live class session with full Visual Builder interactive elements (all 23 types) for lecturer preview and confirmation.',
     parameters: {
       type: 'object',
       properties: {
@@ -319,26 +636,49 @@ const LECTURER_AGENT_TOOLS: AgentToolDeclaration[] = [
         startTime: { type: 'string', description: 'Start time in HH:MM 24h format (e.g. 09:00).' },
         durationMinutes: { type: 'integer', description: 'Duration in minutes (15-240, default 60).' },
         rpsWeek: { type: 'integer', description: 'Optional RPS week number (1-16).' },
-        starterElements: {
+        activities: VISUAL_ACTIVITIES_SCHEMA,
+        elements: {
           type: 'array',
-          description: 'Optional starter activity blocks to include inside the live session.',
-          items: {
-            type: 'object',
-            properties: {
-              type: { type: 'string', enum: ['text', 'mcq', 'short_answer', 'writing'] },
-              title: { type: 'string' },
-              instruction: { type: 'string' },
-              bodyText: { type: 'string' },
-              options: { type: 'array', items: { type: 'string' } },
-              correctIndex: { type: 'integer' },
-              points: { type: 'integer' },
-              minWords: { type: 'integer' },
-            },
-            required: ['type', 'title'],
-          },
+          description: 'Interactive Visual Builder blocks (up to 30) for the live class session.',
+          items: VISUAL_ELEMENT_ITEM_SCHEMA,
         },
       },
       required: ['title', 'scheduledDate', 'startTime'],
+    },
+  },
+  {
+    name: 'propose_update_visual_blocks',
+    description:
+      'Propose adding (append) or replacing (replace) Visual Builder blocks on an EXISTING lesson, assignment, or live class session. Always call list_lessons / list_assignments / list_live_sessions and get_activity_elements first so you know the exact targetId and current blocks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        targetType: {
+          type: 'string',
+          enum: ['lesson', 'assignment', 'live_class'],
+          description: 'Target item type.',
+        },
+        targetId: {
+          type: 'string',
+          description: 'Exact ID of the existing lesson, assignment, or live class session.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['append', 'replace'],
+          description: 'Use "append" to add new blocks after existing ones, or "replace" to rebuild the block sequence.',
+        },
+        changeSummary: {
+          type: 'string',
+          description: 'Short 1-sentence explanation of what blocks are being added or updated.',
+        },
+        activities: VISUAL_ACTIVITIES_SCHEMA,
+        elements: {
+          type: 'array',
+          description: 'Visual Builder elements (1-30 blocks) to append or replace.',
+          items: VISUAL_ELEMENT_ITEM_SCHEMA,
+        },
+      },
+      required: ['targetType', 'targetId', 'mode', 'elements'],
     },
   },
   {
@@ -513,13 +853,15 @@ export async function runLecturerAssistantAgent(params: {
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const modeGuidance =
-    toolAction === 'draft_rps'
+    toolAction === 'build_visual'
+      ? 'Mode focus: Visual Builder Authoring Co-Pilot. Design rich, interactive Lessons, Assignments, or Live Class sessions using LARAS’s 23 Visual Builder elements (text, passage, image, video, audio, link_file, code_math, explainer, flashcards, accordion, hotspot, mcq, multi_select, gap_fill, sort_list, pair_match, categorize, short_answer, writing, reflection, likert_poll, file_upload, read_confirm). Combine varied interactive blocks matched to the pedagogy, pair complementary blocks with layoutWidth:"half" when helpful, group multi-stage flows with partTitle, and call propose_create_lesson, propose_create_assignment (with elements), propose_create_live_session (with elements), or propose_update_visual_blocks so the lecturer can interactively preview every block before saving.'
+      : toolAction === 'draft_rps'
       ? 'Mode focus: Draft or refine a structured weekly RPS aligned to CPL and CPMK outcomes.'
       : toolAction === 'draft_assignment'
-      ? 'Mode focus: Help design an assignment (tugas) with clear brief, instructions, and rubric. Call `propose_create_assignment` so the lecturer can create it as a draft in one click.'
+      ? 'Mode focus: Help design an assignment (tugas) with clear brief, instructions, rubric, and interactive Visual Builder elements when helpful. Call `propose_create_assignment` so the lecturer can preview and save it as a draft in one click.'
       : toolAction === 'summarize_results'
       ? 'Mode focus: Call `list_assignments`, `list_live_sessions`, and `get_attendance_summary` first to inspect real class performance, then summarize key findings and 2 concrete next steps.'
-      : 'Mode focus: General teaching co-pilot. Use read tools whenever answering questions about assignments, live sessions, students, attendance, RPS, or files. Use `propose_*` tools whenever the lecturer asks to create a tugas, live session, announcement, exam, or attendance session.';
+      : 'Mode focus: General teaching co-pilot. Use read tools whenever answering questions about lessons, assignments, live sessions, students, attendance, RPS, or files. Use `propose_*` tools whenever the lecturer asks to build interactive visual activities, create a lesson/tugas/live session/announcement/exam/attendance session, or update visual blocks on an existing item.';
 
   const pinnedWeekText =
     cleanPinnedWeeks.length > 0 && courseRow
@@ -547,8 +889,10 @@ export async function runLecturerAssistantAgent(params: {
 
   const pageContextNote = activeContext?.view
     ? `\nLecturer is currently viewing: ${activeContext.view}${
-        activeContext.assignmentId ? ` (assignmentId: ${activeContext.assignmentId})` : ''
-      }${activeContext.sessionId ? ` (sessionId: ${activeContext.sessionId})` : ''}.`
+        activeContext.lessonId ? ` (lessonId: ${activeContext.lessonId})` : ''
+      }${activeContext.assignmentId ? ` (assignmentId: ${activeContext.assignmentId})` : ''}${
+        activeContext.sessionId ? ` (sessionId: ${activeContext.sessionId})` : ''
+      }.`
     : '';
 
   const systemInstruction = [
@@ -562,7 +906,9 @@ export async function runLecturerAssistantAgent(params: {
     'Rules:',
     '- Reply in the same language the lecturer uses (Indonesian, English, or German).',
     '- Always use the read tools to check real course data before citing counts, scores, dates, or student names.',
-    '- When asked to create a tugas (assignment), live session, announcement, exam, or attendance session, ALWAYS call the corresponding `propose_*` tool so the lecturer gets an interactive confirmation card. Never pretend an item was already saved before the lecturer confirms the card.',
+    '- When asked to build or create a lesson (materi), tugas (assignment), live session, announcement, exam, or attendance session, ALWAYS call the corresponding `propose_*` tool so the lecturer gets an interactive preview & confirmation card. Never pretend an item was already saved before confirmation.',
+    '- When asked to add, edit, or enhance interactive blocks on an EXISTING lesson, assignment, or live class session, ALWAYS inspect existing items first (`list_lessons` / `list_assignments` / `list_live_sessions` and `get_activity_elements`) before calling `propose_update_visual_blocks`.',
+    '- For Visual Builder blocks: pick varied interactive elements suited to the topic (e.g. flashcards, accordion, explainer, code_math, mcq, multi_select, categorize, pair_match, sort_list, gap_fill, hotspot, likert_poll, short_answer, writing, file_upload). Never invent fake external image/video URLs — leave mediaUrl empty and provide clear mediaName + altText so the lecturer can attach media in the Visual Builder.',
     '- Format replies cleanly with concise Markdown (short paragraphs, bullet lists, tables when comparing items, bold labels). Do not dump raw JSON.',
     pinnedWeekText,
     fileContextText,
@@ -591,7 +937,7 @@ export async function runLecturerAssistantAgent(params: {
     systemInstruction,
     messages,
     tools: LECTURER_AGENT_TOOLS,
-    maxSteps: 5,
+    maxSteps: 6,
     lecturerId: lecturer.id,
     signal,
     onToolCall: async (name, args) => {
@@ -628,6 +974,24 @@ export async function runLecturerAssistantAgent(params: {
           };
         }
 
+        case 'list_lessons': {
+          const courseLessons = await coursesRepo.listLessonsForCourses([courseId], lecturer.id, true);
+          const sorted = [...courseLessons].sort((a, b) => a.week - b.week);
+          return {
+            count: sorted.length,
+            lessons: sorted.map((l) => ({
+              id: l.id,
+              title: l.title,
+              week: l.week,
+              topic: l.topic,
+              type: l.type,
+              duration: l.duration,
+              elementCount: l.elements?.length ?? 0,
+              activityCount: l.activities?.length ?? 0,
+            })),
+          };
+        }
+
         case 'list_assignments': {
           const [asgs, subs] = await Promise.all([
             assignmentsRepo.listAssignmentsForCourses([courseId]),
@@ -656,6 +1020,7 @@ export async function runLecturerAssistantAgent(params: {
                 dueTime: a.dueTime,
                 points: a.points,
                 published: a.published,
+                elementCount: a.elements?.length ?? 0,
                 submittedCount: submitted.length,
                 gradedCount: graded.length,
                 releasedCount: released.length,
@@ -688,6 +1053,65 @@ export async function runLecturerAssistantAgent(params: {
                 resultsReleased: Boolean(s.resultsReleasedAt),
               };
             }),
+          };
+        }
+
+        case 'get_activity_elements': {
+          const rawTargetType = normalizeString(args.targetType, '', 30) as VisualBuilderTargetType;
+          const targetId = normalizeString(args.targetId, '', 120);
+          if (!VALID_VISUAL_TARGET_TYPES.has(rawTargetType) || !targetId) {
+            return { error: 'Valid targetType (lesson, assignment, live_class) and targetId are required.' };
+          }
+          if (rawTargetType === 'lesson') {
+            const lesson = await coursesRepo.findLessonById(targetId);
+            if (!lesson || lesson.courseId !== courseId) {
+              return { error: 'Lesson not found in this course.' };
+            }
+            const els = (lesson.elements as ActivityElement[] | null) ?? [];
+            const acts = (lesson.activities as ActivityMeta[] | null) ?? [];
+            return {
+              targetType: 'lesson',
+              targetId: lesson.id,
+              title: lesson.title,
+              week: lesson.week,
+              topic: lesson.topic,
+              elementCount: els.length,
+              activities: acts,
+              elements: els.map((el, i) => summarizeElementForAgent(el, i)),
+            };
+          }
+          if (rawTargetType === 'assignment') {
+            const asg = await assignmentsRepo.findAssignmentById(targetId);
+            if (!asg || asg.courseId !== courseId) {
+              return { error: 'Assignment not found in this course.' };
+            }
+            const els = asg.elements ?? [];
+            const acts = asg.activities ?? [];
+            return {
+              targetType: 'assignment',
+              targetId: asg.id,
+              title: asg.title,
+              published: asg.published,
+              points: asg.points,
+              elementCount: els.length,
+              activities: acts,
+              elements: els.map((el, i) => summarizeElementForAgent(el, i)),
+            };
+          }
+          const session = await liveSessionsRepo.findLiveSessionById(targetId);
+          if (!session || session.courseId !== courseId) {
+            return { error: 'Live session not found in this course.' };
+          }
+          const els = (session.elements as ActivityElement[] | null) ?? [];
+          const acts = (session.activities as ActivityMeta[] | null) ?? [];
+          return {
+            targetType: 'live_class',
+            targetId: session.id,
+            title: session.title,
+            status: session.status,
+            elementCount: els.length,
+            activities: acts,
+            elements: els.map((el, i) => summarizeElementForAgent(el, i)),
           };
         }
 
@@ -762,13 +1186,13 @@ export async function runLecturerAssistantAgent(params: {
           };
         }
 
-        case 'propose_create_assignment': {
-          const payload = normalizeAssignmentPayload(args);
+        case 'propose_create_lesson': {
+          const payload = normalizeLessonPayload(args);
           const proposal: LecturerActionProposal = {
             id: `prop-${Date.now().toString(36)}-${proposedActions.length + 1}`,
-            actionType: 'create_assignment',
+            actionType: 'create_lesson',
             courseId,
-            summary: `Create draft tugas "${payload.title}" (${payload.points} pts, due ${payload.dueDate})`,
+            summary: `Create interactive lesson "${payload.title}" (${payload.elements.length} visual blocks, Week ${payload.week})`,
             payload,
           };
           proposedActions.push(proposal);
@@ -776,17 +1200,42 @@ export async function runLecturerAssistantAgent(params: {
             status: 'proposed',
             proposalId: proposal.id,
             actionType: proposal.actionType,
-            message: 'Draft assignment proposal card queued for lecturer confirmation.',
+            elementCount: payload.elements.length,
+            message: 'Interactive lesson proposal card queued for lecturer preview and confirmation.',
+          };
+        }
+
+        case 'propose_create_assignment': {
+          const payload = normalizeAssignmentPayload(args);
+          const blockNote =
+            payload.elements && payload.elements.length > 0
+              ? `, ${payload.elements.length} visual blocks`
+              : '';
+          const proposal: LecturerActionProposal = {
+            id: `prop-${Date.now().toString(36)}-${proposedActions.length + 1}`,
+            actionType: 'create_assignment',
+            courseId,
+            summary: `Create draft tugas "${payload.title}" (${payload.points} pts, due ${payload.dueDate}${blockNote})`,
+            payload,
+          };
+          proposedActions.push(proposal);
+          return {
+            status: 'proposed',
+            proposalId: proposal.id,
+            actionType: proposal.actionType,
+            elementCount: payload.elements?.length ?? 0,
+            message: 'Draft assignment proposal card queued for lecturer preview and confirmation.',
           };
         }
 
         case 'propose_create_live_session': {
           const payload = normalizeLiveSessionPayload(args);
+          const blockCount = payload.elements?.length ?? payload.starterElements?.length ?? 0;
           const proposal: LecturerActionProposal = {
             id: `prop-${Date.now().toString(36)}-${proposedActions.length + 1}`,
             actionType: 'create_live_session',
             courseId,
-            summary: `Create draft live session "${payload.title}" on ${payload.scheduledDate} at ${payload.startTime}`,
+            summary: `Create draft live session "${payload.title}" on ${payload.scheduledDate} at ${payload.startTime}${blockCount > 0 ? ` (${blockCount} visual blocks)` : ''}`,
             payload,
           };
           proposedActions.push(proposal);
@@ -794,7 +1243,78 @@ export async function runLecturerAssistantAgent(params: {
             status: 'proposed',
             proposalId: proposal.id,
             actionType: proposal.actionType,
-            message: 'Draft live session proposal card queued for lecturer confirmation.',
+            elementCount: blockCount,
+            message: 'Draft live session proposal card queued for lecturer preview and confirmation.',
+          };
+        }
+
+        case 'propose_update_visual_blocks': {
+          const rawTargetType = normalizeString(args.targetType, '', 30) as VisualBuilderTargetType;
+          const targetId = normalizeString(args.targetId, '', 120);
+          if (!VALID_VISUAL_TARGET_TYPES.has(rawTargetType) || !targetId) {
+            return { error: 'Valid targetType (lesson, assignment, live_class) and targetId are required.' };
+          }
+          const mode: VisualBlocksEditMode = args.mode === 'replace' ? 'replace' : 'append';
+          const normalized = normalizeAiVisualElements(args.elements, args.activities);
+          if (normalized.elements.length === 0) {
+            return { error: 'At least one valid Visual Builder element is required.' };
+          }
+
+          let targetTitle = '';
+          let existingElementCount = 0;
+          if (rawTargetType === 'lesson') {
+            const lesson = await coursesRepo.findLessonById(targetId);
+            if (!lesson || lesson.courseId !== courseId) {
+              return { error: 'Lesson not found in this course. Call list_lessons first.' };
+            }
+            targetTitle = lesson.title;
+            existingElementCount = ((lesson.elements as ActivityElement[] | null) ?? []).length;
+          } else if (rawTargetType === 'assignment') {
+            const asg = await assignmentsRepo.findAssignmentById(targetId);
+            if (!asg || asg.courseId !== courseId) {
+              return { error: 'Assignment not found in this course. Call list_assignments first.' };
+            }
+            targetTitle = asg.title;
+            existingElementCount = (asg.elements ?? []).length;
+          } else {
+            const session = await liveSessionsRepo.findLiveSessionById(targetId);
+            if (!session || session.courseId !== courseId) {
+              return { error: 'Live session not found in this course. Call list_live_sessions first.' };
+            }
+            targetTitle = session.title;
+            existingElementCount = ((session.elements as ActivityElement[] | null) ?? []).length;
+          }
+
+          const changeSummary = normalizeString(args.changeSummary, '', 300) || undefined;
+          const payload: UpdateVisualBlocksActionPayload = {
+            targetType: rawTargetType,
+            targetId,
+            targetTitle,
+            mode,
+            existingElementCount,
+            elements: normalized.elements,
+            ...(normalized.activities ? { activities: normalized.activities } : {}),
+            ...(changeSummary ? { changeSummary } : {}),
+          };
+
+          const proposal: LecturerActionProposal = {
+            id: `prop-${Date.now().toString(36)}-${proposedActions.length + 1}`,
+            actionType: 'update_visual_blocks',
+            courseId,
+            summary:
+              mode === 'append'
+                ? `Append ${normalized.elements.length} visual block(s) to "${targetTitle}"`
+                : `Replace visual blocks on "${targetTitle}" (${normalized.elements.length} blocks)`,
+            payload,
+          };
+          proposedActions.push(proposal);
+          return {
+            status: 'proposed',
+            proposalId: proposal.id,
+            actionType: proposal.actionType,
+            targetTitle,
+            elementCount: normalized.elements.length,
+            message: 'Visual Builder update proposal card queued for lecturer preview and confirmation.',
           };
         }
 
@@ -1023,28 +1543,123 @@ export async function runLecturerAssistantAgent(params: {
 }
 
 function buildStarterLiveElements(inputs: LiveStarterElementInput[]): ActivityElement[] {
-  return inputs.map((item) => {
-    const base = createDefaultElement(item.type, 'full');
-    return {
-      ...base,
-      title: item.title || base.title,
-      ...(item.instruction ? { instruction: item.instruction } : {}),
-      ...(item.bodyText ? { bodyText: item.bodyText } : {}),
-      ...(item.type === 'mcq' && item.options && item.options.length >= 2
-        ? {
-            options: item.options,
-            correctIndex: item.correctIndex ?? 0,
-          }
-        : {}),
-      ...(typeof item.points === 'number' ? { points: item.points } : {}),
-      ...(item.type === 'writing' && typeof item.minWords === 'number'
-        ? { minWords: item.minWords }
-        : {}),
-    };
-  });
+  return normalizeAiVisualElements(inputs).elements;
 }
 
+function mergeAppendedVisualBlocks(params: {
+  existingElements: ActivityElement[];
+  existingActivities?: ActivityMeta[] | null;
+  incomingElements: ActivityElement[];
+  incomingActivities?: ActivityMeta[];
+}): { elements: ActivityElement[]; activities: ActivityMeta[] | null } {
+  const usedIds = new Set(params.existingElements.map((e) => e.id));
+  const incomingWithUniqueIds = params.incomingElements.map((el) => {
+    let nextId = el.id;
+    while (usedIds.has(nextId)) {
+      nextId = makeElementId('el');
+    }
+    usedIds.add(nextId);
+    return nextId === el.id ? el : { ...el, id: nextId };
+  });
+
+  const existingActs = Array.isArray(params.existingActivities) ? params.existingActivities : [];
+  const incomingActs = Array.isArray(params.incomingActivities) ? params.incomingActivities : [];
+
+  if (existingActs.length === 0 && incomingActs.length === 0) {
+    return {
+      elements: normalizeElementActivityIds([
+        ...params.existingElements,
+        ...incomingWithUniqueIds.map((el) => {
+          const copy = { ...el };
+          delete copy.activityId;
+          return copy;
+        }),
+      ]),
+      activities: null,
+    };
+  }
+
+  // Ensure both existing and incoming elements map cleanly to non-empty activities
+  const mergedActs: ActivityMeta[] = [];
+  const usedActIds = new Set<string>();
+
+  let normalizedExisting = params.existingElements;
+  if (existingActs.length > 0) {
+    for (const act of existingActs) {
+      mergedActs.push({ ...act });
+      usedActIds.add(act.id);
+    }
+  } else if (params.existingElements.length > 0) {
+    const baseActId = makeElementId('act');
+    mergedActs.push({ id: baseActId, title: 'Existing Content' });
+    usedActIds.add(baseActId);
+    normalizedExisting = params.existingElements.map((el) => ({ ...el, activityId: baseActId }));
+  }
+
+  let normalizedIncoming = incomingWithUniqueIds;
+  if (incomingActs.length > 0) {
+    const idMap = new Map<string, string>();
+    for (const act of incomingActs) {
+      let nextActId = act.id;
+      while (usedActIds.has(nextActId)) {
+        nextActId = makeElementId('act');
+      }
+      usedActIds.add(nextActId);
+      idMap.set(act.id, nextActId);
+      mergedActs.push({ ...act, id: nextActId });
+    }
+    const fallbackActId = mergedActs[mergedActs.length - 1]?.id;
+    normalizedIncoming = incomingWithUniqueIds.map((el) => ({
+      ...el,
+      activityId: (el.activityId && idMap.get(el.activityId)) || fallbackActId,
+    }));
+  } else {
+    const targetActId = mergedActs[mergedActs.length - 1]?.id ?? makeElementId('act');
+    if (!usedActIds.has(targetActId)) {
+      mergedActs.push({ id: targetActId, title: 'Added Activities' });
+    }
+    normalizedIncoming = incomingWithUniqueIds.map((el) => ({ ...el, activityId: targetActId }));
+  }
+
+  const combined = normalizeElementActivityIds([...normalizedExisting, ...normalizedIncoming]);
+  const referenced = new Set(combined.map((e) => e.activityId).filter(Boolean));
+  const finalActs = normalizeActivitiesMeta(mergedActs.filter((a) => referenced.has(a.id))) ?? null;
+  return { elements: combined, activities: finalActs };
+}
+
+function assertValidVisualPayload(elements: ActivityElement[], activities?: ActivityMeta[] | null) {
+  const textErr = validateBuilderText(elements);
+  if (textErr) throw new Error(textErr);
+  const actCheck = validateActivities(elements, activities ?? undefined);
+  if (!actCheck.ok) throw new Error(actCheck.error ?? 'Invalid Visual Builder activities.');
+}
+
+const ACTIVITY_GENERATION_ACTIONS = new Set<LecturerActionType>([
+  'create_lesson',
+  'create_assignment',
+  'create_live_session',
+  'update_visual_blocks',
+  'update_rps_week',
+]);
+
 export async function executeLecturerAction(params: {
+  lecturer: { id: string; name: string };
+  courseId: string;
+  actionType: LecturerActionType;
+  payload: LecturerActionPayload | Record<string, unknown>;
+}): Promise<ExecutedLecturerActionResult> {
+  const result = await executeLecturerActionInner(params);
+  if (ACTIVITY_GENERATION_ACTIONS.has(params.actionType)) {
+    try {
+      await aiSettingsRepo.incrementActivityGenerationRecord(params.lecturer.id, 1);
+    } catch {
+      // Non-fatal: usage telemetry should never fail a confirmed lecturer action
+    }
+  }
+  return result;
+}
+
+async function executeLecturerActionInner(params: {
   lecturer: { id: string; name: string };
   courseId: string;
   actionType: LecturerActionType;
@@ -1054,39 +1669,106 @@ export async function executeLecturerAction(params: {
   const raw = (params.payload ?? {}) as Record<string, unknown>;
 
   switch (actionType) {
+    case 'create_lesson': {
+      const data = normalizeLessonPayload(raw);
+      if (!data.title.trim()) throw new Error('Lesson title is required.');
+      assertValidVisualPayload(data.elements, data.activities ?? null);
+
+      const created = await coursesRepo.createLessonRecord({
+        courseId,
+        title: data.title,
+        topic: data.topic,
+        week: data.week,
+        type: data.type,
+        duration: data.duration,
+        summary: data.summary,
+        content: data.summary,
+      });
+
+      await coursesRepo.updateLessonBuilderElements(created.id, data.elements, {
+        title: data.title,
+        topic: data.topic,
+        duration: data.duration,
+        week: data.week,
+        saveVersionLabel: 'AI Studio Draft',
+        activities: data.activities ?? null,
+      });
+
+      await auditRepo.appendAudit({
+        category: 'ai',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        action: 'AI Action: Created Interactive Lesson',
+        target: created.title,
+        targetId: created.id,
+        courseId,
+        details: `Confirmed AI proposal to create lesson "${created.title}" with ${data.elements.length} Visual Builder block(s) (Week ${data.week}).`,
+      });
+      await recordExecutedAgentTask(
+        courseId,
+        `Materi Visual: ${created.title}`,
+        `Dibuat oleh AI dengan ${data.elements.length} blok interaktif (Minggu ${data.week}) atas konfirmasi ${lecturer.name}.`
+      );
+
+      return {
+        ok: true,
+        actionType,
+        courseId,
+        createdId: created.id,
+        title: created.title,
+        entityKind: 'lesson',
+        draft: true,
+        elementCount: data.elements.length,
+        builderTarget: { targetType: 'lesson', targetId: created.id },
+      };
+    }
+
     case 'create_assignment': {
       const data = normalizeAssignmentPayload(raw);
       if (!data.title.trim()) throw new Error('Assignment title is required.');
 
-      const elements: ActivityElement[] = [
-        {
-          ...createDefaultElement('text', 'full'),
-          title: data.title,
-          instruction: data.instructions[0] || 'Read the assignment brief carefully.',
-          bodyText: [
-            data.brief,
-            data.instructions.length > 0
-              ? data.instructions.map((s, idx) => `${idx + 1}. ${s}`).join('\n')
-              : '',
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-          points: 0,
-        },
-        {
-          ...createDefaultElement('writing', 'full'),
-          title: 'Student Response',
-          instruction:
-            data.instructions[data.instructions.length - 1] ||
-            'Write your response following the rubric.',
-          minWords: 80,
-          points: data.points,
-        },
-      ];
-      const doc = buildDocFromGroups(elements, [
-        { title: 'Brief & Instructions', count: 1 },
-        { title: 'Response', count: 1 },
-      ]);
+      let finalElements: ActivityElement[];
+      let finalActivities: ActivityMeta[] | null;
+
+      if (data.elements && data.elements.length > 0) {
+        finalElements = data.elements;
+        finalActivities = data.activities ?? null;
+      } else {
+        const fallbackElements: ActivityElement[] = [
+          {
+            ...createDefaultElement('text', 'full'),
+            title: data.title,
+            instruction: data.instructions[0] || 'Read the assignment brief carefully.',
+            bodyText: [
+              data.brief,
+              data.instructions.length > 0
+                ? data.instructions.map((s, idx) => `${idx + 1}. ${s}`).join('\n')
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            points: 0,
+          },
+          {
+            ...createDefaultElement('writing', 'full'),
+            title: 'Student Response',
+            instruction:
+              data.instructions[data.instructions.length - 1] ||
+              'Write your response following the rubric.',
+            minWords: 80,
+            points: data.points,
+          },
+        ];
+        const doc = buildDocFromGroups(fallbackElements, [
+          { title: 'Brief & Instructions', count: 1 },
+          { title: 'Response', count: 1 },
+        ]);
+        finalElements = doc.elements;
+        finalActivities = doc.activities;
+      }
+
+      assertValidVisualPayload(finalElements, finalActivities);
 
       const created = await assignmentsRepo.createAssignmentRecord({
         courseId,
@@ -1099,8 +1781,8 @@ export async function executeLecturerAction(params: {
         brief: data.brief || data.title,
         instructions: data.instructions,
         criteria: data.criteria,
-        elements: doc.elements,
-        activities: doc.activities,
+        elements: finalElements,
+        activities: finalActivities,
       });
 
       await auditRepo.appendAudit({
@@ -1112,12 +1794,12 @@ export async function executeLecturerAction(params: {
         target: created.title,
         targetId: created.id,
         courseId,
-        details: `Confirmed AI proposal to create draft assignment (${created.points} pts, due ${created.dueDate}).`,
+        details: `Confirmed AI proposal to create draft assignment (${created.points} pts, due ${created.dueDate}, ${finalElements.length} Visual Builder blocks).`,
       });
       await recordExecutedAgentTask(
         courseId,
         `Draf Tugas: ${created.title}`,
-        `Dibuat oleh AI atas konfirmasi ${lecturer.name} (${created.points} poin, tenggat ${created.dueDate}).`
+        `Dibuat oleh AI atas konfirmasi ${lecturer.name} (${created.points} poin, ${finalElements.length} blok visual, tenggat ${created.dueDate}).`
       );
 
       return {
@@ -1128,12 +1810,25 @@ export async function executeLecturerAction(params: {
         title: created.title,
         entityKind: 'assignment',
         draft: true,
+        elementCount: finalElements.length,
+        builderTarget: { targetType: 'assignment', targetId: created.id },
       };
     }
 
     case 'create_live_session': {
       const data = normalizeLiveSessionPayload(raw);
       if (!data.title.trim()) throw new Error('Live session title is required.');
+
+      const finalElements =
+        data.elements && data.elements.length > 0
+          ? data.elements
+          : data.starterElements && data.starterElements.length > 0
+            ? buildStarterLiveElements(data.starterElements)
+            : [];
+      const finalActivities = data.activities ?? null;
+      if (finalElements.length > 0) {
+        assertValidVisualPayload(finalElements, finalActivities);
+      }
 
       const created = await liveSessionsRepo.createLiveSessionRecord({
         courseId,
@@ -1144,12 +1839,12 @@ export async function executeLecturerAction(params: {
         rpsWeek: data.rpsWeek ?? null,
       });
 
-      if (data.starterElements && data.starterElements.length > 0) {
-        const built = buildStarterLiveElements(data.starterElements);
+      if (finalElements.length > 0) {
         await liveSessionsRepo.updateLiveSessionElementsRecord(
           created.id,
-          built,
-          'AI Starter Elements'
+          finalElements,
+          'AI Studio Draft',
+          finalActivities
         );
       }
 
@@ -1162,12 +1857,12 @@ export async function executeLecturerAction(params: {
         target: created.title,
         targetId: created.id,
         courseId,
-        details: `Confirmed AI proposal to create draft live session (${created.scheduledDate} ${created.startTime}).`,
+        details: `Confirmed AI proposal to create draft live session (${created.scheduledDate} ${created.startTime}, ${finalElements.length} Visual Builder blocks).`,
       });
       await recordExecutedAgentTask(
         courseId,
         `Draf Live: ${created.title}`,
-        `Dijadwalkan oleh AI untuk ${created.scheduledDate} ${created.startTime} (${created.durationMinutes} menit).`
+        `Dijadwalkan oleh AI untuk ${created.scheduledDate} ${created.startTime} (${created.durationMinutes} menit, ${finalElements.length} blok visual).`
       );
 
       return {
@@ -1178,6 +1873,204 @@ export async function executeLecturerAction(params: {
         title: created.title,
         entityKind: 'live_session',
         draft: true,
+        elementCount: finalElements.length || created.elements.length,
+        builderTarget: { targetType: 'live_class', targetId: created.id },
+      };
+    }
+
+    case 'update_visual_blocks': {
+      const targetType = normalizeString(raw.targetType, '', 30) as VisualBuilderTargetType;
+      const targetId = normalizeString(raw.targetId, '', 120);
+      const mode: VisualBlocksEditMode = raw.mode === 'replace' ? 'replace' : 'append';
+      if (!VALID_VISUAL_TARGET_TYPES.has(targetType) || !targetId) {
+        throw new Error('Valid targetType and targetId are required.');
+      }
+
+      const normalized = normalizeAiVisualElements(raw.elements, raw.activities);
+      if (normalized.elements.length === 0) {
+        throw new Error('At least one valid Visual Builder block is required.');
+      }
+
+      if (targetType === 'lesson') {
+        const existing = await coursesRepo.findLessonById(targetId);
+        if (!existing || existing.courseId !== courseId) {
+          throw new Error('Lesson not found in this course.');
+        }
+        const prevElements = (existing.elements as ActivityElement[] | null) ?? [];
+        const prevActivities = (existing.activities as ActivityMeta[] | null) ?? null;
+
+        const computed =
+          mode === 'append'
+            ? mergeAppendedVisualBlocks({
+                existingElements: prevElements,
+                existingActivities: prevActivities,
+                incomingElements: normalized.elements,
+                incomingActivities: normalized.activities,
+              })
+            : { elements: normalized.elements, activities: normalized.activities ?? null };
+
+        assertValidVisualPayload(computed.elements, computed.activities);
+
+        if (prevElements.length > 0) {
+          await coursesRepo.updateLessonBuilderElements(targetId, prevElements, {
+            saveVersionLabel: 'Before AI Studio update',
+            activities: prevActivities,
+          });
+        }
+        await coursesRepo.updateLessonBuilderElements(targetId, computed.elements, {
+          saveVersionLabel: 'AI Studio update',
+          activities: computed.activities,
+        });
+
+        await auditRepo.appendAudit({
+          category: 'ai',
+          actorId: lecturer.id,
+          actorName: lecturer.name,
+          actorRole: 'dosen',
+          action: 'AI Action: Updated Lesson Visual Blocks',
+          target: existing.title,
+          targetId,
+          courseId,
+          details: `Confirmed AI proposal (${mode}) updating lesson "${existing.title}" to ${computed.elements.length} Visual Builder blocks.`,
+        });
+        await recordExecutedAgentTask(
+          courseId,
+          `Update Materi Visual: ${existing.title}`,
+          `${mode === 'append' ? 'Menambahkan' : 'Memperbarui'} blok visual (${computed.elements.length} total blok) atas konfirmasi ${lecturer.name}.`
+        );
+
+        return {
+          ok: true,
+          actionType,
+          courseId,
+          createdId: targetId,
+          title: existing.title,
+          entityKind: 'lesson',
+          elementCount: computed.elements.length,
+          builderTarget: { targetType: 'lesson', targetId },
+        };
+      }
+
+      if (targetType === 'assignment') {
+        const existing = await assignmentsRepo.findAssignmentById(targetId);
+        if (!existing || existing.courseId !== courseId) {
+          throw new Error('Assignment not found in this course.');
+        }
+        const prevElements = existing.elements ?? [];
+        const prevActivities = existing.activities ?? null;
+
+        const computed =
+          mode === 'append'
+            ? mergeAppendedVisualBlocks({
+                existingElements: prevElements,
+                existingActivities: prevActivities,
+                incomingElements: normalized.elements,
+                incomingActivities: normalized.activities,
+              })
+            : { elements: normalized.elements, activities: normalized.activities ?? null };
+
+        assertValidVisualPayload(computed.elements, computed.activities);
+
+        if (prevElements.length > 0) {
+          await assignmentsRepo.updateAssignmentBuilderElements(targetId, prevElements, {
+            saveVersionLabel: 'Before AI Studio update',
+            activities: prevActivities,
+          });
+        }
+        await assignmentsRepo.updateAssignmentBuilderElements(targetId, computed.elements, {
+          saveVersionLabel: 'AI Studio update',
+          activities: computed.activities,
+        });
+
+        await auditRepo.appendAudit({
+          category: 'ai',
+          actorId: lecturer.id,
+          actorName: lecturer.name,
+          actorRole: 'dosen',
+          action: 'AI Action: Updated Assignment Visual Blocks',
+          target: existing.title,
+          targetId,
+          courseId,
+          details: `Confirmed AI proposal (${mode}) updating assignment "${existing.title}" to ${computed.elements.length} Visual Builder blocks.`,
+        });
+        await recordExecutedAgentTask(
+          courseId,
+          `Update Tugas Visual: ${existing.title}`,
+          `${mode === 'append' ? 'Menambahkan' : 'Memperbarui'} blok visual (${computed.elements.length} total blok) atas konfirmasi ${lecturer.name}.`
+        );
+
+        return {
+          ok: true,
+          actionType,
+          courseId,
+          createdId: targetId,
+          title: existing.title,
+          entityKind: 'assignment',
+          elementCount: computed.elements.length,
+          builderTarget: { targetType: 'assignment', targetId },
+        };
+      }
+
+      const existing = await liveSessionsRepo.findLiveSessionById(targetId);
+      if (!existing || existing.courseId !== courseId) {
+        throw new Error('Live session not found in this course.');
+      }
+      const prevElements = (existing.elements as ActivityElement[] | null) ?? [];
+      const prevActivities = (existing.activities as ActivityMeta[] | null) ?? null;
+
+      const computed =
+        mode === 'append'
+          ? mergeAppendedVisualBlocks({
+              existingElements: prevElements,
+              existingActivities: prevActivities,
+              incomingElements: normalized.elements,
+              incomingActivities: normalized.activities,
+            })
+          : { elements: normalized.elements, activities: normalized.activities ?? null };
+
+      assertValidVisualPayload(computed.elements, computed.activities);
+
+      if (prevElements.length > 0) {
+        await liveSessionsRepo.updateLiveSessionElementsRecord(
+          targetId,
+          prevElements,
+          'Before AI Studio update',
+          prevActivities
+        );
+      }
+      await liveSessionsRepo.updateLiveSessionElementsRecord(
+        targetId,
+        computed.elements,
+        'AI Studio update',
+        computed.activities
+      );
+
+      await auditRepo.appendAudit({
+        category: 'ai',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        action: 'AI Action: Updated Live Class Visual Blocks',
+        target: existing.title,
+        targetId,
+        courseId,
+        details: `Confirmed AI proposal (${mode}) updating live session "${existing.title}" to ${computed.elements.length} Visual Builder blocks.`,
+      });
+      await recordExecutedAgentTask(
+        courseId,
+        `Update Live Visual: ${existing.title}`,
+        `${mode === 'append' ? 'Menambahkan' : 'Memperbarui'} blok visual (${computed.elements.length} total blok) atas konfirmasi ${lecturer.name}.`
+      );
+
+      return {
+        ok: true,
+        actionType,
+        courseId,
+        createdId: targetId,
+        title: existing.title,
+        entityKind: 'live_session',
+        elementCount: computed.elements.length,
+        builderTarget: { targetType: 'live_class', targetId },
       };
     }
 

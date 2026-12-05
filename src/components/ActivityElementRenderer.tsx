@@ -30,6 +30,14 @@ import { isElementRequired } from '../utils/answerCompleteness';
 import { downloadTextFile } from '../utils/formatters';
 import { useFilePreview } from '../context/FilePreviewContext';
 import { useI18n, type TranslationKey } from '../i18n';
+import { FlashcardsElement } from './builder/elements/FlashcardsElement';
+import { AccordionElement } from './builder/elements/AccordionElement';
+import { MultiSelectElement } from './builder/elements/MultiSelectElement';
+import { CategorizeElement } from './builder/elements/CategorizeElement';
+import { ImageHotspotElement } from './builder/elements/ImageHotspotElement';
+import { LikertPollElement } from './builder/elements/LikertPollElement';
+import { CodeMathElement } from './builder/elements/CodeMathElement';
+import { FileUploadElement } from './builder/elements/FileUploadElement';
 
 export const ELEMENT_TYPE_LABEL_KEYS: Record<ActivityElementType, TranslationKey> = {
   text: 'builder.element.text',
@@ -39,13 +47,21 @@ export const ELEMENT_TYPE_LABEL_KEYS: Record<ActivityElementType, TranslationKey
   audio: 'builder.element.audio',
   link_file: 'builder.element.link_file',
   explainer: 'builder.element.explainer',
+  flashcards: 'builder.element.flashcards',
+  accordion: 'builder.element.accordion',
+  hotspot: 'builder.element.hotspot',
+  code_math: 'builder.element.code_math',
   mcq: 'builder.element.mcq',
+  multi_select: 'builder.element.multi_select',
   short_answer: 'builder.element.short_answer',
   gap_fill: 'builder.element.gap_fill',
   sort_list: 'builder.element.sort_list',
   pair_match: 'builder.element.pair_match',
+  categorize: 'builder.element.categorize',
   writing: 'builder.element.writing',
   reflection: 'builder.element.reflection',
+  likert_poll: 'builder.element.likert_poll',
+  file_upload: 'builder.element.file_upload',
   read_confirm: 'builder.element.read_confirm',
 };
 
@@ -58,6 +74,8 @@ export interface ActivityElementRendererProps {
   showResults?: boolean;
   builderSelected?: boolean;
   onBuilderSelect?: () => void;
+  /** Optional courseId for authenticated media uploads in file_upload blocks. */
+  courseId?: string;
   /** Activity-level lecturer override for Indonesian subtitles (default true). */
   activityShowIndonesianSubtitle?: boolean;
   /** Whether to show informational planned minutes badge (default true). */
@@ -687,6 +705,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   showResults = false,
   builderSelected = false,
   onBuilderSelect,
+  courseId,
   activityShowIndonesianSubtitle = true,
   showPlannedTime = true,
   focusMode = false,
@@ -994,6 +1013,40 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
           </div>
         </div>
       )}
+
+      {element.type === 'flashcards' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <FlashcardsElement element={element} />
+        </div>
+      )}
+
+      {element.type === 'accordion' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <AccordionElement element={element} />
+        </div>
+      )}
+
+      {element.type === 'hotspot' && element.hotspotMode !== 'quiz' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ImageHotspotElement
+            element={element}
+            value={value}
+            readOnly={disabled}
+            showCorrectness={showResults}
+            isPreview={Boolean(onBuilderSelect)}
+          />
+        </div>
+      )}
+
+      {element.type === 'code_math' && !isElementRequired(element) && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <CodeMathElement
+            element={element}
+            value={value}
+            readOnly={disabled}
+          />
+        </div>
+      )}
     </>
   );
 
@@ -1241,6 +1294,79 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 <span>{t('activity.writing.suggestedMin', { count: element.minWords })}</span>
               )}
           </div>
+        </div>
+      )}
+
+      {element.type === 'multi_select' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <MultiSelectElement
+            element={element}
+            value={value}
+            onChange={(next) => onChange?.(next)}
+            readOnly={disabled}
+            showCorrectness={showResults}
+            isPreview={Boolean(onBuilderSelect)}
+          />
+        </div>
+      )}
+
+      {element.type === 'categorize' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <CategorizeElement
+            element={element}
+            value={value}
+            onChange={(next) => onChange?.(next)}
+            readOnly={disabled}
+            showCorrectness={showResults}
+            isPreview={Boolean(onBuilderSelect)}
+          />
+        </div>
+      )}
+
+      {element.type === 'hotspot' && element.hotspotMode === 'quiz' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ImageHotspotElement
+            element={element}
+            value={value}
+            onChange={(next) => onChange?.(next)}
+            readOnly={disabled}
+            showCorrectness={showResults}
+            isPreview={Boolean(onBuilderSelect)}
+          />
+        </div>
+      )}
+
+      {element.type === 'likert_poll' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <LikertPollElement
+            element={element}
+            value={value}
+            onChange={(next) => onChange?.(next)}
+            readOnly={disabled}
+          />
+        </div>
+      )}
+
+      {element.type === 'code_math' && isElementRequired(element) && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <CodeMathElement
+            element={element}
+            value={value}
+            onChange={(next) => onChange?.(next)}
+            readOnly={disabled}
+          />
+        </div>
+      )}
+
+      {element.type === 'file_upload' && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <FileUploadElement
+            element={element}
+            value={value}
+            onChange={(next) => onChange?.(next)}
+            readOnly={disabled}
+            courseId={courseId}
+          />
         </div>
       )}
 

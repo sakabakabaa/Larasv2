@@ -239,9 +239,140 @@ test('POST /api/ai/lecturer-assistant/execute-action enforces ownership and exec
     const rpsSections = (courseAfterRps?.sections as Array<{ week: number; title: string }>) ?? [];
     assert.ok(rpsSections.some((s) => s.week === 5 && s.title === 'Perfekt & Alltag'));
 
+    // Verify legacy correctIndex was normalized to canonical correctOptionIndex on live session
+    assert.equal(createdLive.elements[0]?.correctOptionIndex, 1);
+
+    // 8. Interactive Visual Builder Lesson draft
+    const lessonResp = await execAction(sessionA.token, {
+      courseId,
+      actionType: 'create_lesson',
+      payload: {
+        title: 'Perfekt mit haben und sein',
+        description: 'Interaktive Einführung in das Perfekt.',
+        weekNumber: 5,
+        duration: '20 min',
+        elements: [
+          {
+            type: 'text',
+            title: 'Lernziel',
+            bodyText: 'Nach dieser Lektion können Sie Perfekt-Sätze bilden.',
+          },
+          {
+            type: 'flashcards',
+            title: 'Partizip II Karten',
+            flashcards: [
+              { front: 'gehen', back: 'ist gegangen' },
+              { front: 'machen', back: 'hat gemacht' },
+            ],
+          },
+          {
+            type: 'multi_select',
+            title: 'Welche Verben nutzen sein?',
+            instruction: 'Wählen Sie alle richtigen Antworten.',
+            options: ['gehen', 'fahren', 'kaufen', 'fliegen'],
+            correctOptionIndices: [0, 1, 3],
+            points: 15,
+            layoutWidth: 'half',
+          },
+          {
+            type: 'categorize',
+            title: 'haben oder sein?',
+            categories: [
+              { id: 'c_haben', label: 'haben' },
+              { id: 'c_sein', label: 'sein' },
+            ],
+            categorizeItems: [
+              { text: 'lernen', categoryId: 'c_haben' },
+              { text: 'kommen', categoryId: 'c_sein' },
+            ],
+            points: 20,
+            layoutWidth: 'half',
+          },
+        ],
+      },
+    });
+    assert.equal(lessonResp.status, 201);
+    const lessonRes = (await lessonResp.json()) as {
+      ok: boolean;
+      createdId: string;
+      entityKind: string;
+      draft: boolean;
+      elementCount?: number;
+      builderTarget?: { targetType: string; targetId: string };
+    };
+    assert.equal(lessonRes.ok, true);
+    assert.equal(lessonRes.entityKind, 'lesson');
+    assert.equal(lessonRes.draft, true);
+    assert.equal(lessonRes.elementCount, 4);
+    assert.deepEqual(lessonRes.builderTarget, { targetType: 'lesson', targetId: lessonRes.createdId });
+
+    // 9. Append visual blocks to existing lesson + verify version checkpoint
+    const appendResp = await execAction(sessionA.token, {
+      courseId,
+      actionType: 'update_visual_blocks',
+      payload: {
+        targetType: 'lesson',
+        targetId: lessonRes.createdId,
+        targetTitle: 'Perfekt mit haben und sein',
+        mode: 'append',
+        elements: [
+          {
+            type: 'likert_poll',
+            title: 'Confidence Check',
+            pollMode: 'likert',
+            likertScale: 5,
+            likertLowLabel: 'Unsicher',
+            likertHighLabel: 'Sicher',
+          },
+        ],
+      },
+    });
+    assert.equal(appendResp.status, 201);
+    const appendRes = (await appendResp.json()) as { ok: boolean; elementCount?: number };
+    assert.equal(appendRes.ok, true);
+    assert.equal(appendRes.elementCount, 5);
+    const updatedLesson = await coursesRepo.findLessonById(lessonRes.createdId);
+    assert.ok(updatedLesson);
+    const lessonElements = (updatedLesson.elements as Array<{ type: string }>) ?? [];
+    const lessonVersions = (updatedLesson.versions as Array<{ label: string }>) ?? [];
+    assert.equal(lessonElements.length, 5);
+    assert.equal(lessonElements[4]?.type, 'likert_poll');
+    assert.ok(lessonVersions.some((v) => v.label === 'Before AI Studio update'));
+
+    // 10. Replace visual blocks on existing assignment + verify version checkpoint
+    const replaceAsgResp = await execAction(sessionA.token, {
+      courseId,
+      actionType: 'update_visual_blocks',
+      payload: {
+        targetType: 'assignment',
+        targetId: asgRes.createdId,
+        targetTitle: 'Textproduktion 7: Urlaub',
+        mode: 'replace',
+        elements: [
+          {
+            type: 'text',
+            title: 'Teil 1: Vorbereitung',
+            bodyText: 'Lesen Sie die Hinweise sorgfältig.',
+          },
+          {
+            type: 'writing',
+            title: 'Urlaubsbericht',
+            instruction: 'Schreiben Sie 100 Wörter im Perfekt.',
+            points: 80,
+          },
+        ],
+      },
+    });
+    assert.equal(replaceAsgResp.status, 201);
+    const updatedAsg = await assignmentsRepo.findAssignmentById(asgRes.createdId);
+    assert.ok(updatedAsg);
+    assert.equal(updatedAsg.elements?.length, 2);
+    assert.equal(updatedAsg.elements?.[1]?.type, 'writing');
+    assert.ok((updatedAsg.versions ?? []).some((v) => v.label === 'Before AI Studio update'));
+
     // Verify executed AI actions are logged in agent_tasks for the Agents tab
     const tasks = await coursesRepo.listAgentTasksForCourses([courseId]);
-    assert.ok(tasks.length >= 7);
+    assert.ok(tasks.length >= 10);
     assert.ok(tasks.every((task) => task.status === 'approved'));
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));

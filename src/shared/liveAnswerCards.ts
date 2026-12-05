@@ -5,6 +5,7 @@ import type {
   LiveAnswerOverride,
   LiveAnswerOverrides,
   LiveStudentAttempt,
+  StudentElementMediaRef,
 } from '../types/lms';
 import { groupIntoActivities } from './activities';
 import { getElementBilingualCopy } from './liveClassHelpers';
@@ -13,6 +14,7 @@ import {
   classifyLiveElement,
   evaluateClosedTokenAnswer,
   getElementClosedTokenKey,
+  isLiveAnswerableElement,
   parseStudentClosedListAnswer,
   type ClosedTokenLineVerdict,
   type StudentClosedListRow,
@@ -45,6 +47,8 @@ export interface LiveAnswerCard {
   verdict: LiveAnswerVerdict;
   possible: number;
   earned: number | null;
+  /** Structured uploaded media reference for `file_upload` answers. */
+  mediaRef?: StudentElementMediaRef | null;
 }
 
 export interface AutoSummary {
@@ -97,15 +101,25 @@ export interface LiveAnswerCardsResult {
   };
 }
 
-const ANSWERABLE_TYPES: ReadonlySet<ActivityElementType> = new Set([
-  'mcq',
-  'short_answer',
-  'sort_list',
-  'pair_match',
-  'gap_fill',
-  'writing',
-  'reflection',
-]);
+function parseMediaRef(value: unknown): StudentElementMediaRef | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.mediaId !== 'string' || !rec.mediaId.trim()) return null;
+  if (typeof rec.fileName !== 'string' || !rec.fileName.trim()) return null;
+  const kind =
+    rec.kind === 'image' || rec.kind === 'audio' || rec.kind === 'document'
+      ? rec.kind
+      : 'document';
+  return {
+    mediaId: rec.mediaId.trim(),
+    courseId: typeof rec.courseId === 'string' ? rec.courseId.trim() : undefined,
+    fileName: rec.fileName.trim(),
+    mimeType: typeof rec.mimeType === 'string' ? rec.mimeType : 'application/octet-stream',
+    sizeBytes: typeof rec.sizeBytes === 'number' && Number.isFinite(rec.sizeBytes) ? rec.sizeBytes : 0,
+    kind,
+    durationSec: typeof rec.durationSec === 'number' && Number.isFinite(rec.durationSec) ? rec.durationSec : undefined,
+  };
+}
 
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
@@ -147,6 +161,14 @@ function answerValue(element: ActivityElement, value: unknown): LiveAnswerValue 
       }
       return null;
     }
+    case 'multi_select': {
+      if (!Array.isArray(value)) return null;
+      return list(
+        value
+          .filter((idx): idx is number => typeof idx === 'number' && Number.isInteger(idx) && idx >= 0)
+          .map((idx) => text(element.options?.[idx]) ?? `Option ${idx + 1}`)
+      );
+    }
     case 'gap_fill':
     case 'sort_list':
       return Array.isArray(value) ? list(Array.from(value, text)) : text(value);
@@ -160,6 +182,51 @@ function answerValue(element: ActivityElement, value: unknown): LiveAnswerValue 
           return right === null ? [] : [`${left} → ${right}`];
         })
       );
+    }
+    case 'categorize': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const map = value as Record<string, unknown>;
+      const catById = new Map((element.categories ?? []).map((c) => [c.id, c.label]));
+      const items = element.categorizeItems ?? [];
+      return list(
+        items.flatMap((item) => {
+          const cid = typeof map[item.id] === 'string' ? (map[item.id] as string) : '';
+          if (!cid) return [];
+          return [`${item.text} → ${catById.get(cid) ?? cid}`];
+        })
+      );
+    }
+    case 'hotspot': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const rec = value as Record<string, unknown>;
+      if (typeof rec.xPct === 'number' && Number.isFinite(rec.xPct) && typeof rec.yPct === 'number' && Number.isFinite(rec.yPct)) {
+        return `(${Math.round(rec.xPct)}%, ${Math.round(rec.yPct)}%)`;
+      }
+      return null;
+    }
+    case 'likert_poll': {
+      const max = element.scaleMax ?? 5;
+      const statements = (element.scaleStatements ?? []).filter((s) => s.trim().length > 0);
+      if (Array.isArray(value)) {
+        return list(
+          value.map((v, idx) => {
+            if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+            return statements[idx] ? `${statements[idx]}: ${v}/${max}` : `${v}/${max}`;
+          })
+        );
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return `${value} / ${max}`;
+      }
+      return null;
+    }
+    case 'code_math':
+      return text(value);
+    case 'file_upload': {
+      const media = parseMediaRef(value);
+      if (!media) return null;
+      const kb = Math.max(1, Math.round(media.sizeBytes / 1024));
+      return `${media.fileName} (${kb} KB)`;
     }
     case 'writing':
     case 'reflection': {
@@ -179,10 +246,26 @@ function expectedValue(element: ActivityElement): LiveAnswerValue | null {
   switch (element.type) {
     case 'mcq':
       return answerValue(element, element.correctOptionIndex);
+    case 'multi_select':
+      return answerValue(element, element.correctOptionIndices);
     case 'gap_fill':
       return list((element.gapAnswers ?? []).map(text));
     case 'pair_match':
       return list((element.pairs ?? []).map(({ left, right }) => `${left} → ${right}`));
+    case 'categorize': {
+      const catById = new Map((element.categories ?? []).map((c) => [c.id, c.label]));
+      return list(
+        (element.categorizeItems ?? []).flatMap((item) =>
+          item.categoryId ? [`${item.text} → ${catById.get(item.categoryId) ?? item.categoryId}`] : []
+        )
+      );
+    }
+    case 'hotspot': {
+      if (element.hotspotMode !== 'quiz') return null;
+      const targets = (element.hotspots ?? []).filter((z) => z.isTarget !== false);
+      if (targets.length === 0) return null;
+      return list(targets.map((z) => `${z.label || 'Target'} (${Math.round(z.xPct)}%, ${Math.round(z.yPct)}%)`));
+    }
     case 'sort_list': {
       const tokens = getSortListAnswerKey(element);
       return list(tokens.length ? tokens : (element.sortItems ?? []).map(text));
@@ -352,7 +435,7 @@ function buildDeterministicAnswerLookup(
   // 5. Single-activity v1 deterministic slot match (`v1-<oldActId>-<slot>` -> `v1-<actId>-<slot>`)
   if (activityGroupCount === 1 && resolved.size === 0) {
     const nonAnswerableIds = new Set(
-      elements.filter((el) => !ANSWERABLE_TYPES.has(el.type)).map((el) => el.id)
+      elements.filter((el) => !isLiveAnswerableElement(el)).map((el) => el.id)
     );
     const unmatchedKeysBySlot = new Map<string, string[]>();
     for (const key of Object.keys(answers)) {
@@ -389,9 +472,9 @@ export function buildLiveAnswerCards(
   const overrides = answerOverrides ?? {};
   const cardsById = new Map<string, LiveAnswerCard>();
 
-  const answerableElements = elements.filter((el) => ANSWERABLE_TYPES.has(el.type));
+  const answerableElements = elements.filter(isLiveAnswerableElement);
   const nonAnswerableIds = new Set(
-    elements.filter((el) => !ANSWERABLE_TYPES.has(el.type)).map((el) => el.id)
+    elements.filter((el) => !isLiveAnswerableElement(el)).map((el) => el.id)
   );
   const resolvedAnswers = buildDeterministicAnswerLookup(
     elements,
@@ -520,6 +603,8 @@ export function buildLiveAnswerCards(
         ? explanation
         : null;
 
+    const mediaRef = element.type === 'file_upload' ? parseMediaRef(rawVal) : null;
+
     cardsById.set(element.id, {
       id: element.id,
       number: idx + 1,
@@ -539,6 +624,7 @@ export function buildLiveAnswerCards(
       verdict,
       possible,
       earned,
+      ...(mediaRef ? { mediaRef } : {}),
     });
   });
 
@@ -663,9 +749,9 @@ export function classifyLiveAttemptAnswersPresence(
     return { noRealAnswers: false, onlyReadConfirmations: false, unmappedAnswers: false };
   }
   const answers = attempt.answers ?? {};
-  const answerableElements = elements.filter((el) => ANSWERABLE_TYPES.has(el.type));
+  const answerableElements = elements.filter(isLiveAnswerableElement);
   const nonAnswerableIds = new Set(
-    elements.filter((el) => !ANSWERABLE_TYPES.has(el.type)).map((el) => el.id)
+    elements.filter((el) => !isLiveAnswerableElement(el)).map((el) => el.id)
   );
   const groups = groupIntoActivities(elements, activities, { legacy: 'per-element' });
   const resolved = buildDeterministicAnswerLookup(

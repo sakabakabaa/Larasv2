@@ -59,6 +59,7 @@ import {
   wrapUntrustedStudentInput,
 } from './server/ai/studentHelpPrompt.ts';
 import {
+  buildPrivateFileStoragePath,
   createSignedDownloadUrl,
   deletePrivateFileObject,
   detectSafeImageFormat,
@@ -110,6 +111,11 @@ import {
   isValidCourseFileVisibility,
   type CourseFileVisibility,
 } from './src/shared/fileVisibility.ts';
+import {
+  parseAiUsageRange,
+  validateLecturerOverrideInput,
+  validateQuotaDefaultsInput,
+} from './src/shared/aiUsageQuotas.ts';
 import {
   ATTENDANCE_SOURCE_ID,
   buildCourseGradebook,
@@ -6566,6 +6572,235 @@ app.get('/api/submissions/:submissionId/attachment-content', requireAuth, async 
   }
 });
 
+const MAX_ACTIVITY_MEDIA_BYTES = 15 * 1024 * 1024; // 15 MiB hard ceiling
+const ALLOWED_ACTIVITY_AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/x-m4a',
+  'audio/aac',
+]);
+const ALLOWED_ACTIVITY_DOC_MIMES: ReadonlyMap<string, string> = new Map([
+  ['application/pdf', 'application/pdf'],
+  ['text/plain', 'text/plain'],
+  ['text/markdown', 'text/markdown'],
+  ['text/csv', 'text/csv'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['application/msword', 'application/msword'],
+]);
+const ALLOWED_ACTIVITY_DOC_EXTS = /\.(pdf|txt|md|csv|docx|pptx|xlsx|doc)$/i;
+
+app.post('/api/courses/:courseId/activity-media', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Admin access requires user impersonation.' });
+    }
+    const courseId = String(req.params.courseId ?? '').trim();
+    if (!courseId || !/^[a-zA-Z0-9_-]{1,120}$/.test(courseId)) {
+      return res.status(400).json({ error: 'Invalid courseId.' });
+    }
+    const accessCheck =
+      user.role === 'dosen'
+        ? await assertLecturerOwnsCourse(user, courseId)
+        : await assertUserCanAccessCourse(user, courseId);
+    if (!accessCheck.ok) {
+      return res.status(accessCheck.status).json({ error: accessCheck.error });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const rawFileName = typeof body.fileName === 'string' ? path.basename(body.fileName).trim() : '';
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType.split(';')[0].trim().toLowerCase() : '';
+    const rawBase64 = typeof body.contentBase64 === 'string' ? body.contentBase64 : '';
+    const rawKind = body.kind;
+    const rawDuration = body.durationSec;
+
+    if (!rawFileName || rawFileName.length > 200) {
+      return res.status(400).json({ error: 'Valid fileName is required.' });
+    }
+    if (rawKind !== 'document' && rawKind !== 'image' && rawKind !== 'audio') {
+      return res.status(400).json({ error: 'kind must be document, image, or audio.' });
+    }
+    if (!rawBase64) {
+      return res.status(400).json({ error: 'File payload is required.' });
+    }
+
+    const cleanB64 = rawBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    const buffer = Buffer.from(cleanB64, 'base64');
+    if (buffer.byteLength === 0) {
+      return res.status(400).json({ error: 'Uploaded file is empty.' });
+    }
+    if (buffer.byteLength > MAX_ACTIVITY_MEDIA_BYTES) {
+      return res.status(400).json({ error: 'File exceeds the 15 MB upload limit.' });
+    }
+
+    let verifiedMime: string;
+    if (rawKind === 'image') {
+      const detected = detectSafeImageFormat(buffer);
+      if (!detected) {
+        return res.status(415).json({ error: 'Only PNG, JPEG, and WebP images are allowed.' });
+      }
+      verifiedMime = detected.mimeType;
+    } else if (rawKind === 'audio') {
+      if (!ALLOWED_ACTIVITY_AUDIO_MIMES.has(rawMime)) {
+        return res.status(415).json({ error: 'Unsupported audio format.' });
+      }
+      verifiedMime = rawMime === 'audio/mp3' ? 'audio/mpeg' : rawMime;
+    } else {
+      const mapped = ALLOWED_ACTIVITY_DOC_MIMES.get(rawMime);
+      if (!mapped && !ALLOWED_ACTIVITY_DOC_EXTS.test(rawFileName)) {
+        return res.status(415).json({ error: 'Unsupported document format. Use PDF, DOCX, PPTX, XLSX, TXT, or CSV.' });
+      }
+      if (rawMime === 'text/html' || rawMime === 'image/svg+xml' || /\.(html?|svg|js|mjs|exe|sh)$/i.test(rawFileName)) {
+        return res.status(415).json({ error: 'Active script or HTML files are not permitted.' });
+      }
+      verifiedMime = mapped || 'application/octet-stream';
+    }
+
+    const durationSec =
+      typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration >= 0 && rawDuration <= 7200
+        ? Math.round(rawDuration)
+        : undefined;
+
+    const mediaId = `am_${crypto.randomUUID().replace(/-/g, '')}`;
+    const safeFileName = rawFileName.replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 160) || `upload-${mediaId}`;
+
+    const uploaded = await uploadPrivateFileObject({
+      courseId,
+      fileId: mediaId,
+      fileName: safeFileName,
+      buffer,
+      mimeType: verifiedMime,
+    });
+
+    const metaRecord = {
+      mediaId,
+      courseId,
+      uploaderUserId: user.id,
+      fileName: safeFileName,
+      mimeType: verifiedMime,
+      sizeBytes: buffer.byteLength,
+      kind: rawKind,
+      ...(durationSec !== undefined ? { durationSec } : {}),
+      storagePath: uploaded.storagePath,
+      createdAt: new Date().toISOString(),
+    };
+
+    await uploadPrivateFileObject({
+      courseId,
+      fileId: mediaId,
+      fileName: '__meta.json',
+      buffer: Buffer.from(JSON.stringify(metaRecord), 'utf8'),
+      mimeType: 'application/json',
+    });
+
+    res.status(201).json({
+      media: {
+        mediaId,
+        courseId,
+        fileName: safeFileName,
+        mimeType: verifiedMime,
+        sizeBytes: buffer.byteLength,
+        kind: rawKind,
+        ...(durationSec !== undefined ? { durationSec } : {}),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/courses/:courseId/activity-media/:mediaId/content', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+      return res.status(403).json({ error: 'Admin access requires user impersonation.' });
+    }
+    const courseId = String(req.params.courseId ?? '').trim();
+    const mediaId = String(req.params.mediaId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(courseId) || !/^am_[a-f0-9]{16,64}$/.test(mediaId)) {
+      return res.status(400).json({ error: 'Invalid media identifier.' });
+    }
+
+    const metaPath = buildPrivateFileStoragePath({
+      courseId,
+      fileId: mediaId,
+      fileName: '__meta.json',
+    });
+    const metaBuf = await readPrivateFileObject(metaPath);
+    if (!metaBuf) {
+      return res.status(404).json({ error: 'Media item not found.' });
+    }
+
+    let meta: {
+      mediaId: string;
+      courseId: string;
+      uploaderUserId: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      kind: string;
+      storagePath: string;
+    };
+    try {
+      meta = JSON.parse(metaBuf.toString('utf8'));
+    } catch {
+      return res.status(404).json({ error: 'Media metadata corrupted.' });
+    }
+
+    if (meta.courseId !== courseId || meta.mediaId !== mediaId) {
+      return res.status(404).json({ error: 'Media item not found.' });
+    }
+
+    if (user.role === 'dosen') {
+      const ownCheck = await assertLecturerOwnsCourse(user, courseId);
+      if (!ownCheck.ok) return res.status(ownCheck.status).json({ error: ownCheck.error });
+    } else if (user.role === 'mahasiswa') {
+      const accessCheck = await assertUserCanAccessCourse(user, courseId);
+      if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
+      if (meta.uploaderUserId !== user.id) {
+        return res.status(403).json({ error: 'You can only access your own uploaded media.' });
+      }
+    }
+
+    const buffer = await readPrivateFileObject(meta.storagePath);
+    if (!buffer) {
+      return res.status(404).json({ error: 'Stored media file not found.' });
+    }
+
+    if (req.query.download === '1') {
+      res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${sanitizeInlineHeaderFileName(meta.fileName)}"`
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Length', String(buffer.byteLength));
+      res.send(buffer);
+      return;
+    }
+
+    sendInlinePreviewBuffer(req, res, {
+      buffer,
+      mimeType: meta.mimeType || 'application/octet-stream',
+      fileName: meta.fileName,
+      previewSource: 'binary',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const lecturer = req.authUser!;
@@ -10710,6 +10945,112 @@ app.get('/api/ai/status', requireAuth, requireRole('dosen', 'admin'), async (_re
   }
 });
 
+app.get('/api/ai/lecturer-usage', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const summary = await aiSettingsRepo.getLecturerMonthlyUsageSummary(lecturer.id);
+    res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/ai-usage', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const range = parseAiUsageRange(req.query.range);
+    const analytics = await aiSettingsRepo.getAdminAiUsageAnalytics(range);
+    res.json(analytics);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/admin/ai-quotas/defaults', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const check = validateQuotaDefaultsInput(req.body);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+    const quotaDefaults = await aiSettingsRepo.updateAiQuotaDefaults(check.value);
+    await auditRepo.appendAudit({
+      category: 'ai',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Updated AI Monthly Quota Defaults',
+      target: 'Institutional AI Quotas',
+      details: `Tokens/mo: ${quotaDefaults.monthlyTokenLimit.toLocaleString()}, Generations/mo: ${quotaDefaults.monthlyGenerationLimit}, Warning: ${quotaDefaults.warningThresholdPct}%.`,
+    });
+    return res.json({ quotaDefaults });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/ai-quotas/lecturers/:lecturerId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const lecturerId = String(req.params.lecturerId ?? '').trim();
+    if (!lecturerId) {
+      return res.status(400).json({ error: 'lecturerId is required.' });
+    }
+    const targetUser = await usersRepo.findUserById(lecturerId);
+    if (!targetUser || targetUser.role !== 'dosen') {
+      return res.status(404).json({ error: 'Lecturer account not found.' });
+    }
+    const check = validateLecturerOverrideInput(req.body);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+    const override = await aiSettingsRepo.upsertLecturerQuotaOverride({
+      lecturerId,
+      monthlyTokenLimit: check.value.monthlyTokenLimit,
+      monthlyGenerationLimit: check.value.monthlyGenerationLimit,
+      note: check.value.note,
+      updatedBy: admin.id,
+    });
+    await auditRepo.appendAudit({
+      category: 'ai',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Updated Lecturer AI Quota Override',
+      target: targetUser.name,
+      targetId: targetUser.id,
+      details: `Tokens/mo: ${override.monthlyTokenLimit?.toLocaleString() ?? 'Default'}, Generations/mo: ${override.monthlyGenerationLimit ?? 'Default'}${override.note ? ` (${override.note})` : ''}.`,
+    });
+    return res.json({ override });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/admin/ai-quotas/lecturers/:lecturerId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const lecturerId = String(req.params.lecturerId ?? '').trim();
+    if (!lecturerId) {
+      return res.status(400).json({ error: 'lecturerId is required.' });
+    }
+    const targetUser = await usersRepo.findUserById(lecturerId);
+    await aiSettingsRepo.deleteLecturerQuotaOverride(lecturerId);
+    await auditRepo.appendAudit({
+      category: 'ai',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Reset Lecturer AI Quota Override',
+      target: targetUser?.name ?? lecturerId,
+      targetId: lecturerId,
+      details: 'Reverted lecturer monthly AI quota back to institutional defaults.',
+    });
+    return res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/ai/settings', requireAuth, requireAdmin, async (_req: AuthedRequest, res, next) => {
   try {
     const state = await aiSettingsRepo.getAiSettingsState({ includeInactive: true });
@@ -10990,7 +11331,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
     pinnedRpsWeeks,
   } = req.body as {
     message?: string;
-    toolAction?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
+    toolAction?: 'chat' | 'build_visual' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
     courseId?: string;
     history?: LecturerChatHistoryItem[];
     agentMode?: boolean;

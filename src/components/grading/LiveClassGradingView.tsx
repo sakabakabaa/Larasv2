@@ -88,6 +88,7 @@ import { UnsavedChangesModal } from './GradingModals';
 import { GradingWorkspaceFrame } from './GradingWorkspaceFrame';
 import { LiveAiReviewPanel } from './LiveAiReviewPanel';
 import { LiveGradingAnswers } from './LiveGradingAnswers';
+import { LivePollDistributionCard } from './LivePollDistributionCard';
 
 type LiveRailSort = 'roster' | 'name-asc' | 'needs-review-first';
 type LiveRailStatusFilter = LiveAttemptGradingStatus | 'ai_suggested';
@@ -2007,26 +2008,30 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                   </div>
                 </div>
               ) : cardsResult ? (
-                <LiveGradingAnswers
-                  resetKey={`${session.id}:${selectedRow.student.id}`}
-                  cardsResult={cardsResult}
-                  readOnly={isLocked}
-                  hasStoredScore={hasStoredScore}
-                  onToggleOverride={handleToggleOverride}
-                  annotations={selectedAttempt.annotations}
-                  aiDraft={selectedAttempt.aiDraft}
-                  aiEligibilityByElementId={aiEligibilityByElementId}
-                  activeMarkId={activeMarkId}
-                  onSelectMark={setActiveMarkId}
-                  onAddAnnotation={handleAddAnnotation}
-                  onUpdateAnnotation={handleUpdateAnnotation}
-                  onDeleteAnnotation={handleDeleteAnnotation}
-                  onReviewAiFinding={handleReviewAiFinding}
-                  onGenerateElementAi={handleGenerateElementAi}
-                  aiBusyElementId={aiBusyElementId}
-                  reviewBusy={reviewBusy}
-                  onFocusFeedback={handleFocusFeedback}
-                />
+                <>
+                  <LivePollDistributionCard session={session} />
+                  <LiveGradingAnswers
+                    resetKey={`${session.id}:${selectedRow.student.id}`}
+                    courseId={courseId}
+                    cardsResult={cardsResult}
+                    readOnly={isLocked}
+                    hasStoredScore={hasStoredScore}
+                    onToggleOverride={handleToggleOverride}
+                    annotations={selectedAttempt.annotations}
+                    aiDraft={selectedAttempt.aiDraft}
+                    aiEligibilityByElementId={aiEligibilityByElementId}
+                    activeMarkId={activeMarkId}
+                    onSelectMark={setActiveMarkId}
+                    onAddAnnotation={handleAddAnnotation}
+                    onUpdateAnnotation={handleUpdateAnnotation}
+                    onDeleteAnnotation={handleDeleteAnnotation}
+                    onReviewAiFinding={handleReviewAiFinding}
+                    onGenerateElementAi={handleGenerateElementAi}
+                    aiBusyElementId={aiBusyElementId}
+                    reviewBusy={reviewBusy}
+                    onFocusFeedback={handleFocusFeedback}
+                  />
+                </>
               ) : null}
             </div>
           </div>

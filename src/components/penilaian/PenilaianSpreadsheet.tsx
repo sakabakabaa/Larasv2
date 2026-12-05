@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import type { Course } from '../../types/lms';
 import type { ClassSection } from '../../data/api/types';
+import { AnimatedPopover } from '../motion';
 import type {
   ResolvedGradebookColumn,
   ResolvedStudentRow,
@@ -1450,12 +1451,13 @@ export const PenilaianSpreadsheet = forwardRef<
                 )}
               </button>
 
-              {filterPopoverOpen && (
-                <div
-                  role="menu"
-                  aria-label={t('penilaian.toolbar.filterStatusTitle')}
-                  className="absolute left-0 mt-1.5 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 p-2 space-y-1"
-                >
+              <AnimatedPopover
+                open={filterPopoverOpen}
+                placement="bottom-left"
+                role="menu"
+                ariaLabel={t('penilaian.toolbar.filterStatusTitle')}
+                className="absolute left-0 mt-1.5 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 p-2 space-y-1"
+              >
                   <div className="flex items-center justify-between px-2 py-1">
                     <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
                       {t('penilaian.toolbar.filterStatusTitle')}
@@ -1498,8 +1500,7 @@ export const PenilaianSpreadsheet = forwardRef<
                       );
                     })}
                   </div>
-                </div>
-              )}
+              </AnimatedPopover>
             </div>
 
             {/* Quick reset chip when any filter is active */}
@@ -1569,12 +1570,13 @@ export const PenilaianSpreadsheet = forwardRef<
                 )}
               </button>
 
-              {settingsPopoverOpen && (
-                <div
-                  role="dialog"
-                  aria-label={t('penilaian.toolbar.settingsTitle')}
-                  className="absolute right-0 mt-1.5 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 overflow-hidden"
-                >
+              <AnimatedPopover
+                open={settingsPopoverOpen}
+                placement="bottom-right"
+                role="dialog"
+                ariaLabel={t('penilaian.toolbar.settingsTitle')}
+                className="absolute right-0 mt-1.5 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 overflow-hidden"
+              >
                   {/* Section 1: Jump to column */}
                   <div className="p-3.5 space-y-2">
                     <span className="text-[11px] font-semibold text-[var(--text-ink-2)] block">
@@ -2091,8 +2093,7 @@ export const PenilaianSpreadsheet = forwardRef<
                       )}
                     </div>
                   </div>
-                </div>
-              )}
+              </AnimatedPopover>
             </div>
 
             {/* Expand / Exit full view toggle button */}
@@ -2376,8 +2377,13 @@ export const PenilaianSpreadsheet = forwardRef<
                           <PinOff className="w-3 h-3" />
                         )}
                       </button>
-                      {openSummaryMenu && (
-                        <div className="absolute right-0 mt-1 w-60 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs normal-case tracking-normal font-normal text-[var(--text-ink)]">
+                      <AnimatedPopover
+                        open={openSummaryMenu}
+                        placement="bottom-right"
+                        role="menu"
+                        ariaLabel={t('penilaian.action.more')}
+                        className="absolute right-0 mt-1 w-60 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs normal-case tracking-normal font-normal text-[var(--text-ink)]"
+                      >
                           <button
                             type="button"
                             onClick={() => {
@@ -2413,8 +2419,7 @@ export const PenilaianSpreadsheet = forwardRef<
                             <RotateCcw className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
                             <span>{t('penilaian.colMenu.resetWidths')}</span>
                           </button>
-                        </div>
-                      )}
+                      </AnimatedPopover>
                     </div>
                   </div>
                 </div>
@@ -2812,11 +2817,13 @@ export const PenilaianSpreadsheet = forwardRef<
                         })()}
 
                         {/* Column header action menu */}
-                        {menuOpen && (
-                          <div
-                            data-penilaian-popover
-                            className="absolute left-1 top-full mt-1 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl z-50 py-1 text-xs text-[var(--text-ink)]"
-                          >
+                        <AnimatedPopover
+                          open={menuOpen}
+                          placement="bottom-left"
+                          role="menu"
+                          dataPenilaianPopover
+                          className="absolute left-1 top-full mt-1 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl z-50 py-1 text-xs text-[var(--text-ink)]"
+                        >
                             <button
                               type="button"
                               onClick={() => {
@@ -2881,8 +2888,7 @@ export const PenilaianSpreadsheet = forwardRef<
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>{t('penilaian.colMenu.delete')}</span>
                             </button>
-                          </div>
-                        )}
+                        </AnimatedPopover>
 
                         {/* 6px Right-edge Resize Handle */}
                         <div

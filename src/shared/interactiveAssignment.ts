@@ -27,6 +27,7 @@ export function isInteractiveAssignment(
 export function sanitizeActivityElementForStudent(element: ActivityElement): ActivityElement {
   const {
     correctOptionIndex: _correctOptionIndex,
+    correctOptionIndices: _correctOptionIndices,
     answerKeyText: _answerKeyText,
     gapAnswers: _gapAnswers,
     explanation: _explanation,
@@ -43,6 +44,20 @@ export function sanitizeActivityElementForStudent(element: ActivityElement): Act
     return {
       ...rest,
       pairs: rest.pairs.map((p, idx) => ({ left: p.left, right: decoupledRights[idx] })),
+    };
+  }
+
+  if (rest.type === 'categorize' && Array.isArray(rest.categorizeItems)) {
+    return {
+      ...rest,
+      categorizeItems: rest.categorizeItems.map(({ id, text }) => ({ id, text })),
+    };
+  }
+
+  if (rest.type === 'hotspot' && rest.hotspotMode === 'quiz') {
+    return {
+      ...rest,
+      hotspots: [],
     };
   }
 
@@ -343,6 +358,213 @@ export function validateElementAnswersPayload(
         break;
       }
 
+      case 'multi_select': {
+        const optionCount = element.options?.length ?? 0;
+        if (
+          !Array.isArray(val) ||
+          val.length > Math.max(optionCount, 100) ||
+          !val.every(
+            (idx) =>
+              typeof idx === 'number' &&
+              Number.isInteger(idx) &&
+              idx >= 0 &&
+              (optionCount === 0 || idx < optionCount)
+          )
+        ) {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Answer for multi-select element "${key}" must be an array of valid option indices.`,
+          };
+        }
+        clean[key] = Array.from(new Set(val as number[])).sort((a, b) => a - b);
+        break;
+      }
+
+      case 'categorize': {
+        if (!isPlainRecord(val)) {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Answer for categorize element "${key}" must be an object mapping item ids to category ids.`,
+          };
+        }
+        const items = element.categorizeItems ?? [];
+        const validItemIds = new Set(items.map((it) => it.id));
+        const validCategoryIds = new Set((element.categories ?? []).map((cat) => cat.id));
+        const normalizedMap: Record<string, string> = {};
+        for (const [itemId, catId] of Object.entries(val)) {
+          if (typeof catId !== 'string') {
+            return {
+              ok: false,
+              code: 'invalid_answer_type',
+              elementId: key,
+              error: `Categorize answer for element "${key}" must map strings to strings.`,
+            };
+          }
+          if (items.length > 0 && !validItemIds.has(itemId)) {
+            return {
+              ok: false,
+              code: 'invalid_answer_type',
+              elementId: key,
+              error: `Categorize answer for element "${key}" contains an unknown item.`,
+            };
+          }
+          if (catId !== '' && validCategoryIds.size > 0 && !validCategoryIds.has(catId)) {
+            return {
+              ok: false,
+              code: 'invalid_answer_type',
+              elementId: key,
+              error: `Categorize answer for element "${key}" contains an unknown category.`,
+            };
+          }
+          if (catId !== '') {
+            normalizedMap[itemId] = catId;
+          }
+        }
+        clean[key] = normalizedMap;
+        break;
+      }
+
+      case 'hotspot': {
+        if (!isPlainRecord(val)) {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Answer for hotspot element "${key}" must be an object with xPct and yPct coordinates.`,
+          };
+        }
+        const xPct = val.xPct;
+        const yPct = val.yPct;
+        if (
+          typeof xPct !== 'number' ||
+          !Number.isFinite(xPct) ||
+          xPct < 0 ||
+          xPct > 100 ||
+          typeof yPct !== 'number' ||
+          !Number.isFinite(yPct) ||
+          yPct < 0 ||
+          yPct > 100
+        ) {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Hotspot coordinates for "${key}" must be numbers between 0 and 100.`,
+          };
+        }
+        clean[key] = {
+          xPct: Math.round(xPct * 100) / 100,
+          yPct: Math.round(yPct * 100) / 100,
+        };
+        break;
+      }
+
+      case 'likert_poll': {
+        const min = typeof element.scaleMin === 'number' && Number.isFinite(element.scaleMin) ? element.scaleMin : 1;
+        const max = typeof element.scaleMax === 'number' && Number.isFinite(element.scaleMax) ? element.scaleMax : 5;
+        const statements = (element.scaleStatements ?? []).filter((s) => s.trim().length > 0);
+        if (statements.length > 1) {
+          if (
+            !Array.isArray(val) ||
+            val.length > statements.length ||
+            !val.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max)
+          ) {
+            return {
+              ok: false,
+              code: 'invalid_answer_type',
+              elementId: key,
+              error: `Answer for rating scale "${key}" must be an array of integers between ${min} and ${max}.`,
+            };
+          }
+          clean[key] = val;
+        } else if (typeof val === 'number' && Number.isInteger(val) && val >= min && val <= max) {
+          clean[key] = val;
+        } else if (
+          Array.isArray(val) &&
+          val.length === 1 &&
+          typeof val[0] === 'number' &&
+          Number.isInteger(val[0]) &&
+          val[0] >= min &&
+          val[0] <= max
+        ) {
+          clean[key] = val[0];
+        } else {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Answer for rating scale "${key}" must be an integer between ${min} and ${max}.`,
+          };
+        }
+        break;
+      }
+
+      case 'code_math': {
+        if (typeof val !== 'string') {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Answer for code/math element "${key}" must be a string.`,
+          };
+        }
+        clean[key] = val;
+        break;
+      }
+
+      case 'file_upload': {
+        if (!isPlainRecord(val)) {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Answer for media submission "${key}" must be a media reference object.`,
+          };
+        }
+        const mediaId = typeof val.mediaId === 'string' ? val.mediaId.trim() : '';
+        const fileName = typeof val.fileName === 'string' ? val.fileName.trim() : '';
+        const mimeType = typeof val.mimeType === 'string' ? val.mimeType.trim() : '';
+        const sizeBytes = typeof val.sizeBytes === 'number' && Number.isFinite(val.sizeBytes) ? val.sizeBytes : -1;
+        const kind = val.kind;
+        if (
+          !mediaId ||
+          !/^[a-zA-Z0-9_-]{4,120}$/.test(mediaId) ||
+          !fileName ||
+          fileName.length > 260 ||
+          !mimeType ||
+          mimeType.length > 120 ||
+          sizeBytes < 0 ||
+          sizeBytes > 20 * 1024 * 1024 ||
+          (kind !== 'document' && kind !== 'image' && kind !== 'audio')
+        ) {
+          return {
+            ok: false,
+            code: 'invalid_answer_type',
+            elementId: key,
+            error: `Invalid media upload reference for element "${key}".`,
+          };
+        }
+        const cleanRef: Record<string, unknown> = {
+          mediaId,
+          fileName,
+          mimeType,
+          sizeBytes: Math.round(sizeBytes),
+          kind,
+        };
+        if (typeof val.courseId === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(val.courseId.trim())) {
+          cleanRef.courseId = val.courseId.trim();
+        }
+        if (typeof val.durationSec === 'number' && Number.isFinite(val.durationSec) && val.durationSec >= 0 && val.durationSec <= 7200) {
+          cleanRef.durationSec = Math.round(val.durationSec);
+        }
+        clean[key] = cleanRef;
+        break;
+      }
+
       case 'read_confirm': {
         if (typeof val !== 'boolean') {
           return {
@@ -442,10 +664,34 @@ export function scoreInteractiveAssignment(
         isCorrect: max > 0 ? earned === max : null,
         needsLecturerGrading: false,
       };
+    } else if (element.type === 'likert_poll') {
+      if (max > 0) {
+        hasAutoGradable = true;
+        autoMaxPoints += max;
+        const earned = isElementAnswered(element, answers[element.id]) ? max : 0;
+        autoScore += earned;
+        perElement[element.id] = {
+          earned,
+          max,
+          autoGradable: true,
+          isCorrect: earned === max,
+          needsLecturerGrading: false,
+        };
+      } else {
+        perElement[element.id] = {
+          earned: null,
+          max: 0,
+          autoGradable: false,
+          isCorrect: null,
+          needsLecturerGrading: false,
+        };
+      }
     } else if (
       element.type === 'short_answer' ||
       element.type === 'writing' ||
       element.type === 'reflection' ||
+      element.type === 'file_upload' ||
+      (element.type === 'code_math' && isElementRequired(element)) ||
       (element.type === 'passage' && isElementRequired(element))
     ) {
       if (max > 0 || isElementRequired(element)) {
@@ -530,6 +776,56 @@ export function formatElementAnswerText(element: ActivityElement, answer: unknow
             })
             .join('; ')
         : '';
+    case 'multi_select':
+      if (Array.isArray(answer)) {
+        return answer
+          .filter((idx): idx is number => typeof idx === 'number' && Number.isInteger(idx) && idx >= 0)
+          .map((idx) => {
+            const opt = element.options?.[idx];
+            const letter = String.fromCharCode(65 + idx);
+            return opt ? `${letter}. ${opt}` : letter;
+          })
+          .join('; ');
+      }
+      return '';
+    case 'categorize':
+      if (isPlainRecord(answer)) {
+        const catById = new Map((element.categories ?? []).map((c) => [c.id, c.label]));
+        const items = element.categorizeItems ?? [];
+        return items
+          .filter((it) => typeof answer[it.id] === 'string' && answer[it.id] !== '')
+          .map((it) => `${it.text} -> ${catById.get(String(answer[it.id])) ?? String(answer[it.id])}`)
+          .join('; ');
+      }
+      return '';
+    case 'hotspot':
+      if (isPlainRecord(answer) && typeof answer.xPct === 'number' && typeof answer.yPct === 'number') {
+        return `(${Math.round(answer.xPct)}%, ${Math.round(answer.yPct)}%)`;
+      }
+      return '';
+    case 'likert_poll': {
+      const max = element.scaleMax ?? 5;
+      const statements = (element.scaleStatements ?? []).filter((s) => s.trim().length > 0);
+      if (Array.isArray(answer)) {
+        return answer
+          .map((v, idx) =>
+            statements[idx] ? `${statements[idx]}: ${v}/${max}` : `${v}/${max}`
+          )
+          .join(' | ');
+      }
+      return typeof answer === 'number' ? `${answer}/${max}` : '';
+    }
+    case 'code_math':
+      return typeof answer === 'string' ? answer.trim() : '';
+    case 'file_upload':
+      if (isPlainRecord(answer) && typeof answer.fileName === 'string') {
+        const kb =
+          typeof answer.sizeBytes === 'number' && Number.isFinite(answer.sizeBytes)
+            ? ` (${Math.max(1, Math.round(answer.sizeBytes / 1024))} KB)`
+            : '';
+        return `${answer.fileName}${kb}`;
+      }
+      return '';
     case 'read_confirm':
       return answer === true ? 'Confirmed' : '';
     default:

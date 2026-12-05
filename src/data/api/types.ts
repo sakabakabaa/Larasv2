@@ -7,6 +7,8 @@ import {
   ActivityElement,
   ActivityMeta,
   ActivityVersion,
+  ElementMediaKind,
+  StudentElementMediaRef,
   AgentTask,
   AIDraftEvaluation,
   AIRecommendation,
@@ -101,12 +103,32 @@ import type {
   LecturerActivePageContext,
   LecturerChatHistoryItem,
 } from '../../shared/lecturerAssistant';
+import type {
+  AdminAiDailyPoint,
+  AdminAiLecturerRow,
+  AdminAiUsageAnalytics,
+  AiFeatureUsageItem,
+  AiLecturerQuotaOverride,
+  AiQuotaDefaults,
+  AiQuotaWarningStatus,
+  AiUsageRange,
+  LecturerMonthlyUsageSummary,
+} from '../../shared/aiUsageQuotas';
 
 export type {
+  AdminAiDailyPoint,
+  AdminAiLecturerRow,
+  AdminAiUsageAnalytics,
+  AiFeatureUsageItem,
+  AiLecturerQuotaOverride,
+  AiQuotaDefaults,
+  AiQuotaWarningStatus,
+  AiUsageRange,
   DirectoryRoleFilter,
   DirectoryStatusFilter,
   InAppReportCategory,
   LastLoginFilter,
+  LecturerMonthlyUsageSummary,
   PipelineStatus,
   SlaState,
   TicketPriority,
@@ -1821,6 +1843,17 @@ export interface BuilderApi {
     payload: { text?: string; fileName?: string; mimeType?: string; contentBase64?: string },
     requestId: string
   ): Promise<Result<{ elements: Array<Record<string, unknown>> }>>;
+  uploadActivityMedia(
+    courseId: string,
+    payload: {
+      fileName: string;
+      mimeType: string;
+      contentBase64: string;
+      kind: ElementMediaKind;
+      durationSec?: number;
+    },
+    requestId: string
+  ): Promise<Result<{ media: StudentElementMediaRef }>>;
 }
 
 export interface AssignmentParticipantDto {
@@ -2420,6 +2453,25 @@ export interface SupportApi {
 
 export interface AiApi {
   status(): Promise<Result<RedactedAiStatus>>;
+  getLecturerUsage(): Promise<Result<LecturerMonthlyUsageSummary>>;
+  getAdminUsage(range?: AiUsageRange): Promise<Result<AdminAiUsageAnalytics>>;
+  updateQuotaDefaults(
+    payload: AiQuotaDefaults,
+    requestId: string
+  ): Promise<Result<{ quotaDefaults: AiQuotaDefaults }>>;
+  setLecturerQuotaOverride(
+    lecturerId: string,
+    payload: {
+      monthlyTokenLimit: number | null;
+      monthlyGenerationLimit: number | null;
+      note?: string | null;
+    },
+    requestId: string
+  ): Promise<Result<{ override: AiLecturerQuotaOverride }>>;
+  resetLecturerQuotaOverride(
+    lecturerId: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
   getSettings(): Promise<Result<AISettingsPayload>>;
   listProviderModels(providerId: string): Promise<Result<{ models: string[] }>>;
   saveProvider(

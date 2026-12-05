@@ -32,6 +32,7 @@ import { formatIsoTimestamp } from '../../utils/formatters';
 import { liveGradingRoute, type ActiveRoute } from '../../shared/navigation';
 import { routeToPath } from '../../shared/navigationHistory';
 import { LogoLoader } from '../states';
+import { AnimatedPopover } from '../motion';
 import {
   buildCourseGradebook,
   type ResolvedGradebookColumn,
@@ -1808,21 +1809,26 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             >
               <MoreHorizontal className="w-4 h-4" />
             </button>
-            {moreMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 py-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setChangeSetsOpen(true);
-                  }}
-                  className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
-                >
-                  <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                  <span>{t('penilaian.action.changeSets')}</span>
-                </button>
-              </div>
-            )}
+            <AnimatedPopover
+              open={moreMenuOpen}
+              placement="bottom-right"
+              role="menu"
+              ariaLabel={t('penilaian.action.more')}
+              className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 py-1 text-xs"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setChangeSetsOpen(true);
+                }}
+                className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+              >
+                <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+                <span>{t('penilaian.action.changeSets')}</span>
+              </button>
+            </AnimatedPopover>
           </div>
         </div>
       </header>
@@ -2127,8 +2133,13 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                     >
                       <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
                     </button>
-                    {focusMoreMenuOpen && (
-                      <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs">
+                    <AnimatedPopover
+                      open={focusMoreMenuOpen}
+                      placement="bottom-right"
+                      role="menu"
+                      ariaLabel={t('penilaian.expand.moreActionsAria')}
+                      className="absolute right-0 mt-1.5 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs"
+                    >
                         <button
                           type="button"
                           disabled={!scopedLedger || scopedLedger.rows.length === 0 || publishing}
@@ -2190,8 +2201,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                           <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
                           <span>{t('penilaian.action.changeSets')}</span>
                         </button>
-                      </div>
-                    )}
+                    </AnimatedPopover>
                   </div>
 
                   {/* Exit focus mode button */}

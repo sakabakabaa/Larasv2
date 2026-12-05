@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Archive, ArchiveRestore, ArrowRight, MoreHorizontal, Radio } from 'lucide-react';
+import { AnimatedPortalPopover } from '../motion';
 import type { Course, LiveClassSession } from '../../types/lms';
 import type { TranslateFn } from '../../i18n';
 import type {
@@ -306,39 +306,35 @@ const CourseOverflowMenu: React.FC<{
         <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
       </button>
 
-      {open &&
-        coords &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ top: coords.top, left: coords.left }}
-            className="fixed z-50 w-[196px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-lg"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onSelect(course, !isArchived);
-              }}
-              className="w-full min-h-[40px] sm:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors text-left"
-            >
-              {isArchived ? (
-                <ArchiveRestore className="w-3.5 h-3.5 text-[var(--text-ink-2)] shrink-0" aria-hidden="true" />
-              ) : (
-                <Archive className="w-3.5 h-3.5 text-[var(--text-ink-2)] shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {isArchived
-                  ? t('coursesDir.action.restoreCourse')
-                  : t('coursesDir.action.archiveCourse')}
-              </span>
-            </button>
-          </div>,
-          document.body
-        )}
+      <AnimatedPortalPopover
+        open={open && Boolean(coords)}
+        placement="bottom-right"
+        role="menu"
+        panelRef={menuRef}
+        style={coords ? { top: coords.top, left: coords.left } : undefined}
+        className="fixed z-50 w-[196px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-lg"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setOpen(false);
+            onSelect(course, !isArchived);
+          }}
+          className="w-full min-h-[40px] sm:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors text-left"
+        >
+          {isArchived ? (
+            <ArchiveRestore className="w-3.5 h-3.5 text-[var(--text-ink-2)] shrink-0" aria-hidden="true" />
+          ) : (
+            <Archive className="w-3.5 h-3.5 text-[var(--text-ink-2)] shrink-0" aria-hidden="true" />
+          )}
+          <span>
+            {isArchived
+              ? t('coursesDir.action.restoreCourse')
+              : t('coursesDir.action.archiveCourse')}
+          </span>
+        </button>
+      </AnimatedPortalPopover>
     </>
   );
 };

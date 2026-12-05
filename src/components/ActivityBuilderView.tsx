@@ -4,11 +4,14 @@ import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
+  BarChart3,
   BookOpen,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
+  Code2,
   Columns2,
   Copy,
   Download,
@@ -25,6 +28,7 @@ import {
   Link2,
   ListChecks,
   ListOrdered,
+  MapPin,
   MessageSquare,
   Monitor,
   PenTool,
@@ -114,6 +118,7 @@ import {
   AssignmentAiDraftModal,
   type GeneratedAssignmentDraft,
 } from './builder/AssignmentAiDraftModal';
+import { NewElementInspectors } from './builder/NewElementInspectors';
 import {
   InspectorTabs,
   PanelHeader,
@@ -165,10 +170,18 @@ const ELEMENT_TYPE_SHORT_LABEL_KEYS: Record<ActivityElementType, TranslationKey>
   link_file: 'builder.elementShort.link_file',
   explainer: 'builder.elementShort.explainer',
   mcq: 'builder.elementShort.mcq',
+  multi_select: 'builder.elementShort.multi_select',
   short_answer: 'builder.elementShort.short_answer',
   gap_fill: 'builder.elementShort.gap_fill',
   sort_list: 'builder.elementShort.sort_list',
   pair_match: 'builder.elementShort.pair_match',
+  categorize: 'builder.elementShort.categorize',
+  flashcards: 'builder.elementShort.flashcards',
+  accordion: 'builder.elementShort.accordion',
+  hotspot: 'builder.elementShort.hotspot',
+  likert_poll: 'builder.elementShort.likert_poll',
+  code_math: 'builder.elementShort.code_math',
+  file_upload: 'builder.elementShort.file_upload',
   writing: 'builder.elementShort.writing',
   reflection: 'builder.elementShort.reflection',
   read_confirm: 'builder.elementShort.read_confirm',
@@ -183,17 +196,29 @@ const ELEMENT_TYPE_DESC_KEYS: Record<ActivityElementType, TranslationKey> = {
   link_file: 'builder.elementDesc.link_file',
   explainer: 'builder.elementDesc.explainer',
   mcq: 'builder.elementDesc.mcq',
+  multi_select: 'builder.elementDesc.multi_select',
   short_answer: 'builder.elementDesc.short_answer',
   gap_fill: 'builder.elementDesc.gap_fill',
   sort_list: 'builder.elementDesc.sort_list',
   pair_match: 'builder.elementDesc.pair_match',
+  categorize: 'builder.elementDesc.categorize',
+  flashcards: 'builder.elementDesc.flashcards',
+  accordion: 'builder.elementDesc.accordion',
+  hotspot: 'builder.elementDesc.hotspot',
+  likert_poll: 'builder.elementDesc.likert_poll',
+  code_math: 'builder.elementDesc.code_math',
+  file_upload: 'builder.elementDesc.file_upload',
   writing: 'builder.elementDesc.writing',
   reflection: 'builder.elementDesc.reflection',
   read_confirm: 'builder.elementDesc.read_confirm',
 };
 
-const WIDGET_CATEGORY_LABEL_KEYS: Record<'content' | 'questions' | 'writing', TranslationKey> = {
+const WIDGET_CATEGORY_LABEL_KEYS: Record<
+  'content' | 'study' | 'questions' | 'writing',
+  TranslationKey
+> = {
   content: 'builder.category.content',
+  study: 'builder.category.study',
   questions: 'builder.category.questions',
   writing: 'builder.category.writing',
 };
@@ -214,6 +239,14 @@ const TEMPLATE_KEYS: Record<string, { name: TranslationKey; tagline: Translation
   'tpl-interactive-lesson': {
     name: 'builder.template.interactiveLesson.name',
     tagline: 'builder.template.interactiveLesson.tagline',
+  },
+  'tpl-concept-exploration': {
+    name: 'builder.template.conceptExploration.name',
+    tagline: 'builder.template.conceptExploration.tagline',
+  },
+  'tpl-active-checkin': {
+    name: 'builder.template.activeCheckin.name',
+    tagline: 'builder.template.activeCheckin.tagline',
   },
   'tpl-quick-quiz': {
     name: 'builder.template.quickQuiz.name',
@@ -270,6 +303,20 @@ function formatPublishIssue(
       return t('builder.issue.mediaUrlInvalid');
     case 'mcqAnswerMissing':
       return t('builder.issue.mcqAnswerMissing');
+    case 'multiSelectAnswerMissing':
+      return t('builder.issue.multiSelectAnswerMissing');
+    case 'categorizeInvalid':
+      return t('builder.issue.categorizeInvalid');
+    case 'flashcardsEmpty':
+      return t('builder.issue.flashcardsEmpty');
+    case 'accordionEmpty':
+      return t('builder.issue.accordionEmpty');
+    case 'hotspotImageMissing':
+      return t('builder.issue.hotspotImageMissing');
+    case 'hotspotZonesMissing':
+      return t('builder.issue.hotspotZonesMissing');
+    case 'codeMathEmpty':
+      return t('builder.issue.codeMathEmpty');
     case 'videoCaptionsSuggested':
       return t('builder.issue.videoCaptionsSuggested');
     case 'activityEmpty':
@@ -345,8 +392,16 @@ function getWidgetIcon(type: ActivityElementType): React.FC<{ className?: string
       return Link2;
     case 'explainer':
       return Sparkles;
+    case 'flashcards':
+      return Layers;
+    case 'accordion':
+      return ChevronsUpDown;
+    case 'hotspot':
+      return MapPin;
     case 'mcq':
       return ListChecks;
+    case 'multi_select':
+      return CheckCircle2;
     case 'short_answer':
       return TextCursorInput;
     case 'gap_fill':
@@ -355,6 +410,14 @@ function getWidgetIcon(type: ActivityElementType): React.FC<{ className?: string
       return ListOrdered;
     case 'pair_match':
       return SplitSquareHorizontal;
+    case 'categorize':
+      return LayoutGrid;
+    case 'likert_poll':
+      return BarChart3;
+    case 'code_math':
+      return Code2;
+    case 'file_upload':
+      return FileUp;
     case 'writing':
       return PenTool;
     case 'reflection':
@@ -1638,13 +1701,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     setUploadError(null);
 
     const expectedPrefix =
-      selectedElement.type === 'image'
+      selectedElement.type === 'image' || selectedElement.type === 'hotspot'
         ? 'image/'
         : selectedElement.type === 'audio'
         ? 'audio/'
         : 'video/';
     const expectedLabel =
-      selectedElement.type === 'image'
+      selectedElement.type === 'image' || selectedElement.type === 'hotspot'
         ? t('builder.upload.expectedImage')
         : selectedElement.type === 'audio'
         ? t('builder.upload.expectedAudio')
@@ -3295,6 +3358,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                 <ActivityElementRenderer
                                   element={element}
                                   index={index}
+                                  courseId={courseId}
                                   value={previewAnswers[element.id]}
                                   onChange={(val) =>
                                     setPreviewAnswers((prev) => ({
@@ -4030,6 +4094,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             ))}
                           </div>
                         )}
+
+                        <NewElementInspectors
+                          element={selectedElement}
+                          onUpdate={updateSelectedElement}
+                          onUploadImage={handleMediaFileUpload}
+                          uploadProgress={uploadProgress}
+                          uploadFileName={uploadFileName}
+                          uploadError={uploadError}
+                        />
                       </>
                     )}
 

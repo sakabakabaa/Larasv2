@@ -239,15 +239,71 @@ export type ActivityElementType =
   | 'audio'
   | 'video'
   | 'mcq'
+  | 'multi_select'
   | 'short_answer'
   | 'sort_list'
   | 'pair_match'
+  | 'categorize'
   | 'gap_fill'
   | 'passage'
   | 'writing'
   | 'reflection'
   | 'read_confirm'
-  | 'explainer';
+  | 'explainer'
+  | 'flashcards'
+  | 'accordion'
+  | 'hotspot'
+  | 'likert_poll'
+  | 'code_math'
+  | 'file_upload';
+
+export interface FlashcardItem {
+  id: string;
+  front: string;
+  back: string;
+  hint?: string;
+}
+
+export interface AccordionItem {
+  id: string;
+  heading: string;
+  body: string;
+}
+
+export interface CategorizeBucket {
+  id: string;
+  label: string;
+}
+
+export interface CategorizeItem {
+  id: string;
+  text: string;
+  /** Stripped from unpublished student payloads. */
+  categoryId?: string;
+}
+
+export interface ImageHotspotZone {
+  id: string;
+  xPct: number; // 0..100
+  yPct: number; // 0..100
+  radiusPct?: number; // Default 8 (% of image box)
+  label: string;
+  detail?: string;
+  /** Quiz mode target marker (stripped from unpublished student payloads). */
+  isTarget?: boolean;
+}
+
+export type ElementMediaKind = 'document' | 'image' | 'audio';
+
+export interface StudentElementMediaRef {
+  mediaId: string;
+  courseId?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: ElementMediaKind;
+  durationSec?: number;
+}
 
 export interface ActivityMeta {
   id: string;
@@ -281,14 +337,35 @@ export interface ActivityElement {
   altText?: string;
   options?: string[];
   correctOptionIndex?: number;
+  correctOptionIndices?: number[];
+  partialCredit?: boolean;
   answerKeyText?: string;
   sortItems?: string[]; // Correct order
   pairs?: { left: string; right: string }[];
+  categories?: CategorizeBucket[];
+  categorizeItems?: CategorizeItem[];
   gapTemplate?: string; // Use ___ for blanks
   gapAnswers?: string[];
   passageText?: string;
   minWords?: number;
   explainerSteps?: { heading: string; detail: string }[];
+  flashcards?: FlashcardItem[];
+  accordionItems?: AccordionItem[];
+  accordionAllowMultiple?: boolean;
+  hotspotMode?: 'explore' | 'quiz';
+  hotspots?: ImageHotspotZone[];
+  scaleMin?: number;
+  scaleMax?: number;
+  scaleMinLabel?: string;
+  scaleMaxLabel?: string;
+  scaleStatements?: string[];
+  stemMode?: 'code' | 'math';
+  codeLanguage?: string;
+  codeSnippet?: string;
+  formulaLatex?: string;
+  allowStudentResponse?: boolean;
+  acceptedMediaKinds?: ElementMediaKind[];
+  maxUploadMb?: number;
 }
 
 export interface ActivityVersion {

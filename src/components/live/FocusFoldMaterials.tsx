@@ -10,6 +10,10 @@ import {
 import { downloadTextFile } from '../../utils/formatters';
 import { useFilePreview } from '../../context/FilePreviewContext';
 import { useI18n } from '../../i18n';
+import { FlashcardsElement } from '../builder/elements/FlashcardsElement';
+import { AccordionElement } from '../builder/elements/AccordionElement';
+import { ImageHotspotElement } from '../builder/elements/ImageHotspotElement';
+import { CodeMathElement } from '../builder/elements/CodeMathElement';
 
 /** Inline material block rendered inside the collapsible "Petunjuk & materi" fold. */
 export const FocusFoldMaterials: React.FC<{
@@ -108,6 +112,22 @@ export const FocusFoldMaterials: React.FC<{
             </p>
           </div>
         </div>
+      )}
+
+      {/* Flashcards study deck */}
+      {element.type === 'flashcards' && <FlashcardsElement element={element} />}
+
+      {/* Collapsible accordion */}
+      {element.type === 'accordion' && <AccordionElement element={element} />}
+
+      {/* Explore-mode image hotspot */}
+      {element.type === 'hotspot' && element.hotspotMode !== 'quiz' && (
+        <ImageHotspotElement element={element} value={null} readOnly={false} />
+      )}
+
+      {/* Display-mode STEM code or math block */}
+      {element.type === 'code_math' && !element.allowStudentResponse && element.points <= 0 && (
+        <CodeMathElement element={element} value={null} readOnly />
       )}
 
       {/* Image */}

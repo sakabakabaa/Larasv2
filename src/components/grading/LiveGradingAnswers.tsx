@@ -38,6 +38,7 @@ import {
 import { countDraftFindings } from '../../shared/gradingRules';
 import { StatusPill } from '../workspace';
 import { MarkedAnswerScript } from './MarkedAnswerScript';
+import { StudentMediaPreview } from './StudentMediaPreview';
 
 function formatValueInline(value: LiveAnswerValue | null): string {
   if (value === null) return '';
@@ -336,6 +337,7 @@ const ClosedListNoKeyCard: React.FC<ClosedListNoKeyCardProps> = ({ card }) => {
 
 interface ManualAnswerCardProps {
   card: LiveAnswerCard;
+  courseId?: string;
   readOnly: boolean;
   /** True when the attempt already has a stored score (renders informational view without manual-review warning chips). */
   historicalMode?: boolean;
@@ -373,6 +375,7 @@ interface ManualAnswerCardProps {
 
 const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
   card,
+  courseId,
   readOnly,
   historicalMode = false,
   annotations,
@@ -419,7 +422,8 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
       onReviewAiFinding
   );
 
-  const showAiButton = !readOnly && !isNoKey && hasAnswerText && Boolean(onGenerateElementAi);
+  const showAiButton =
+    !readOnly && !isNoKey && !card.mediaRef && hasAnswerText && Boolean(onGenerateElementAi);
   const aiBlockedReason =
     aiEligibility && !aiEligibility.eligible ? aiEligibility.reason : null;
   const aiButtonDisabled = anyAiBusy || Boolean(aiBlockedReason);
@@ -526,41 +530,45 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
           </div>
         )}
 
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
-          {hasAnswerText ? (
-            canUseMarkedScript ? (
-              <MarkedAnswerScript
-                embedded
-                readOnly={readOnly}
-                text={answerText}
-                marks={marks}
-                activeMarkId={activeMarkId}
-                onSelectMark={onSelectMark!}
-                onAddAnnotation={(quote, comment, severity) =>
-                  onAddAnnotation!(card.id, quote, comment, severity)
-                }
-                onUpdateAnnotation={(annotationId, payload) =>
-                  onUpdateAnnotation!(card.id, annotationId, payload)
-                }
-                onDeleteAnnotation={(annotationId) =>
-                  onDeleteAnnotation!(card.id, annotationId)
-                }
-                onReviewAiFinding={(payload) => onReviewAiFinding!(card.id, payload)}
-                onFocusFeedback={onFocusFeedback}
-                reviewBusy={reviewBusy}
-                label={title}
-              />
+        {card.mediaRef ? (
+          <StudentMediaPreview courseId={courseId} media={card.mediaRef} />
+        ) : (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+            {hasAnswerText ? (
+              canUseMarkedScript ? (
+                <MarkedAnswerScript
+                  embedded
+                  readOnly={readOnly}
+                  text={answerText}
+                  marks={marks}
+                  activeMarkId={activeMarkId}
+                  onSelectMark={onSelectMark!}
+                  onAddAnnotation={(quote, comment, severity) =>
+                    onAddAnnotation!(card.id, quote, comment, severity)
+                  }
+                  onUpdateAnnotation={(annotationId, payload) =>
+                    onUpdateAnnotation!(card.id, annotationId, payload)
+                  }
+                  onDeleteAnnotation={(annotationId) =>
+                    onDeleteAnnotation!(card.id, annotationId)
+                  }
+                  onReviewAiFinding={(payload) => onReviewAiFinding!(card.id, payload)}
+                  onFocusFeedback={onFocusFeedback}
+                  reviewBusy={reviewBusy}
+                  label={title}
+                />
+              ) : (
+                <div className="px-3.5 py-2.5">
+                  <ResponseBlock value={card.answer!} />
+                </div>
+              )
             ) : (
-              <div className="px-3.5 py-2.5">
-                <ResponseBlock value={card.answer!} />
-              </div>
-            )
-          ) : (
-            <p className="px-3.5 py-2.5 text-xs italic text-[var(--text-ink-3)]">
-              {t('liveGrading.emptyAnswer')}
-            </p>
-          )}
-        </div>
+              <p className="px-3.5 py-2.5 text-xs italic text-[var(--text-ink-3)]">
+                {t('liveGrading.emptyAnswer')}
+              </p>
+            )}
+          </div>
+        )}
 
         {hasGuidance && (
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/65">
@@ -874,6 +882,7 @@ const CollapsedFullyKeyedActivity: React.FC<CollapsedFullyKeyedActivityProps> = 
 
 export interface LiveGradingAnswersProps {
   resetKey: string;
+  courseId?: string;
   cardsResult: LiveAnswerCardsResult;
   readOnly: boolean;
   /** True when the attempt already has a stored score (manual/written items collapse by default as informational). */
@@ -912,6 +921,7 @@ export interface LiveGradingAnswersProps {
 
 export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
   resetKey,
+  courseId,
   cardsResult,
   readOnly,
   hasStoredScore = false,
@@ -1044,6 +1054,7 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
       <ManualAnswerCard
         key={card.id}
         card={card}
+        courseId={courseId}
         readOnly={readOnly}
         historicalMode={historicalMode}
         annotations={annotations?.[card.id]}

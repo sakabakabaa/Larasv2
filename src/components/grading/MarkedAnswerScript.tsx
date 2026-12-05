@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   Check,
@@ -11,6 +12,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useMotionPreference } from '../../context/MotionContext';
+import { CALM_EASE } from '../motion';
 import type { AnnotationSeverity } from '../../types/lms';
 import { useT, type TKey } from '../../i18n';
 import {
@@ -101,6 +104,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
   hideSourceLabel = false,
 }) => {
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const scriptRef = useRef<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const markPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -538,21 +542,49 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
       </div>
 
       {/* Anchored Floating Inline Correction Popover (Original Laras Parity) */}
-      {activeMark &&
-        markPopoverPos &&
-        typeof document !== 'undefined' &&
+      {typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={markPopoverRef}
-            role="dialog"
-            aria-label={t('markedScript.popoverAria')}
-            style={{
-              left: markPopoverPos.left,
-              top: markPopoverPos.top,
-              transform: markPopoverPos.placement === 'above' ? 'translateY(-100%)' : undefined,
-            }}
-            className="fixed z-50 w-[340px] max-w-[calc(100vw-24px)] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-3.5 space-y-2.5 text-xs"
-          >
+          <AnimatePresence>
+            {activeMark && markPopoverPos && (
+              <div
+                key={activeMark.id}
+                style={{
+                  left: markPopoverPos.left,
+                  top: markPopoverPos.top,
+                  transform: markPopoverPos.placement === 'above' ? 'translateY(-100%)' : undefined,
+                }}
+                className="fixed z-50"
+              >
+                <motion.div
+                  ref={markPopoverRef}
+                  role="dialog"
+                  aria-label={t('markedScript.popoverAria')}
+                  initial={{
+                    opacity: 0,
+                    scale: reducedMotion ? 1 : 0.96,
+                    y: reducedMotion ? 0 : markPopoverPos.placement === 'above' ? 5 : -5,
+                  }}
+                  animate={{
+                    opacity: 1,
+                    scale: 1,
+                    y: 0,
+                    transition: reducedMotion
+                      ? { duration: 0.08 }
+                      : { duration: 0.15, ease: CALM_EASE },
+                  }}
+                  exit={{
+                    opacity: 0,
+                    scale: reducedMotion ? 1 : 0.97,
+                    y: reducedMotion ? 0 : markPopoverPos.placement === 'above' ? 3 : -3,
+                    transition: reducedMotion
+                      ? { duration: 0.08 }
+                      : { duration: 0.11, ease: CALM_EASE },
+                  }}
+                  style={{
+                    transformOrigin: markPopoverPos.placement === 'above' ? 'bottom center' : 'top center',
+                  }}
+                  className="w-[340px] max-w-[calc(100vw-24px)] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-3.5 space-y-2.5 text-xs"
+                >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
@@ -759,22 +791,51 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                 )}
               </>
             )}
-          </div>,
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
 
       {/* Floating Selection Toolbar Portal */}
-      {!readOnly &&
-        selectionPopup &&
-        typeof document !== 'undefined' &&
+      {typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={popupRef}
-            role="toolbar"
-            aria-label={t('markedScript.toolbarAria')}
-            style={{ left: selectionPopup.left, top: selectionPopup.top }}
-            className="fixed z-50 inline-flex items-center gap-1 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl text-[11.5px]"
-          >
+          <AnimatePresence>
+            {!readOnly && selectionPopup && (
+              <motion.div
+                key="marked-script-selection-toolbar"
+                ref={popupRef}
+                role="toolbar"
+                aria-label={t('markedScript.toolbarAria')}
+                initial={{
+                  opacity: 0,
+                  scale: reducedMotion ? 1 : 0.95,
+                  y: reducedMotion ? 0 : 4,
+                }}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  y: 0,
+                  transition: reducedMotion
+                    ? { duration: 0.08 }
+                    : { duration: 0.14, ease: CALM_EASE },
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: reducedMotion ? 1 : 0.96,
+                  y: reducedMotion ? 0 : 2,
+                  transition: reducedMotion
+                    ? { duration: 0.08 }
+                    : { duration: 0.1, ease: CALM_EASE },
+                }}
+                style={{
+                  left: selectionPopup.left,
+                  top: selectionPopup.top,
+                  transformOrigin: 'bottom center',
+                }}
+                className="fixed z-50 inline-flex items-center gap-1 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl text-[11.5px]"
+              >
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -825,7 +886,9 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
             >
               <X className="w-3 h-3" />
             </button>
-          </div>,
+              </motion.div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
     </div>

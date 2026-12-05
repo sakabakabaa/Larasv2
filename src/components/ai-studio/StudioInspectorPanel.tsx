@@ -1,18 +1,18 @@
 import React from 'react';
 import {
+  Blocks,
   BookOpen,
   Bot,
-  CheckCircle2,
   ExternalLink,
+  Eye,
   FileText,
   Layers,
   Pin,
   Play,
-  Sparkles,
-  Users,
 } from 'lucide-react';
-import type { AIRecommendation, AgentTask, Course, CourseFile } from '../../types/lms';
+import type { ActivityElement, ActivityMeta, AIRecommendation, AgentTask, Course, CourseFile } from '../../types/lms';
 import type { ExecutedLecturerActionResult } from '../../shared/lecturerAssistant';
+import type { VisualPreviewDrawerRequest } from '../ai/LecturerActionCard';
 import type { ProposalTurnItem } from './studioTypes';
 
 export type InspectorTab = 'context' | 'queue';
@@ -32,6 +32,8 @@ interface StudioInspectorPanelProps {
   onTogglePinWeek: (week: number) => void;
   sessionProposals: Array<{ turnId: string; item: ProposalTurnItem }>;
   onOpenExecutedEntity: (result: ExecutedLecturerActionResult) => void;
+  onOpenInBuilder: (result: ExecutedLecturerActionResult) => void;
+  onOpenPreviewDrawer: (req: VisualPreviewDrawerRequest) => void;
   recommendations: AIRecommendation[];
   onUpdateRecommendation: (recId: string, status: 'approved' | 'dismissed') => void;
   agentTasks: AgentTask[];
@@ -54,6 +56,8 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
   onTogglePinWeek,
   sessionProposals,
   onOpenExecutedEntity,
+  onOpenInBuilder,
+  onOpenPreviewDrawer,
   recommendations,
   onUpdateRecommendation,
   agentTasks,
@@ -246,43 +250,92 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {sessionProposals.map(({ item }) => (
-                    <div
-                      key={item.proposal.id}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-[var(--text-ink)] truncate">
-                          {item.proposal.summary}
-                        </span>
-                        <span
-                          className={`shrink-0 px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
-                            item.status === 'executed'
-                              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                  {sessionProposals.map(({ item }) => {
+                    const payloadRec = item.proposal.payload as unknown as {
+                      title?: string;
+                      targetTitle?: string;
+                      elements?: ActivityElement[];
+                      activities?: ActivityMeta[];
+                    };
+                    const visualElements = Array.isArray(payloadRec?.elements)
+                      ? payloadRec.elements
+                      : [];
+                    const hasBuilder = Boolean(
+                      item.executedResult?.builderTarget ||
+                        item.executedResult?.entityKind === 'lesson' ||
+                        item.executedResult?.entityKind === 'assignment' ||
+                        item.executedResult?.entityKind === 'live_session'
+                    );
+                    return (
+                      <div
+                        key={item.proposal.id}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[var(--text-ink)] truncate">
+                            {item.proposal.summary}
+                          </span>
+                          <span
+                            className={`shrink-0 px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
+                              item.status === 'executed'
+                                ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                : item.status === 'discarded'
+                                ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
+                                : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                            }`}
+                          >
+                            {item.status === 'executed'
+                              ? 'Selesai'
                               : item.status === 'discarded'
-                              ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
-                              : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                          }`}
-                        >
-                          {item.status === 'executed'
-                            ? 'Selesai'
-                            : item.status === 'discarded'
-                            ? 'Batal'
-                            : 'Menunggu'}
-                        </span>
+                              ? 'Batal'
+                              : 'Menunggu'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                          {visualElements.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenPreviewDrawer({
+                                  title:
+                                    payloadRec.title ||
+                                    payloadRec.targetTitle ||
+                                    item.proposal.summary,
+                                  elements: visualElements,
+                                  activities: payloadRec.activities,
+                                  courseId: item.proposal.courseId,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Pratinjau ({visualElements.length})</span>
+                            </button>
+                          )}
+                          {item.executedResult && hasBuilder && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenInBuilder(item.executedResult!)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
+                            >
+                              <Blocks className="w-3 h-3" />
+                              <span>Visual Builder</span>
+                            </button>
+                          )}
+                          {item.executedResult && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenExecutedEntity(item.executedResult!)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:underline"
+                            >
+                              <span>Buka {item.executedResult.title}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      {item.executedResult && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenExecutedEntity(item.executedResult!)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
-                        >
-                          <span>Buka {item.executedResult.title}</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

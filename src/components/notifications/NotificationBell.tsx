@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCheck, RefreshCw, WifiOff, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../../context/LMSContext';
+import { useMotionPreference } from '../../context/MotionContext';
 import { useT } from '../../i18n';
 import type { GradeNotification } from '../../shared/notifications';
-import { CountBadgePop } from '../motion';
+import { CALM_EASE, CountBadgePop } from '../motion';
 import { LoadingSkeleton } from '../states';
 import { NotificationRow } from './NotificationRow';
 
@@ -23,6 +25,7 @@ export const NotificationBell: React.FC = () => {
     navigate,
   } = useLMS();
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
 
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -131,7 +134,7 @@ export const NotificationBell: React.FC = () => {
         aria-controls={open ? 'student-notifications-popover' : undefined}
         aria-label={bellAriaLabel}
         title={bellAriaLabel}
-        className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+        className={`relative inline-flex items-center justify-center w-[34px] h-[34px] rounded-full border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
           open
             ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
             : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-2)]'
@@ -148,24 +151,50 @@ export const NotificationBell: React.FC = () => {
         )}
       </button>
 
-      {open && (
-        <>
-          {/* Mobile backdrop for bottom-sheet presentation (< 640px) */}
-          <div
-            className="sm:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px]"
-            aria-hidden="true"
-            onClick={() => {
-              setOpen(false);
-              triggerRef.current?.focus();
-            }}
-          />
+      <AnimatePresence>
+        {open && (
+          <React.Fragment key="notifications-popover-layer">
+            {/* Mobile backdrop for bottom-sheet presentation (< 640px) */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: { duration: reducedMotion ? 0.08 : 0.15 } }}
+              exit={{ opacity: 0, transition: { duration: reducedMotion ? 0.08 : 0.11 } }}
+              className="sm:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px]"
+              aria-hidden="true"
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+            />
 
-          <div
-            id="student-notifications-popover"
-            role="dialog"
-            aria-label={t('notifications.title')}
-            className="fixed inset-x-0 bottom-0 z-50 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[376px] max-h-[82vh] sm:max-h-[480px] flex flex-col bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden"
-          >
+            <motion.div
+              id="student-notifications-popover"
+              role="dialog"
+              aria-label={t('notifications.title')}
+              initial={{
+                opacity: 0,
+                scale: reducedMotion ? 1 : 0.96,
+                y: reducedMotion ? 0 : -5,
+              }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                y: 0,
+                transition: reducedMotion
+                  ? { duration: 0.08 }
+                  : { duration: 0.15, ease: CALM_EASE },
+              }}
+              exit={{
+                opacity: 0,
+                scale: reducedMotion ? 1 : 0.97,
+                y: reducedMotion ? 0 : -3,
+                transition: reducedMotion
+                  ? { duration: 0.08 }
+                  : { duration: 0.11, ease: CALM_EASE },
+              }}
+              style={{ transformOrigin: 'top right' }}
+              className="fixed inset-x-0 bottom-0 z-50 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[376px] max-h-[82vh] sm:max-h-[480px] flex flex-col bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            >
             {/* Header */}
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
@@ -284,9 +313,10 @@ export const NotificationBell: React.FC = () => {
                 {t('notifications.viewAll')}
               </button>
             </div>
-          </div>
-        </>
-      )}
+            </motion.div>
+          </React.Fragment>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

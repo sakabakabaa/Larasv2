@@ -6,7 +6,7 @@ import {
   Lesson,
 } from '../types/lms';
 
-export type WidgetCategory = 'content' | 'questions' | 'writing';
+export type WidgetCategory = 'content' | 'study' | 'questions' | 'writing';
 
 export interface BuilderWidgetMeta {
   type: ActivityElementType;
@@ -20,8 +20,9 @@ export interface BuilderWidgetMeta {
 
 export const WIDGET_CATEGORIES: { id: WidgetCategory; label: string }[] = [
   { id: 'content', label: 'Content & Media' },
-  { id: 'questions', label: 'Interactive Questions' },
-  { id: 'writing', label: 'Writing & Check-ins' },
+  { id: 'study', label: 'Interactive Study' },
+  { id: 'questions', label: 'Auto-Graded Quizzes' },
+  { id: 'writing', label: 'Responses & Polls' },
 ];
 
 export const BUILDER_WIDGETS: BuilderWidgetMeta[] = [
@@ -81,16 +82,54 @@ export const BUILDER_WIDGETS: BuilderWidgetMeta[] = [
     defaultMinutes: 2,
   },
   {
-    type: 'explainer',
-    label: 'Interactive Explainer',
-    shortLabel: 'Step Guide',
-    description: 'Step-by-step interactive concept walkthrough',
+    type: 'code_math',
+    label: 'Code / Math Formula',
+    shortLabel: 'Code & Math',
+    description: 'Formatted code snippet or LaTeX formula with optional student input',
     category: 'content',
     defaultPoints: 0,
     defaultMinutes: 4,
   },
 
-  // Interactive Questions
+  // Interactive Study
+  {
+    type: 'explainer',
+    label: 'Interactive Explainer',
+    shortLabel: 'Step Guide',
+    description: 'Step-by-step interactive concept walkthrough',
+    category: 'study',
+    defaultPoints: 0,
+    defaultMinutes: 4,
+  },
+  {
+    type: 'flashcards',
+    label: 'Flashcard Deck',
+    shortLabel: 'Flashcards',
+    description: 'Flip-card active recall deck with shuffle and mastery tracker',
+    category: 'study',
+    defaultPoints: 0,
+    defaultMinutes: 4,
+  },
+  {
+    type: 'accordion',
+    label: 'Collapsible Accordion',
+    shortLabel: 'Accordion',
+    description: 'Expandable concept sections, FAQs, or progressive hints',
+    category: 'study',
+    defaultPoints: 0,
+    defaultMinutes: 3,
+  },
+  {
+    type: 'hotspot',
+    label: 'Image Hotspot',
+    shortLabel: 'Hotspot',
+    description: 'Annotated diagram pins or clickable visual quiz targets',
+    category: 'study',
+    defaultPoints: 0,
+    defaultMinutes: 3,
+  },
+
+  // Auto-Graded Quizzes
   {
     type: 'mcq',
     label: 'Multiple Choice',
@@ -101,10 +140,10 @@ export const BUILDER_WIDGETS: BuilderWidgetMeta[] = [
     defaultMinutes: 2,
   },
   {
-    type: 'short_answer',
-    label: 'Short Answer',
-    shortLabel: 'Short Answer',
-    description: 'Concise text response with reference key',
+    type: 'multi_select',
+    label: 'Multi-Select Quiz',
+    shortLabel: 'Multi-Select',
+    description: 'Select all correct options with optional partial credit',
     category: 'questions',
     defaultPoints: 10,
     defaultMinutes: 3,
@@ -136,8 +175,26 @@ export const BUILDER_WIDGETS: BuilderWidgetMeta[] = [
     defaultPoints: 10,
     defaultMinutes: 3,
   },
+  {
+    type: 'categorize',
+    label: 'Categorize / True-False',
+    shortLabel: 'Categorize',
+    description: 'Sort cards into named buckets or True/False groups',
+    category: 'questions',
+    defaultPoints: 10,
+    defaultMinutes: 3,
+  },
 
-  // Writing & Check-ins
+  // Responses & Polls
+  {
+    type: 'short_answer',
+    label: 'Short Answer',
+    shortLabel: 'Short Answer',
+    description: 'Concise text response with reference key',
+    category: 'writing',
+    defaultPoints: 10,
+    defaultMinutes: 3,
+  },
   {
     type: 'writing',
     label: 'Short / Long Writing',
@@ -155,6 +212,24 @@ export const BUILDER_WIDGETS: BuilderWidgetMeta[] = [
     category: 'writing',
     defaultPoints: 5,
     defaultMinutes: 3,
+  },
+  {
+    type: 'likert_poll',
+    label: 'Rating Scale / Poll',
+    shortLabel: 'Scale & Poll',
+    description: 'Confidence check, Likert matrix, or quick class pulse poll',
+    category: 'writing',
+    defaultPoints: 5,
+    defaultMinutes: 2,
+  },
+  {
+    type: 'file_upload',
+    label: 'File, Photo & Audio',
+    shortLabel: 'Media Upload',
+    description: 'Collect student PDFs, handwritten photos, or voice notes',
+    category: 'writing',
+    defaultPoints: 10,
+    defaultMinutes: 5,
   },
   {
     type: 'read_confirm',
@@ -237,6 +312,17 @@ export function createDefaultElement(
         linkLabel: 'Open Course Reference',
         linkUrl: 'https://example.edu/course-resource',
       };
+    case 'code_math':
+      return {
+        ...base,
+        title: 'Formula / Code Reference',
+        instruction: 'Inspect the expression below and trace how each term contributes.',
+        stemMode: 'math',
+        codeLanguage: 'python',
+        codeSnippet: 'def normalize(values):\n    total = sum(values)\n    return [v / total for v in values]\n',
+        formulaLatex: '\\bar{x} = \\frac{1}{n} \\sum_{i=1}^{n} x_i',
+        allowStudentResponse: false,
+      };
     case 'explainer':
       return {
         ...base,
@@ -248,6 +334,83 @@ export function createDefaultElement(
           { heading: '3. Verify the result', detail: 'Check edge cases and interpret the output.' },
         ],
       };
+    case 'flashcards':
+      return {
+        ...base,
+        title: 'Active Recall Flashcards',
+        instruction: 'Click or press Space to flip each card and track which concepts you have mastered.',
+        flashcards: [
+          {
+            id: makeElementId('fc'),
+            front: 'Formative Assessment',
+            back: 'Low-stakes checks during learning used to guide teaching and give timely feedback.',
+            hint: 'Happens while learning is still in progress',
+          },
+          {
+            id: makeElementId('fc'),
+            front: 'Summative Assessment',
+            back: 'End-of-unit evaluation measuring mastery against target learning outcomes.',
+            hint: 'Summarizes achievement at the end of a module',
+          },
+          {
+            id: makeElementId('fc'),
+            front: 'Retrieval Practice',
+            back: 'Actively recalling information from memory to strengthen long-term retention.',
+          },
+        ],
+      };
+    case 'accordion':
+      return {
+        ...base,
+        title: 'Key Concept Breakdown',
+        instruction: 'Expand each section to explore examples, edge cases, and study notes.',
+        accordionAllowMultiple: false,
+        accordionItems: [
+          {
+            id: makeElementId('acc'),
+            heading: 'Core Definition & Scope',
+            body: 'State the foundational definition clearly and explain when this principle applies in practice.',
+          },
+          {
+            id: makeElementId('acc'),
+            heading: 'Worked Example',
+            body: 'Walk through a concrete example step-by-step so learners can see the rule in action.',
+          },
+          {
+            id: makeElementId('acc'),
+            heading: 'Common Misconceptions',
+            body: 'Highlight the most frequent mistake students make and how to verify their work.',
+          },
+        ],
+      };
+    case 'hotspot':
+      return {
+        ...base,
+        title: 'Interactive Visual Hotspot',
+        instruction: 'Click the numbered markers on the diagram to inspect each region.',
+        hotspotMode: 'explore',
+        altText: 'Annotated course diagram with interactive regions',
+        hotspots: [
+          {
+            id: makeElementId('hs'),
+            label: 'Primary Input Stage',
+            detail: 'Raw observations enter here before preprocessing and validation.',
+            xPct: 28,
+            yPct: 45,
+            radiusPct: 9,
+            isTarget: true,
+          },
+          {
+            id: makeElementId('hs'),
+            label: 'Core Processing Unit',
+            detail: 'Applies the main transformation and logs intermediate metrics.',
+            xPct: 68,
+            yPct: 52,
+            radiusPct: 9,
+            isTarget: false,
+          },
+        ],
+      };
     case 'mcq':
       return {
         ...base,
@@ -256,6 +419,21 @@ export function createDefaultElement(
         options: ['Option A — Core principle', 'Option B — Alternative case', 'Option C — Edge condition'],
         correctOptionIndex: 0,
         explanation: 'Option A directly satisfies the primary condition discussed in class.',
+      };
+    case 'multi_select':
+      return {
+        ...base,
+        title: 'Select All That Apply',
+        instruction: 'Check every statement that accurately describes the concept.',
+        options: [
+          'Core principle supported by evidence',
+          'Second valid property under standard conditions',
+          'Common misconception (incorrect)',
+          'Unrelated boundary case (incorrect)',
+        ],
+        correctOptionIndices: [0, 1],
+        partialCredit: true,
+        explanation: 'Both the first and second options are essential conditions.',
       };
     case 'short_answer':
       return {
@@ -289,6 +467,24 @@ export function createDefaultElement(
           { left: 'die Fahrkarte', right: 'Tiket perjalanan' },
         ],
       };
+    case 'categorize': {
+      const catA = makeElementId('cat');
+      const catB = makeElementId('cat');
+      return {
+        ...base,
+        title: 'Classify the Statements',
+        instruction: 'Assign each card to the bucket where it belongs.',
+        categories: [
+          { id: catA, label: 'True / Valid' },
+          { id: catB, label: 'False / Invalid' },
+        ],
+        categorizeItems: [
+          { id: makeElementId('ci'), text: 'Increasing sample size reduces standard error.', categoryId: catA },
+          { id: makeElementId('ci'), text: 'Correlation always proves direct causation.', categoryId: catB },
+          { id: makeElementId('ci'), text: 'Random assignment helps control confounding bias.', categoryId: catA },
+        ],
+      };
+    }
     case 'writing':
       return {
         ...base,
@@ -301,6 +497,25 @@ export function createDefaultElement(
         ...base,
         title: 'Quick Reflection',
         instruction: 'What is one takeaway you feel confident about, and one question still open?',
+      };
+    case 'likert_poll':
+      return {
+        ...base,
+        title: 'Confidence & Understanding Check',
+        instruction: 'Rate how confident you feel applying today’s concept.',
+        scaleMin: 1,
+        scaleMax: 5,
+        scaleMinLabel: 'Need more review',
+        scaleMaxLabel: 'Fully confident',
+        scaleStatements: [],
+      };
+    case 'file_upload':
+      return {
+        ...base,
+        title: 'Submit Work Sample or Voice Note',
+        instruction: 'Upload a PDF/document, snap a photo of your handwritten derivation, or record a brief audio explanation.',
+        acceptedMediaKinds: ['document', 'image', 'audio'],
+        maxUploadMb: 10,
       };
     case 'read_confirm':
       return {
@@ -600,6 +815,78 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
         title: 'Observation Prompt',
         instruction: 'Describe the main trend or pattern shown on the left.',
         points: 10,
+      },
+    ],
+  },
+  {
+    id: 'tpl-concept-exploration',
+    name: 'Interactive Concept Exploration',
+    tagline: 'Overview + flashcards + collapsible breakdown + formula/code block + confidence poll',
+    recommendedFor: 'lesson',
+    hasTwoCol: true,
+    groups: [
+      { title: 'Study & Explore', titleDe: 'Lernen & Entdecken', count: 3 },
+      { title: 'Formula & Check-In', titleDe: 'Formel & Check-In', count: 2 },
+    ],
+    build: () => [
+      {
+        ...createDefaultElement('text', 'full'),
+        title: 'Module Overview',
+        instruction: 'Review the learning objectives before exploring the study cards.',
+        points: 0,
+      },
+      {
+        ...createDefaultElement('flashcards', 'half'),
+        title: 'Key Concept Flashcards',
+        points: 0,
+      },
+      {
+        ...createDefaultElement('accordion', 'half'),
+        title: 'Deep-Dive Reference',
+        points: 0,
+      },
+      {
+        ...createDefaultElement('code_math', 'full'),
+        title: 'Core Formula / Worked Snippet',
+        points: 0,
+      },
+      {
+        ...createDefaultElement('likert_poll', 'full'),
+        title: 'Confidence Pulse Check',
+        points: 0,
+      },
+    ],
+  },
+  {
+    id: 'tpl-active-checkin',
+    name: 'Active Live Check-In',
+    tagline: 'Multi-select quiz + categorize/True-False + confidence rating poll + optional media note',
+    recommendedFor: 'live_class',
+    hasTwoCol: true,
+    groups: [
+      { title: 'Quick Concept Checks', titleDe: 'Schnelltest', count: 2 },
+      { title: 'Class Pulse & Response', titleDe: 'Stimmungsbild & Antwort', count: 2 },
+    ],
+    build: () => [
+      {
+        ...createDefaultElement('multi_select', 'half'),
+        title: 'Check 1: Select All Valid Statements',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('categorize', 'half'),
+        title: 'Check 2: True or False Sorting',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('likert_poll', 'full'),
+        title: 'Live Confidence Rating',
+        points: 5,
+      },
+      {
+        ...createDefaultElement('file_upload', 'full'),
+        title: 'Optional Photo or Voice Explanation',
+        points: 0,
       },
     ],
   },

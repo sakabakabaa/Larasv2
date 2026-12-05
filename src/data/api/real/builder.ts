@@ -73,5 +73,14 @@ export function createRealBuilderApi(): BuilderApi {
         })
       );
     },
+    uploadActivityMedia(courseId, payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/courses/${encodeURIComponent(courseId)}/activity-media`, {
+          method: 'POST',
+          body: payload,
+          requestId,
+        })
+      );
+    },
   };
 }

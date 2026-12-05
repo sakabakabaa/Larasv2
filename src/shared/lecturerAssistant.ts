@@ -1,7 +1,14 @@
-import type { AssignmentCategory, AttendanceStatus } from '../types/lms';
+import type {
+  ActivityElement,
+  ActivityMeta,
+  AssignmentCategory,
+  AttendanceStatus,
+  LessonType,
+} from '../types/lms';
 
 export type LecturerAssistantToolAction =
   | 'chat'
+  | 'build_visual'
   | 'draft_rps'
   | 'draft_assignment'
   | 'summarize_results';
@@ -16,16 +23,34 @@ export interface LecturerActivePageContext {
   courseId?: string;
   assignmentId?: string;
   sessionId?: string;
+  lessonId?: string;
 }
 
+export type VisualBuilderTargetType = 'lesson' | 'assignment' | 'live_class';
+
+export type VisualBlocksEditMode = 'append' | 'replace';
+
 export type LecturerActionType =
+  | 'create_lesson'
   | 'create_assignment'
   | 'create_live_session'
+  | 'update_visual_blocks'
   | 'create_announcement'
   | 'create_exam'
   | 'create_attendance_session'
   | 'update_attendance_cells'
   | 'update_rps_week';
+
+export interface CreateLessonActionPayload {
+  title: string;
+  topic: string;
+  week: number;
+  type: LessonType;
+  duration: string;
+  summary: string;
+  elements: ActivityElement[];
+  activities?: ActivityMeta[];
+}
 
 export interface CreateAssignmentActionPayload {
   title: string;
@@ -43,6 +68,8 @@ export interface CreateAssignmentActionPayload {
     developing?: string;
   }>;
   published?: boolean;
+  elements?: ActivityElement[];
+  activities?: ActivityMeta[];
 }
 
 export interface LiveStarterElementInput {
@@ -63,6 +90,19 @@ export interface CreateLiveSessionActionPayload {
   durationMinutes: number;
   rpsWeek?: number | null;
   starterElements?: LiveStarterElementInput[];
+  elements?: ActivityElement[];
+  activities?: ActivityMeta[];
+}
+
+export interface UpdateVisualBlocksActionPayload {
+  targetType: VisualBuilderTargetType;
+  targetId: string;
+  targetTitle: string;
+  mode: VisualBlocksEditMode;
+  existingElementCount: number;
+  elements: ActivityElement[];
+  activities?: ActivityMeta[];
+  changeSummary?: string;
 }
 
 export interface CreateAnnouncementActionPayload {
@@ -118,8 +158,10 @@ export interface UpdateRpsWeekActionPayload {
 }
 
 export type LecturerActionPayload =
+  | CreateLessonActionPayload
   | CreateAssignmentActionPayload
   | CreateLiveSessionActionPayload
+  | UpdateVisualBlocksActionPayload
   | CreateAnnouncementActionPayload
   | CreateExamActionPayload
   | CreateAttendanceSessionActionPayload
@@ -140,6 +182,11 @@ export interface ExecutedLecturerActionResult {
   courseId: string;
   createdId: string;
   title: string;
-  entityKind: 'assignment' | 'live_session' | 'announcement' | 'exam' | 'attendance' | 'rps';
+  entityKind: 'lesson' | 'assignment' | 'live_session' | 'announcement' | 'exam' | 'attendance' | 'rps';
   draft?: boolean;
+  elementCount?: number;
+  builderTarget?: {
+    targetType: VisualBuilderTargetType;
+    targetId: string;
+  };
 }

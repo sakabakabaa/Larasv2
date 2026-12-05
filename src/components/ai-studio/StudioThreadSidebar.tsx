@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Blocks,
   BookOpen,
   CalendarPlus,
   Check,
   FilePlus2,
+  Layers,
   MessageSquare,
   Pencil,
   Plus,
@@ -14,8 +16,10 @@ import {
 import type { Course } from '../../types/lms';
 import type { LecturerAssistantToolAction } from '../../shared/lecturerAssistant';
 import { Select } from '../ui/controls';
+import type { LecturerMonthlyUsageSummary } from '../../data/api';
 import { bucketThreadsByDate } from './studioThreadStore';
 import type { StudioThread } from './studioTypes';
+import { StudioUsageMetricsCard } from './StudioUsageMetricsCard';
 
 interface QuickWorkflow {
   id: string;
@@ -27,17 +31,35 @@ interface QuickWorkflow {
 
 const QUICK_WORKFLOWS: QuickWorkflow[] = [
   {
+    id: 'build-lesson',
+    label: 'Bangun materi interaktif',
+    mode: 'build_visual',
+    prompt:
+      'Buatkan materi interaktif baru di Visual Builder sesuai topik RPS terbaru, lengkap dengan flashcard, akordeon konsep, dan kuis cek pemahaman.',
+    icon: Layers,
+  },
+  {
+    id: 'enhance-existing-visual',
+    label: 'Perkaya blok visual yang ada',
+    mode: 'build_visual',
+    prompt:
+      'Periksa daftar materi dan tugas di kelas ini, lalu usulkan penambahan blok interaktif Visual Builder (seperti flashcard, kategorisasi, atau polling) pada salah satu yang paling membutuhkan.',
+    icon: Blocks,
+  },
+  {
     id: 'draft-tugas',
-    label: 'Buat draf tugas',
-    mode: 'draft_assignment',
-    prompt: 'Bantu buatkan draf tugas baru lengkap dengan instruksi dan rubrik penilaian untuk kelas ini.',
+    label: 'Buat draf tugas visual',
+    mode: 'build_visual',
+    prompt:
+      'Bantu buatkan draf tugas interaktif baru dengan blok Visual Builder (mis. studi kasus, kuis otomatis, dan esai/unggah berkas) beserta rubrik penilaiannya.',
     icon: FilePlus2,
   },
   {
     id: 'schedule-live',
-    label: 'Jadwalkan live class',
-    mode: 'chat',
-    prompt: 'Jadwalkan sesi live class baru untuk pertemuan berikutnya sesuai RPS dan jadwal kelas.',
+    label: 'Jadwalkan live class interaktif',
+    mode: 'build_visual',
+    prompt:
+      'Jadwalkan sesi live class baru lengkap dengan blok Visual Builder pembuka (polling skala, multi-select, dan kategorisasi Benar/Salah).',
     icon: CalendarPlus,
   },
   {
@@ -67,6 +89,10 @@ interface StudioThreadSidebarProps {
   onRenameThread: (threadId: string, title: string) => void;
   onDeleteThread: (threadId: string) => void;
   onRunWorkflow: (prompt: string, mode: LecturerAssistantToolAction) => void;
+  monthlyUsage: LecturerMonthlyUsageSummary | null;
+  usageLoading: boolean;
+  usageError: boolean;
+  onRetryUsage: () => void;
 }
 
 export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
@@ -80,6 +106,10 @@ export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
   onRenameThread,
   onDeleteThread,
   onRunWorkflow,
+  monthlyUsage,
+  usageLoading,
+  usageError,
+  onRetryUsage,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -259,6 +289,14 @@ export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
           })}
         </div>
       </div>
+
+      {/* Unobtrusive Monthly Usage Metrics */}
+      <StudioUsageMetricsCard
+        usage={monthlyUsage}
+        loading={usageLoading}
+        error={usageError}
+        onRetry={onRetryUsage}
+      />
     </aside>
   );
 };

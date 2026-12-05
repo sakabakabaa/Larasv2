@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { AnimatedPopover } from '../motion';
 
 export const RPS_INPUT_CLASS =
   'w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[13px] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/35 focus:border-[var(--border-strong)]';
@@ -314,13 +315,14 @@ export const ChipPicker: React.FC<ChipPickerProps> = ({ options, selected, onTog
           ))
         )}
       </button>
-      {open && (
-        <div
-          role="listbox"
-          aria-multiselectable="true"
-          aria-label={addLabel}
-          className={`absolute z-30 mt-1 ${alignRight ? 'right-0' : 'left-0'} min-w-[220px] max-w-[320px] max-h-64 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5`}
-        >
+      <AnimatedPopover
+        open={open}
+        placement={alignRight ? 'bottom-right' : 'bottom-left'}
+        role="listbox"
+        ariaLabel={addLabel}
+        ariaMultiselectable
+        className={`absolute z-30 mt-1 ${alignRight ? 'right-0' : 'left-0'} min-w-[220px] max-w-[320px] max-h-64 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5`}
+      >
           {options.length === 0 && (
             <p className="px-2 py-1.5 text-[11px] text-[var(--text-ink-3)]">{emptyLabel}</p>
           )}
@@ -364,8 +366,7 @@ export const ChipPicker: React.FC<ChipPickerProps> = ({ options, selected, onTog
               })}
             </div>
           ))}
-        </div>
-      )}
+      </AnimatedPopover>
     </div>
   );
 };
