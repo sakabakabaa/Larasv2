@@ -6706,6 +6706,22 @@ export const en = {
   'adminAi.courses.emptyProposals': 'All active courses look tidy — no cleanup actions suggested.',
   'adminAi.courses.appliedToast': 'Applied {count} AI cleanup update(s).',
   'adminAi.courses.failedToast': 'Could not generate course cleanup proposals.',
+  'adminSupport.copilot.title': 'AI Ticket Copilot',
+  'adminSupport.copilot.idleDesc': 'Classify routine vs. escalation cases, send safe password reset tokens, and draft a reply.',
+  'adminSupport.copilot.analyzeBtn': 'Analyze ticket',
+  'adminSupport.copilot.reanalyzeBtn': 'Re-analyze',
+  'adminSupport.copilot.analyzing': 'Analyzing...',
+  'adminSupport.copilot.tierRoutine': 'Routine · AI-ready',
+  'adminSupport.copilot.tierEscalate': 'Escalate to Admin',
+  'adminSupport.copilot.proposedAction': 'Proposed action',
+  'adminSupport.copilot.draftLabel': 'Editable reply draft',
+  'adminSupport.copilot.runAndSendBtn': 'Run action & send reply',
+  'adminSupport.copilot.running': 'Executing...',
+  'adminSupport.copilot.useDraftBtn': 'Use draft in composer',
+  'adminSupport.copilot.dismissBtn': 'Dismiss',
+  'adminSupport.copilot.resetSentToast': 'Password reset link sent to {email} and reply posted.',
+  'adminSupport.copilot.repliedToast': 'Reply sent and ticket status updated.',
+  'adminSupport.copilot.failedToast': 'Could not run AI Ticket Copilot.',
 } as const;
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';

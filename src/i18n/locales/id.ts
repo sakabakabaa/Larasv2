@@ -6709,6 +6709,22 @@ export const id: Record<TranslationKey, string> = {
   'adminAi.courses.emptyProposals': 'Semua mata kuliah aktif sudah rapi — tidak ada saran pembersihan.',
   'adminAi.courses.appliedToast': '{count} pembaruan pembersihan AI berhasil diterapkan.',
   'adminAi.courses.failedToast': 'Gagal membuat saran pembersihan mata kuliah.',
+  'adminSupport.copilot.title': 'Copilot Tiket AI',
+  'adminSupport.copilot.idleDesc': 'Klasifikasi tiket rutin vs. eskalasi, kirim tautan reset kata sandi secara aman, dan siapkan draf balasan.',
+  'adminSupport.copilot.analyzeBtn': 'Analisis tiket',
+  'adminSupport.copilot.reanalyzeBtn': 'Analisis ulang',
+  'adminSupport.copilot.analyzing': 'Menganalisis...',
+  'adminSupport.copilot.tierRoutine': 'Rutin · Siap dijalankan AI',
+  'adminSupport.copilot.tierEscalate': 'Eskalasi ke Admin',
+  'adminSupport.copilot.proposedAction': 'Tindakan yang diusulkan',
+  'adminSupport.copilot.draftLabel': 'Draf balasan (dapat diubah)',
+  'adminSupport.copilot.runAndSendBtn': 'Jalankan tindakan & kirim balasan',
+  'adminSupport.copilot.running': 'Menjalankan...',
+  'adminSupport.copilot.useDraftBtn': 'Salin draf ke kolom balas',
+  'adminSupport.copilot.dismissBtn': 'Tutup',
+  'adminSupport.copilot.resetSentToast': 'Tautan reset kata sandi dikirim ke {email} dan balasan terkirim.',
+  'adminSupport.copilot.repliedToast': 'Balasan terkirim dan status tiket diperbarui.',
+  'adminSupport.copilot.failedToast': 'Gagal menjalankan Copilot Tiket AI.',
 };
 
 export default id;

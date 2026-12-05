@@ -256,6 +256,11 @@ import {
   mergeAiCourseProposalsResponse,
   mergeAiOpsDigestResponse,
 } from './src/shared/adminAi.ts';
+import {
+  classifyTicketDeterministic,
+  maskEmailAddress,
+  mergeAiTicketCopilotResponse,
+} from './src/shared/adminTicketCopilot.ts';
 import type {
   AcademicCalendarEventCategory,
   AcademicExamKind,
@@ -13237,6 +13242,210 @@ app.post('/api/admin/tickets/:ref/reply', requireAuth, requireAdmin, async (req:
     const ticket = await guestSupportRepo.getAdminTicketDetail(ref, admin.id);
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ ticket });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/tickets/:ref/ai-copilot', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const ref = String(req.params.ref);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const locale: 'en' | 'id' = body.locale === 'en' ? 'en' : 'id';
+
+    const detail = await guestSupportRepo.getAdminTicketDetail(ref, admin.id);
+    if (!detail) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+
+    // Strictly verify delivery email from DB (only via linked user account)
+    let verifiedDeliveryEmail: string | null = null;
+    const candidateEmail = detail.linkedUser?.email || '';
+    if (candidateEmail) {
+      const verified = await usersRepo.findUserForVerifiedEmailReset(candidateEmail.trim().toLowerCase());
+      if (verified) {
+        verifiedDeliveryEmail = verified.deliveryEmail;
+      } else if (detail.linkedUser?.email) {
+        verifiedDeliveryEmail = detail.linkedUser.email;
+      }
+    }
+
+    const fallback = classifyTicketDeterministic({
+      ticketRef: detail.ref,
+      locale,
+      source: detail.source,
+      subject: detail.subject ?? '',
+      category: detail.category,
+      messages: detail.messages.map((m) => ({
+        senderRole: m.senderRole,
+        body: m.body,
+        createdAt: m.createdAt,
+      })),
+      linkedUser: detail.linkedUser
+        ? {
+            id: detail.linkedUser.id,
+            name: detail.linkedUser.name,
+            email: detail.linkedUser.email,
+            role: detail.linkedUser.role,
+          }
+        : null,
+      verifiedDeliveryEmail,
+      linkedErrorsCount: detail.linkedErrors?.length ?? 0,
+    });
+
+    const overview = await adminCrmRepo.getAdminOverview(admin.id);
+    if (!overview.aiStatus.configured) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+
+    const promptPayload = {
+      locale,
+      ticketRef: detail.ref,
+      source: detail.source,
+      subject: detail.subject,
+      category: detail.category,
+      linkedUserRole: detail.linkedUser?.role ?? null,
+      hasVerifiedAccountEmail: Boolean(verifiedDeliveryEmail),
+      maskedEmail: verifiedDeliveryEmail ? maskEmailAddress(verifiedDeliveryEmail) : null,
+      linkedErrorsCount: detail.linkedErrors?.length ?? 0,
+      baselineTier: fallback.tier,
+      baselineIntent: fallback.intent,
+      baselineAction: fallback.proposedAction.kind,
+      messages: detail.messages.slice(-8).map((m) => ({
+        role: m.senderRole,
+        body: redactSecrets(m.body, 800),
+      })),
+    };
+
+    try {
+      const aiRes = await generateTextWithAI({
+        feature: 'lecturerAssistant',
+        lecturerId: admin.id,
+        maxOutputTokens: 700,
+        systemInstruction:
+          locale === 'id'
+            ? 'Anda adalah copilot tiket dukungan admin LMS. Analisis percakapan tiket dan kembalikan HANYA JSON valid: { tier: "routine"|"escalate", summary (1 kalimat singkat), escalationReason (string atau null), draftReply (balasan sopan dan jelas dalam bahasa pengguna, JANGAN pernah menyertakan kata sandi/token mentah atau menjanjikan perubahan nilai/email) }. Jika ada keraguan atau risiko keamanan, set tier="escalate".'
+            : 'You are an LMS admin support ticket copilot. Analyze the ticket and return ONLY valid JSON: { tier: "routine"|"escalate", summary (1 short sentence), escalationReason (string or null), draftReply (polite, clear reply in the user language; NEVER include raw passwords/tokens or promise grade/email changes) }. If uncertain or risky, set tier="escalate".',
+        prompt: `Review this support ticket and refine the summary & reply draft:\n${JSON.stringify(promptPayload)}`,
+      });
+      const merged = mergeAiTicketCopilotResponse(aiRes.text, fallback, {
+        modelUsed: aiRes.modelUsed,
+        providerName: aiRes.providerName,
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(merged);
+    } catch {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/tickets/:ref/ai-execute', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const ref = String(req.params.ref);
+    const thread = await guestSupportRepo.findThreadByRef(ref);
+    if (!thread) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+
+    const actionKind = typeof req.body.actionKind === 'string' ? req.body.actionKind.trim() : '';
+    if (
+      actionKind !== 'send_password_reset_token' &&
+      actionKind !== 'reply_and_wait' &&
+      actionKind !== 'reply_and_resolve'
+    ) {
+      return res.status(400).json({ error: 'Tindakan copilot tidak diizinkan.' });
+    }
+
+    const rawReply = typeof req.body.replyBody === 'string' ? req.body.replyBody.trim() : '';
+    const cleanReply = redactSecrets(rawReply, 4000);
+    if (!cleanReply) {
+      return res.status(400).json({ error: 'Isi balasan wajib diisi.' });
+    }
+
+    const detail = await guestSupportRepo.getAdminTicketDetail(ref, admin.id);
+    if (!detail) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+
+    let maskedTargetEmail: string | null = null;
+
+    if (actionKind === 'send_password_reset_token') {
+      // Strictly resolve target user & email from DB (never from ticket body text)
+      let targetUserId: string | null = detail.linkedUser?.id ?? null;
+      let targetName: string = detail.linkedUser?.name ?? 'User';
+      let deliveryEmail: string | null = detail.linkedUser?.email ?? null;
+
+      const lookupEmail = (detail.linkedUser?.email || '').trim().toLowerCase();
+      if (lookupEmail) {
+        const verified = await usersRepo.findUserForVerifiedEmailReset(lookupEmail);
+        if (verified) {
+          targetUserId = verified.user.id;
+          targetName = verified.user.name;
+          deliveryEmail = verified.deliveryEmail;
+        }
+      }
+
+      if (!targetUserId || !deliveryEmail) {
+        return res.status(400).json({
+          error: 'Akun pengguna terverifikasi belum tertaut pada tiket ini.',
+        });
+      }
+
+      const rl = checkRateLimit(`copilot-reset:${targetUserId}`, 2, 30 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Tautan reset untuk pengguna ini baru saja dikirim. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+        });
+      }
+
+      const rec = await sessionsRepo.createResetToken(targetUserId);
+      const resetUrl = `${getPublicBaseUrl(req)}/?reset=${encodeURIComponent(rec.token)}`;
+      await sendPasswordResetEmail({
+        to: deliveryEmail,
+        recipientName: targetName,
+        resetUrl,
+        validMinutes: 30,
+      });
+      maskedTargetEmail = maskEmailAddress(deliveryEmail);
+    }
+
+    await guestSupportRepo.appendMessage(thread.id, {
+      senderId: admin.id,
+      senderName: admin.name,
+      senderRole: 'admin',
+      body: cleanReply,
+    });
+    await guestSupportRepo.markRead(thread.id, admin.id);
+
+    const nextStatus = actionKind === 'reply_and_resolve' ? 'selesai' : 'menunggu_pengguna';
+    await guestSupportRepo.updateTicketPipeline(ref, { pipelineStatus: nextStatus }, admin.id);
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'AI Copilot Handled Ticket',
+      target: thread.ref,
+      targetId: thread.id,
+      details:
+        actionKind === 'send_password_reset_token'
+          ? `Executed routine action send_password_reset_token (to ${maskedTargetEmail}) and replied (pipeline=${nextStatus}).`
+          : `Executed routine action ${actionKind} and replied (pipeline=${nextStatus}).`,
+    });
+
+    const ticket = await guestSupportRepo.getAdminTicketDetail(ref, admin.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      ticket,
+      actionExecuted: actionKind,
+      maskedTargetEmail,
+    });
   } catch (err) {
     next(err);
   }

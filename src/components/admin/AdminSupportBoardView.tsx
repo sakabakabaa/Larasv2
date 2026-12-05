@@ -10,12 +10,14 @@ import {
   Inbox,
   KeyRound,
   Link2,
+  Loader2,
   Lock,
   MessageSquare,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Unlink,
   UserCheck,
   X,
@@ -35,6 +37,7 @@ import {
   toApiError,
   unwrapResult,
 } from '../../data/api';
+import type { TicketCopilotProposalDTO } from '../../shared/adminTicketCopilot';
 import {
   PIPELINE_COLUMNS,
   PIPELINE_LABEL_KEYS,
@@ -74,7 +77,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
   initialTicketRef,
 }) => {
   const { role, navigate, pushToast, refreshSupportUnread } = useLMS();
-  const { t, formatDateTime, formatNumber } = useI18n();
+  const { t, locale, formatDateTime, formatNumber } = useI18n();
 
   const [tickets, setTickets] = useState<AdminTicketSummaryDTO[]>([]);
   const [countsByStatus, setCountsByStatus] = useState<Record<PipelineStatus, number>>({
@@ -120,6 +123,17 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
   const [guestActionBusy, setGuestActionBusy] = useState(false);
   const [issuedResetUrl, setIssuedResetUrl] = useState<string | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
+
+  // AI Ticket Copilot
+  const [copilot, setCopilot] = useState<TicketCopilotProposalDTO | null>(null);
+  const [copilotDraft, setCopilotDraft] = useState('');
+  const [copilotLoading, setCopilotLoading] = useState(false);
+  const [copilotExecuting, setCopilotExecuting] = useState(false);
+
+  useEffect(() => {
+    setCopilot(null);
+    setCopilotDraft('');
+  }, [selectedRef]);
 
   useEffect(() => {
     if (initialTicketRef) {
@@ -260,6 +274,58 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
       pushToast(toApiError(err).message || t('adminSupport.error.updateFailed'), 'error');
     } finally {
       setPatching(false);
+    }
+  };
+
+  const handleRunCopilot = async () => {
+    if (!detail) return;
+    setCopilotLoading(true);
+    try {
+      const result = unwrapResult(
+        await api.admin.runTicketCopilot(detail.ref, locale === 'en' ? 'en' : 'id')
+      );
+      setCopilot(result);
+      setCopilotDraft(result.draftReply);
+    } catch {
+      pushToast(t('adminSupport.copilot.failedToast'), 'error');
+    } finally {
+      setCopilotLoading(false);
+    }
+  };
+
+  const handleExecuteCopilot = async () => {
+    if (!detail || !copilot || !copilot.proposedAction.canExecuteDirectly) return;
+    if (copilot.proposedAction.kind === 'escalate_manual') return;
+    const cleanDraft = copilotDraft.trim();
+    if (!cleanDraft) return;
+    setCopilotExecuting(true);
+    try {
+      const res = unwrapResult(
+        await api.admin.executeTicketCopilot(
+          detail.ref,
+          {
+            actionKind: copilot.proposedAction.kind,
+            replyBody: cleanDraft,
+          },
+          generateRequestId()
+        )
+      );
+      setDetail(res.ticket);
+      setCopilot(null);
+      setCopilotDraft('');
+      await loadBoard();
+      void refreshSupportUnread();
+      pushToast(
+        res.actionExecuted === 'send_password_reset_token' && res.maskedTargetEmail
+          ? t('adminSupport.copilot.resetSentToast', { email: res.maskedTargetEmail })
+          : t('adminSupport.copilot.repliedToast'),
+        'success'
+      );
+    } catch (err) {
+      const apiErr = toApiError(err);
+      pushToast(apiErr.message || t('adminSupport.copilot.failedToast'), 'error');
+    } finally {
+      setCopilotExecuting(false);
     }
   };
 
@@ -1135,6 +1201,155 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       </ul>
                     </section>
                   )}
+
+                  {/* AI Ticket Copilot */}
+                  <section className="rounded-xl border border-[var(--brand-action)]/30 bg-[var(--bg-surface)] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-xs font-semibold text-[var(--text-ink)]">
+                              {t('adminSupport.copilot.title')}
+                            </h3>
+                            {copilot && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  copilot.tier === 'routine'
+                                    ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                    : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                                }`}
+                              >
+                                {copilot.tier === 'routine'
+                                  ? t('adminSupport.copilot.tierRoutine')
+                                  : t('adminSupport.copilot.tierEscalate')}
+                              </span>
+                            )}
+                            {copilot && (
+                              <span className="text-[10px] font-mono text-[var(--text-ink-3)]">
+                                {copilot.source === 'ai' && copilot.modelUsed
+                                  ? t('adminAi.digest.sourceAi', { model: copilot.modelUsed })
+                                  : t('adminAi.digest.sourceRules')}
+                              </span>
+                            )}
+                          </div>
+                          {!copilot && (
+                            <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                              {t('adminSupport.copilot.idleDesc')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={copilotLoading || copilotExecuting}
+                        onClick={() => void handleRunCopilot()}
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50 shrink-0"
+                      >
+                        {copilotLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {copilotLoading
+                            ? t('adminSupport.copilot.analyzing')
+                            : copilot
+                              ? t('adminSupport.copilot.reanalyzeBtn')
+                              : t('adminSupport.copilot.analyzeBtn')}
+                        </span>
+                      </button>
+                    </div>
+
+                    {copilot && (
+                      <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
+                        <p className="text-xs text-[var(--text-ink)] leading-relaxed">
+                          {copilot.summary}
+                        </p>
+
+                        <div
+                          className={`rounded-lg border px-3 py-2 text-xs ${
+                            copilot.proposedAction.canExecuteDirectly
+                              ? 'border-[var(--semantic-success)]/30 bg-[var(--semantic-success-tint)]/60 text-[var(--text-ink)]'
+                              : 'border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)]/60 text-[var(--text-ink)]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-semibold">
+                            {copilot.proposedAction.kind === 'send_password_reset_token' ? (
+                              <KeyRound className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" aria-hidden="true" />
+                            ) : copilot.proposedAction.canExecuteDirectly ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" aria-hidden="true" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
+                            )}
+                            <span>
+                              {t('adminSupport.copilot.proposedAction')}: {copilot.proposedAction.label}
+                            </span>
+                          </div>
+                          {copilot.proposedAction.blockedReason && (
+                            <p className="text-[11px] text-[var(--text-ink-2)] mt-1">
+                              {copilot.proposedAction.blockedReason}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-semibold text-[var(--text-ink-2)]">
+                            {t('adminSupport.copilot.draftLabel')}
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={copilotDraft}
+                            onChange={(e) => setCopilotDraft(e.target.value)}
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-2 text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {copilot.proposedAction.canExecuteDirectly && (
+                            <button
+                              type="button"
+                              disabled={copilotExecuting || !copilotDraft.trim()}
+                              onClick={() => void handleExecuteCopilot()}
+                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--brand-action)] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-50"
+                            >
+                              {copilotExecuting ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              <span>
+                                {copilotExecuting
+                                  ? t('adminSupport.copilot.running')
+                                  : t('adminSupport.copilot.runAndSendBtn')}
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={copilotExecuting || !copilotDraft.trim()}
+                            onClick={() => {
+                              setReplyBody(copilotDraft);
+                              setCopilot(null);
+                            }}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface)] disabled:opacity-50"
+                          >
+                            {t('adminSupport.copilot.useDraftBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={copilotExecuting}
+                            onClick={() => setCopilot(null)}
+                            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] ml-auto"
+                          >
+                            {t('adminSupport.copilot.dismissBtn')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
 
                   {/* Conversation Messages */}
                   <section className="space-y-2.5">

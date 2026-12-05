@@ -288,5 +288,28 @@ export function createRealAdminApi(): AdminApi {
         })
       );
     },
+    runTicketCopilot(ref, locale) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/admin/tickets/${encodeURIComponent(ref)}/ai-copilot`, {
+          method: 'POST',
+          body: { locale: locale ?? 'id' },
+        })
+      );
+    },
+    executeTicketCopilot(ref, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          ticket: AdminTicketDetailDTO;
+          actionExecuted: string;
+          maskedTargetEmail: string | null;
+        }>(`/api/admin/tickets/${encodeURIComponent(ref)}/ai-execute`, {
+          method: 'POST',
+          body: input,
+          requestId,
+        });
+        swrCache.invalidate('admin:');
+        return res;
+      });
+    },
   };
 }

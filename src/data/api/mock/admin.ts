@@ -1540,5 +1540,44 @@ export function createMockAdminApi(store: MockStore): AdminApi {
         },
       };
     },
+    async runTicketCopilot(ref, locale = 'id') {
+      return {
+        ok: true as const,
+        data: {
+          ticketRef: ref,
+          generatedAt: new Date().toISOString(),
+          source: 'rules' as const,
+          tier: 'routine' as const,
+          intent: 'general_howto' as const,
+          confidence: 'medium' as const,
+          summary:
+            locale === 'en'
+              ? 'Mock copilot: routine guidance ticket.'
+              : 'Copilot mock: tiket panduan rutin.',
+          proposedAction: {
+            kind: 'reply_and_wait' as const,
+            label: locale === 'en' ? 'Send reply & wait' : 'Kirim balasan & tunggu',
+            canExecuteDirectly: true,
+          },
+          escalationReason: null,
+          draftReply:
+            locale === 'en'
+              ? 'Hi, thanks for reaching out. Let us know if you need more help.'
+              : 'Halo, terima kasih telah menghubungi kami. Kabari jika masih ada kendala.',
+        },
+      };
+    },
+    async executeTicketCopilot(ref, input, requestId) {
+      const replyRes = await this.replyToTicket(ref, input.replyBody, requestId);
+      if (!replyRes.ok) return replyRes;
+      return {
+        ok: true as const,
+        data: {
+          ticket: replyRes.data.ticket,
+          actionExecuted: input.actionKind,
+          maskedTargetEmail: null,
+        },
+      };
+    },
   };
 }

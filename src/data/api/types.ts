@@ -2,6 +2,7 @@ import type {
   AdminCourseProposalsResponseDTO,
   AdminOpsDigestDTO,
 } from '../../shared/adminAi';
+import type { TicketCopilotProposalDTO } from '../../shared/adminTicketCopilot';
 import {
   AcademicCalendarEvent,
   AcademicCalendarEventCategory,
@@ -1231,6 +1232,24 @@ export interface AdminApi {
   generateCourseProposals(
     locale?: 'en' | 'id'
   ): Promise<Result<AdminCourseProposalsResponseDTO>>;
+  runTicketCopilot(
+    ref: string,
+    locale?: 'en' | 'id'
+  ): Promise<Result<TicketCopilotProposalDTO>>;
+  executeTicketCopilot(
+    ref: string,
+    input: {
+      actionKind: 'send_password_reset_token' | 'reply_and_wait' | 'reply_and_resolve';
+      replyBody: string;
+    },
+    requestId: string
+  ): Promise<
+    Result<{
+      ticket: AdminTicketDetailDTO;
+      actionExecuted: string;
+      maskedTargetEmail: string | null;
+    }>
+  >;
   listTickets(params?: AdminTicketsListParams): Promise<Result<AdminTicketsListResponse>>;
   getTicketDetail(ref: string): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
   updateTicket(
