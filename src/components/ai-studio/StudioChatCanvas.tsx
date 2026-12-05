@@ -1,16 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Blocks,
   BookOpen,
   CalendarPlus,
   Check,
+  ChevronDown,
   Copy,
   FilePlus2,
   FileText,
   Layers,
+  MessageSquare,
   Paperclip,
+  Pencil,
+  RotateCcw,
   Send,
   Sparkles,
+  Square,
   Wrench,
   X,
 } from 'lucide-react';
@@ -46,6 +51,106 @@ interface StarterCard {
   icon: React.FC<{ className?: string }>;
 }
 
+interface SlashCommandItem {
+  id: string;
+  command: string;
+  labelId: string;
+  labelEn: string;
+  descId: string;
+  descEn: string;
+  mode: LecturerAssistantToolAction;
+  promptId: string;
+  promptEn: string;
+  icon: React.FC<{ className?: string }>;
+}
+
+const SLASH_COMMANDS: SlashCommandItem[] = [
+  {
+    id: 'cmd-lesson',
+    command: '/lesson',
+    labelId: 'Bangun materi interaktif',
+    labelEn: 'Build interactive lesson',
+    descId: 'Flashcard, akordeon konsep, rumus/kode & kuis',
+    descEn: 'Flashcards, concept accordion, code/math & quiz',
+    mode: 'build_visual',
+    promptId:
+      'Buatkan materi interaktif baru di Visual Builder sesuai topik RPS terbaru, lengkap dengan flashcard, akordeon konsep, dan kuis cek pemahaman.',
+    promptEn:
+      'Build a new interactive Visual Builder lesson aligned to the latest RPS topic with flashcards, a concept accordion, and a quick understanding check.',
+    icon: Layers,
+  },
+  {
+    id: 'cmd-assignment',
+    command: '/tugas',
+    labelId: 'Buat draf tugas visual',
+    labelEn: 'Draft visual assignment',
+    descId: 'Kuis otomatis, kategorisasi, esai/unggah media & rubrik',
+    descEn: 'Auto-graded checks, categorization, essay/media & rubric',
+    mode: 'build_visual',
+    promptId:
+      'Bantu buatkan draf tugas interaktif baru dengan blok Visual Builder (studi kasus, kuis otomatis, dan esai/unggah berkas) beserta rubrik penilaiannya.',
+    promptEn:
+      'Draft a new interactive assignment with Visual Builder blocks (case study, auto-graded checks, and essay/file upload) plus a grading rubric.',
+    icon: FilePlus2,
+  },
+  {
+    id: 'cmd-live',
+    command: '/live',
+    labelId: 'Jadwalkan live class interaktif',
+    labelEn: 'Schedule interactive live class',
+    descId: 'Polling skala, multi-select & kategorisasi Benar/Salah',
+    descEn: 'Rating poll, multi-select & True/False categorization',
+    mode: 'build_visual',
+    promptId:
+      'Jadwalkan sesi live class baru lengkap dengan blok Visual Builder pembuka (polling skala, multi-select, dan kategorisasi Benar/Salah).',
+    promptEn:
+      'Schedule a new live class session with Visual Builder warm-up blocks (rating poll, multi-select check, and True/False categorization).',
+    icon: CalendarPlus,
+  },
+  {
+    id: 'cmd-enhance',
+    command: '/enhance',
+    labelId: 'Perkaya blok visual yang ada',
+    labelEn: 'Enhance existing visual blocks',
+    descId: 'Tambahkan blok interaktif pada materi atau tugas',
+    descEn: 'Append interactive blocks to an existing lesson or assignment',
+    mode: 'build_visual',
+    promptId:
+      'Periksa daftar materi dan tugas di kelas ini, lalu usulkan penambahan 3 blok interaktif Visual Builder pada item yang paling membutuhkan latihan aktif.',
+    promptEn:
+      'Inspect the existing lessons and assignments in this course, then propose appending 3 complementary interactive Visual Builder blocks to the one that would benefit most.',
+    icon: Blocks,
+  },
+  {
+    id: 'cmd-rps',
+    command: '/rps',
+    labelId: 'Rancang / revisi RPS',
+    labelEn: 'Draft / revise RPS',
+    descId: 'Tinjau silabus dan usulkan aktivitas minggu depan',
+    descEn: 'Review syllabus and propose next week activities',
+    mode: 'draft_rps',
+    promptId:
+      'Tinjau RPS kelas ini dan usulkan pembaruan aktivitas pembelajaran untuk minggu depan.',
+    promptEn:
+      'Review this course RPS and propose updated learning activities for next week.',
+    icon: BookOpen,
+  },
+  {
+    id: 'cmd-summary',
+    command: '/ringkas',
+    labelId: 'Ringkas progres kelas',
+    labelEn: 'Summarize class progress',
+    descId: 'Status penilaian, sesi live, kehadiran & tindak lanjut',
+    descEn: 'Grading status, live sessions, attendance & next steps',
+    mode: 'summarize_results',
+    promptId:
+      'Ringkas status penilaian tugas, sesi live, dan kehadiran mahasiswa kelas ini, lalu berikan 2 tindak lanjut.',
+    promptEn:
+      'Summarize assignment grading status, live sessions, and student attendance for this course, then suggest 2 next steps.',
+    icon: Sparkles,
+  },
+];
+
 interface StudioChatCanvasProps {
   course: Course | null;
   termLabel: string;
@@ -56,6 +161,9 @@ interface StudioChatCanvasProps {
   input: string;
   onChangeInput: (val: string) => void;
   onSend: (overrideText?: string, overrideMode?: LecturerAssistantToolAction) => void;
+  onStop?: () => void;
+  onRetryTurn?: (turnId: string) => void;
+  onEditAndResend?: (turnId: string, newText: string) => void;
   onConfirmProposal: (
     turnId: string,
     proposalId: string,
@@ -78,14 +186,70 @@ const MODE_OPTIONS: Array<{
   id: LecturerAssistantToolAction;
   labelId: string;
   labelEn: string;
-  accentIcon?: boolean;
+  descId: string;
+  descEn: string;
+  icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'chat', labelId: 'Chat', labelEn: 'Chat' },
-  { id: 'build_visual', labelId: 'Visual Builder', labelEn: 'Visual Builder', accentIcon: true },
-  { id: 'draft_assignment', labelId: 'Draf Tugas', labelEn: 'Draft Assignment' },
-  { id: 'draft_rps', labelId: 'Draf RPS', labelEn: 'Draft RPS' },
-  { id: 'summarize_results', labelId: 'Ringkas Nilai', labelEn: 'Class Summary' },
+  {
+    id: 'chat',
+    labelId: 'Chat',
+    labelEn: 'Chat',
+    descId: 'Asisten umum dengan akses data kelas',
+    descEn: 'General teaching assistant with course tools',
+    icon: MessageSquare,
+  },
+  {
+    id: 'build_visual',
+    labelId: 'Visual Builder',
+    labelEn: 'Visual Builder',
+    descId: 'Rancang blok interaktif, kuis, flashcard & KaTeX',
+    descEn: 'Generate interactive blocks, quizzes, flashcards & KaTeX',
+    icon: Blocks,
+  },
+  {
+    id: 'draft_assignment',
+    labelId: 'Draf Tugas',
+    labelEn: 'Draft Assignment',
+    descId: 'Susun instruksi tugas dan rubrik penilaian',
+    descEn: 'Draft assignment instructions and grading rubric',
+    icon: FilePlus2,
+  },
+  {
+    id: 'draft_rps',
+    labelId: 'Draf RPS',
+    labelEn: 'Draft RPS',
+    descId: 'Rancang atau revisi rencana pertemuan mingguan',
+    descEn: 'Plan or revise weekly syllabus outlines',
+    icon: BookOpen,
+  },
+  {
+    id: 'summarize_results',
+    labelId: 'Ringkas Nilai',
+    labelEn: 'Class Summary',
+    descId: 'Tinjau capaian tugas, live class, dan kehadiran',
+    descEn: 'Summarize submissions, live sessions, and attendance',
+    icon: Sparkles,
+  },
 ];
+
+function getLoadingCopy(mode: LecturerAssistantToolAction, isEn: boolean): string {
+  switch (mode) {
+    case 'build_visual':
+      return isEn
+        ? 'Building Visual Builder blocks…'
+        : 'Merancang blok Visual Builder…';
+    case 'draft_assignment':
+      return isEn ? 'Drafting assignment & rubric…' : 'Menyusun draf tugas & rubrik…';
+    case 'draft_rps':
+      return isEn ? 'Reviewing course RPS…' : 'Meninjau & menyusun RPS…';
+    case 'summarize_results':
+      return isEn ? 'Analyzing class progress…' : 'Menganalisis progres kelas…';
+    default:
+      return isEn
+        ? 'Checking class data & composing response…'
+        : 'Memeriksa data kelas & menyusun jawaban…';
+  }
+}
 
 export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   course,
@@ -97,6 +261,9 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   input,
   onChangeInput,
   onSend,
+  onStop,
+  onRetryTurn,
+  onEditAndResend,
   onConfirmProposal,
   onCancelProposal,
   onOpenExecutedEntity,
@@ -115,9 +282,67 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   const { reducedMotion } = useMotionPreference();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const prevTurnCountRef = useRef<number>(turns.length);
   const [unseenCount, setUnseenCount] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+
+  // Inline Edit & Resend state for user bubbles
+  const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+
+  // Slash-command menu state
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+
+  const activeModeObj = MODE_OPTIONS.find((m) => m.id === toolAction) ?? MODE_OPTIONS[0];
+  const ActiveModeIcon = activeModeObj.icon;
+  const pinnedTotal = pinnedFiles.length + pinnedRpsWeeks.length;
+
+  const slashQuery = useMemo(() => {
+    if (slashDismissed || !input.startsWith('/') || input.includes(' ')) return null;
+    return input.slice(1).toLowerCase();
+  }, [input, slashDismissed]);
+
+  const matchingSlashCommands = useMemo(() => {
+    if (slashQuery === null) return [];
+    if (!slashQuery) return SLASH_COMMANDS;
+    return SLASH_COMMANDS.filter(
+      (item) =>
+        item.command.toLowerCase().includes(slashQuery) ||
+        item.labelEn.toLowerCase().includes(slashQuery) ||
+        item.labelId.toLowerCase().includes(slashQuery)
+    );
+  }, [slashQuery]);
+
+  const slashOpen = matchingSlashCommands.length > 0 && !loading && Boolean(course);
+
+  useEffect(() => {
+    setSlashIndex(0);
+    if (!input.startsWith('/')) {
+      setSlashDismissed(false);
+    }
+  }, [input]);
+
+  // Close mode dropdown on outside click or Escape
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModeMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modeMenuOpen]);
 
   // Auto-resize composer textarea
   useEffect(() => {
@@ -180,6 +405,28 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
     } catch {
       // ignore clipboard errors
     }
+  };
+
+  const triggerSlashCommand = (item: SlashCommandItem) => {
+    onChangeInput('');
+    setSlashDismissed(false);
+    onSend(isEn ? item.promptEn : item.promptId, item.mode);
+  };
+
+  const startEditingTurn = (turn: StudioChatTurn) => {
+    if (loading) return;
+    setEditingTurnId(turn.id);
+    setEditingText(turn.text);
+  };
+
+  const commitEditTurn = () => {
+    if (!editingTurnId || !onEditAndResend) return;
+    const trimmed = editingText.trim();
+    if (!trimmed) return;
+    const targetId = editingTurnId;
+    setEditingTurnId(null);
+    setEditingText('');
+    onEditAndResend(targetId, trimmed);
   };
 
   const starterCards: StarterCard[] = [
@@ -245,18 +492,48 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
           : isEn
             ? 'Inspect current Visual Builder blocks and append interactive practice'
             : 'Periksa blok yang sudah ada lalu tambahkan latihan interaktif baru',
-      mode: ungradedCount > 0 && toolAction !== 'build_visual' ? 'summarize_results' : 'build_visual',
+      mode:
+        ungradedCount > 0 && toolAction !== 'build_visual'
+          ? 'summarize_results'
+          : 'build_visual',
       prompt:
         ungradedCount > 0 && toolAction !== 'build_visual'
-          ? 'Ringkas progres kelas ini dari tugas, sesi live, dan kehadiran mahasiswa, lalu sarankan 2 tindak lanjut.'
+          ? isEn
+            ? 'Summarize this course progress across assignments, live sessions, and attendance, then suggest 2 next steps.'
+            : 'Ringkas progres kelas ini dari tugas, sesi live, dan kehadiran mahasiswa, lalu sarankan 2 tindak lanjut.'
           : isEn
             ? 'Inspect the existing lessons and assignments in this course, then propose appending 3 complementary interactive Visual Builder blocks to the one that would benefit most.'
             : 'Periksa daftar materi dan tugas di kelas ini, lalu usulkan penambahan 3 blok interaktif Visual Builder pada item yang paling membutuhkan latihan aktif.',
-      icon: ungradedCount > 0 && toolAction !== 'build_visual' ? Sparkles : Blocks,
+      icon:
+        ungradedCount > 0 && toolAction !== 'build_visual' ? Sparkles : Blocks,
     },
   ];
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashOpen) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % matchingSlashCommands.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + matchingSlashCommands.length) % matchingSlashCommands.length);
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const chosen = matchingSlashCommands[slashIndex] ?? matchingSlashCommands[0];
+        if (chosen) triggerSlashCommand(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!loading && input.trim()) {
@@ -285,7 +562,9 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     ? isEn
                       ? `Assistant for ${course.code} · ${course.title}`
                       : `Asisten untuk ${course.code} · ${course.title}`
-                    : 'AI Studio Dosen'}
+                    : isEn
+                      ? 'Lecturer AI Studio'
+                      : 'AI Studio Dosen'}
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--text-ink-3)] max-w-lg mx-auto">
                   {termLabel ? `${termLabel} · ` : ''}
@@ -304,7 +583,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                       type="button"
                       disabled={loading || !course}
                       onClick={() => onSend(card.prompt, card.mode)}
-                      className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--brand-action)]/45 hover:bg-[var(--bg-surface-2)]/50 transition-all space-y-1.5 disabled:opacity-50"
+                      className="text-left p-4 rounded-2xl bg-[var(--bg-surface)] shadow-xs hover:ring-1 hover:ring-[var(--brand-action)]/40 hover:bg-[var(--bg-surface)] transition-all space-y-1.5 disabled:opacity-50"
                     >
                       <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-ink)]">
                         <Icon className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
@@ -323,6 +602,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
               {turns.map((turn, idx) => {
                 const isUser = turn.role === 'dosen';
                 const animateIn = idx >= turns.length - 2;
+                const isEditingUserTurn = isUser && editingTurnId === turn.id;
                 return (
                   <ChatBubbleMotion
                     key={turn.id}
@@ -331,9 +611,59 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                   >
                     {isUser ? (
-                      <div className="max-w-[85%] rounded-2xl rounded-br-md px-4 py-3 bg-[var(--brand-action)] text-white text-xs sm:text-sm leading-relaxed whitespace-pre-wrap shadow-xs">
-                        {turn.text}
-                      </div>
+                      isEditingUserTurn ? (
+                        <div className="w-full max-w-[85%] rounded-2xl border border-[var(--brand-action)] bg-[var(--bg-surface)] p-3 shadow-sm space-y-2">
+                          <textarea
+                            autoFocus
+                            rows={3}
+                            value={editingText}
+                            onChange={(e) => setEditingText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                commitEditTurn();
+                              } else if (e.key === 'Escape') {
+                                setEditingTurnId(null);
+                              }
+                            }}
+                            className="w-full resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] focus:outline-none"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingTurnId(null)}
+                              className="px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                            >
+                              {isEn ? 'Cancel' : 'Batal'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editingText.trim() || loading}
+                              onClick={commitEditTurn}
+                              className="btn-brand px-3 py-1 rounded-lg text-xs font-semibold disabled:opacity-45"
+                            >
+                              {isEn ? 'Save & resend' : 'Simpan & kirim ulang'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="group flex items-start justify-end gap-1.5 max-w-[85%]">
+                          {onEditAndResend && !loading && (
+                            <button
+                              type="button"
+                              onClick={() => startEditingTurn(turn)}
+                              aria-label={isEn ? 'Edit prompt' : 'Edit pesan'}
+                              title={isEn ? 'Edit & resend' : 'Edit & kirim ulang'}
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 mt-1.5 p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface)] transition-all shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <div className="rounded-2xl rounded-br-md px-4 py-3 bg-[var(--brand-action)] text-white text-xs sm:text-sm leading-relaxed whitespace-pre-wrap shadow-xs">
+                            {turn.text}
+                          </div>
+                        </div>
+                      )
                     ) : (
                       <div className="w-full max-w-[92%] space-y-2.5">
                         <div className="flex items-start gap-3">
@@ -346,7 +676,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                                 {turn.toolsUsed.map((toolName) => (
                                   <span
                                     key={toolName}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-ink-3)]"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] text-[10px] font-medium text-[var(--text-ink-3)]"
                                   >
                                     <Wrench className="w-2.5 h-2.5" aria-hidden="true" />
                                     {TOOL_LABEL_MAP[toolName] ?? toolName}
@@ -356,10 +686,10 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                             )}
 
                             <div
-                              className={`rounded-2xl rounded-tl-md px-4 py-3 border ${
+                              className={`rounded-2xl rounded-tl-md px-4 py-3 ${
                                 turn.isError
-                                  ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/30 text-[var(--semantic-danger)]'
-                                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                                  ? 'bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-[var(--semantic-danger)]'
+                                  : 'bg-[var(--bg-surface)] shadow-xs'
                               }`}
                             >
                               {turn.isError ? (
@@ -400,21 +730,35 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                                   {copiedId === turn.id ? (
                                     <>
                                       <Check className="w-3 h-3 text-[var(--semantic-success)]" />
-                                      <span>Disalin</span>
+                                      <span>{isEn ? 'Copied' : 'Disalin'}</span>
                                     </>
                                   ) : (
                                     <>
                                       <Copy className="w-3 h-3" />
-                                      <span>Salin</span>
+                                      <span>{isEn ? 'Copy' : 'Salin'}</span>
                                     </>
                                   )}
+                                </button>
+                              )}
+                              {onRetryTurn && (
+                                <button
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() => onRetryTurn(turn.id)}
+                                  className="inline-flex items-center gap-1 hover:text-[var(--text-ink)] transition-colors disabled:opacity-45"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>{isEn ? 'Retry' : 'Coba lagi'}</span>
                                 </button>
                               )}
                               {turn.modelUsed && (
                                 <span className="font-mono-tabular opacity-75">{turn.modelUsed}</span>
                               )}
                               {turn.sources && turn.sources.length > 0 && (
-                                <span>{turn.sources.length} berkas konteks</span>
+                                <span>
+                                  {turn.sources.length}{' '}
+                                  {isEn ? 'context files' : 'berkas konteks'}
+                                </span>
                               )}
                             </div>
                           </div>
@@ -430,9 +774,9 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   <span className="w-7 h-7 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
                     <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
-                  <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] inline-flex items-center gap-2.5 text-xs text-[var(--text-ink-3)]">
+                  <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-surface)] shadow-xs inline-flex items-center gap-2.5 text-xs text-[var(--text-ink-3)]">
                     <ChatTypingWave open={loading} />
-                    <span>Memeriksa data kelas & menyusun jawaban…</span>
+                    <span>{getLoadingCopy(toolAction, isEn)}</span>
                   </div>
                 </div>
               )}
@@ -444,65 +788,74 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
       <ChatJumpToLatestPill
         visible={unseenCount > 0}
         unseenCount={unseenCount}
-        label="Ke pesan terbaru"
+        label={isEn ? 'Jump to latest' : 'Ke pesan terbaru'}
         onClick={jumpToLatest}
       />
 
-      {/* Docked Composer */}
-      <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-sm px-4 sm:px-6 lg:px-8 py-3">
-        <div className="max-w-3xl mx-auto w-full space-y-2">
-          {/* Mode selector + Pinned context chips */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {MODE_OPTIONS.map((opt) => {
-                const active = toolAction === opt.id;
+      {/* Streamlined Docked Composer */}
+      <div className="shrink-0 px-4 sm:px-6 lg:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)] to-transparent">
+        <div className="max-w-3xl mx-auto w-full space-y-2 relative">
+          {/* Slash-command popover */}
+          {slashOpen && (
+            <div
+              role="listbox"
+              aria-label={isEn ? 'Quick workflow commands' : 'Perintah alur cepat'}
+              className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-30 space-y-0.5"
+            >
+              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                {isEn ? 'Slash workflows (↑↓ Enter)' : 'Perintah cepat (↑↓ Enter)'}
+              </p>
+              {matchingSlashCommands.map((item, idx) => {
+                const Icon = item.icon;
+                const active = idx === slashIndex;
                 return (
                   <button
-                    key={opt.id}
+                    key={item.id}
                     type="button"
-                    onClick={() => onChangeToolAction(opt.id)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    role="option"
+                    aria-selected={active}
+                    onMouseEnter={() => setSlashIndex(idx)}
+                    onClick={() => triggerSlashCommand(item)}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
                       active
-                        ? 'bg-[var(--brand-action)] text-white'
-                        : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                        : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
                     }`}
                   >
-                    {opt.accentIcon && <Blocks className="w-3 h-3" aria-hidden="true" />}
-                    <span>{isEn ? opt.labelEn : opt.labelId}</span>
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono-tabular font-semibold">
+                          {item.command}
+                        </span>
+                        <span className="text-xs font-semibold truncate">
+                          {isEn ? item.labelEn : item.labelId}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                        {isEn ? item.descEn : item.descId}
+                      </p>
+                    </div>
                   </button>
                 );
               })}
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenContextPicker}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] transition-colors"
-            >
-              <Paperclip className="w-3 h-3" aria-hidden="true" />
-              <span>
-                Sematkan berkas / RPS
-                {pinnedFiles.length + pinnedRpsWeeks.length > 0
-                  ? ` (${pinnedFiles.length + pinnedRpsWeeks.length})`
-                  : ''}
-              </span>
-            </button>
-          </div>
+          )}
 
           {/* Active pinned context pills */}
-          {(pinnedFiles.length > 0 || pinnedRpsWeeks.length > 0) && (
+          {pinnedTotal > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {pinnedFiles.map((file) => (
                 <span
                   key={file.id}
-                  className="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-medium max-w-[220px]"
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-medium max-w-[220px]"
                 >
                   <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span className="truncate">{file.name}</span>
                   <button
                     type="button"
                     onClick={() => onUnpinFile(file.id)}
-                    aria-label={`Lepas ${file.name}`}
+                    aria-label={`${isEn ? 'Unpin' : 'Lepas'} ${file.name}`}
                     className="p-0.5 rounded-full hover:bg-black/10"
                   >
                     <X className="w-3 h-3" />
@@ -512,14 +865,14 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
               {pinnedRpsWeeks.map((week) => (
                 <span
                   key={week}
-                  className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-[11px] font-medium"
+                  className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-[11px] font-medium"
                 >
                   <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>RPS Minggu {week}</span>
+                  <span>{isEn ? `RPS Week ${week}` : `RPS Minggu ${week}`}</span>
                   <button
                     type="button"
                     onClick={() => onUnpinWeek(week)}
-                    aria-label={`Lepas RPS Minggu ${week}`}
+                    aria-label={`${isEn ? 'Unpin RPS Week' : 'Lepas RPS Minggu'} ${week}`}
                     className="p-0.5 rounded-full hover:bg-black/10"
                   >
                     <X className="w-3 h-3" />
@@ -529,8 +882,8 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
             </div>
           )}
 
-          {/* Input box */}
-          <div className="flex items-end gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 focus-within:border-[var(--brand-action)] focus-within:ring-2 focus-within:ring-[var(--brand-action)]/20 transition-all">
+          {/* Unified Floating Composer Card */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm px-3.5 pt-2.5 pb-2 focus-within:border-[var(--brand-action)] focus-within:ring-2 focus-within:ring-[var(--brand-action)]/15 transition-all">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -546,22 +899,137 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   : toolAction === 'build_visual'
                     ? t('aiStudio.visualBuilder.composerPlaceholder')
                     : isEn
-                      ? `Ask or instruct assistant for ${course.code}… (Enter to send, Shift+Enter for new line)`
-                      : `Tanya atau minta asisten untuk ${course.code}… (Enter kirim, Shift+Enter baris baru)`
+                      ? `Ask or type / for workflows in ${course.code}…`
+                      : `Tanya atau ketik / untuk alur cepat di ${course.code}…`
               }
-              className="flex-1 resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
+              className="w-full resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
             />
-            <motion.button
-              type="button"
-              whileTap={reducedMotion ? undefined : { scale: 0.94 }}
-              transition={IMESSAGE_MICRO_SPRING}
-              disabled={loading || !input.trim() || !course}
-              onClick={() => onSend()}
-              aria-label="Kirim pesan"
-              className="btn-brand w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 disabled:opacity-45"
-            >
-              <Send className="w-4 h-4" aria-hidden="true" />
-            </motion.button>
+
+            {/* Compact Composer Footer Toolbar */}
+            <div className="flex items-center justify-between gap-2 pt-1.5">
+              <div className="flex items-center gap-1.5">
+                {/* Mode selector popover */}
+                <div ref={modeMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setModeMenuOpen((v) => !v)}
+                    aria-expanded={modeMenuOpen}
+                    aria-haspopup="menu"
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                      toolAction === 'chat'
+                        ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                        : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                    }`}
+                  >
+                    <ActiveModeIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{isEn ? activeModeObj.labelEn : activeModeObj.labelId}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-70 transition-transform ${
+                        modeMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {modeMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute bottom-full left-0 mb-2 w-64 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-30 space-y-0.5"
+                    >
+                      {MODE_OPTIONS.map((opt) => {
+                        const Icon = opt.icon;
+                        const active = toolAction === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              onChangeToolAction(opt.id);
+                              setModeMenuOpen(false);
+                              textareaRef.current?.focus();
+                            }}
+                            className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                              active
+                                ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                                : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold leading-tight">
+                                {isEn ? opt.labelEn : opt.labelId}
+                              </p>
+                              <p className="text-[11px] text-[var(--text-ink-3)] leading-snug mt-0.5">
+                                {isEn ? opt.descEn : opt.descId}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pin context button */}
+                <button
+                  type="button"
+                  onClick={onOpenContextPicker}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-colors ${
+                    pinnedTotal > 0
+                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                  }`}
+                >
+                  <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    {isEn ? 'Context' : 'Konteks'}
+                  </span>
+                  {pinnedTotal > 0 && (
+                    <span className="px-1.5 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-mono-tabular">
+                      {pinnedTotal}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="hidden md:inline text-[10px] text-[var(--text-ink-3)]">
+                  {loading
+                    ? isEn
+                      ? 'Generating…'
+                      : 'Menyusun…'
+                    : isEn
+                      ? '/ commands · Enter to send'
+                      : '/ perintah · Enter kirim'}
+                </span>
+                {loading && onStop ? (
+                  <motion.button
+                    type="button"
+                    whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                    transition={IMESSAGE_MICRO_SPRING}
+                    onClick={onStop}
+                    aria-label={isEn ? 'Stop generating' : 'Hentikan generasi'}
+                    title={isEn ? 'Stop generating' : 'Hentikan'}
+                    className="w-8 h-8 rounded-xl bg-[var(--text-ink)] text-[var(--bg-surface)] hover:opacity-90 inline-flex items-center justify-center shrink-0 transition-opacity"
+                  >
+                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    type="button"
+                    whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                    transition={IMESSAGE_MICRO_SPRING}
+                    disabled={loading || !input.trim() || !course}
+                    onClick={() => onSend()}
+                    aria-label={isEn ? 'Send message' : 'Kirim pesan'}
+                    className="btn-brand w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0 disabled:opacity-45"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  </motion.button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>

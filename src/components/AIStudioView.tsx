@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Maximize2,
+  Minimize2,
   PanelLeft,
   PanelRight,
   Sparkles,
@@ -8,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import {
+  ApiError,
   api,
   generateRequestId,
   unwrapResult,
@@ -15,9 +18,10 @@ import {
   type RedactedAiStatus,
 } from '../data/api';
 import { ForbiddenState } from './states';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { AnimatedDrawer } from './motion';
 import { formatCourseTerm } from '../shared/courseOverview';
+import type { ActivityElement, ActivityMeta } from '../types/lms';
 import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
@@ -64,7 +68,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     navigate,
     refreshWorkspace,
   } = useLMS();
-  const t = useT();
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
 
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
     () => initialCourseId || courses[0]?.id || ''
@@ -79,13 +84,23 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   const [usageLoading, setUsageLoading] = useState(true);
   const [usageError, setUsageError] = useState(false);
 
-  // Desktop pane visibility + Mobile drawers
+  // Desktop pane visibility (right inspector starts collapsed for a calmer canvas) + Mobile drawers
   const [leftOpenDesktop, setLeftOpenDesktop] = useState(true);
-  const [rightOpenDesktop, setRightOpenDesktop] = useState(true);
+  const [rightOpenDesktop, setRightOpenDesktop] = useState(false);
   const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('context');
   const [previewDrawer, setPreviewDrawer] = useState<VisualPreviewDrawerRequest | null>(null);
+  const [previewWide, setPreviewWide] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Abort any in-flight generation on unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Keep selectedCourseId valid
   useEffect(() => {
@@ -95,28 +110,35 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     }
     if (!selectedCourseId && courses.length > 0) {
       setSelectedCourseId(courses[0].id);
-    } else if (selectedCourseId && courses.length > 0 && !courses.some((c) => c.id === selectedCourseId)) {
+    } else if (
+      selectedCourseId &&
+      courses.length > 0 &&
+      !courses.some((c) => c.id === selectedCourseId)
+    ) {
       setSelectedCourseId(courses[0].id);
     }
   }, [initialCourseId, courses, selectedCourseId]);
 
-  const refreshLecturerUsage = useCallback(async (silent = false) => {
-    if (role !== 'dosen') return;
-    if (!silent) setUsageLoading(true);
-    try {
-      const res = await api.ai.getLecturerUsage();
-      if (res.ok) {
-        setMonthlyUsage(res.data);
-        setUsageError(false);
-      } else {
+  const refreshLecturerUsage = useCallback(
+    async (silent = false) => {
+      if (role !== 'dosen') return;
+      if (!silent) setUsageLoading(true);
+      try {
+        const res = await api.ai.getLecturerUsage();
+        if (res.ok) {
+          setMonthlyUsage(res.data);
+          setUsageError(false);
+        } else {
+          setUsageError(true);
+        }
+      } catch {
         setUsageError(true);
+      } finally {
+        if (!silent) setUsageLoading(false);
       }
-    } catch {
-      setUsageError(true);
-    } finally {
-      if (!silent) setUsageLoading(false);
-    }
-  }, [role]);
+    },
+    [role]
+  );
 
   // Fetch AI provider status & lecturer monthly usage
   useEffect(() => {
@@ -190,7 +212,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   );
 
   const upcomingLiveTitle = useMemo(() => {
-    const upcoming = courseLiveSessions.find((ls) => ls.status === 'scheduled' || ls.status === 'live');
+    const upcoming = courseLiveSessions.find(
+      (ls) => ls.status === 'scheduled' || ls.status === 'live'
+    );
     return upcoming?.title ?? null;
   }, [courseLiveSessions]);
 
@@ -244,9 +268,19 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     [activeThreadId]
   );
 
+  const handleStop = useCallback(() => {
+    if (!abortControllerRef.current) return;
+    abortControllerRef.current.abort();
+    abortControllerRef.current = null;
+    setLoading(false);
+    pushToast(isEn ? 'Stopped generating.' : 'Generasi dihentikan.', 'info');
+  }, [pushToast, isEn]);
+
   const handleNewThread = useCallback(() => {
     if (!selectedCourseId) return;
-    // Reuse current thread if it's already empty
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setLoading(false);
     if (activeThread && activeThread.turns.length === 0) {
       setMobileLeftOpen(false);
       return;
@@ -256,13 +290,32 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     setActiveThreadId(fresh.id);
     setToolAction('chat');
     setInput('');
+    setPreviewDrawer(null);
     setMobileLeftOpen(false);
   }, [selectedCourseId, activeThread]);
 
+  // Keyboard shortcuts: Cmd/Ctrl + . toggles inspector, Cmd/Ctrl + Shift + O starts new chat
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.key === '.') {
+        e.preventDefault();
+        if (previewDrawer) {
+          setPreviewDrawer(null);
+        } else {
+          setRightOpenDesktop((v) => !v);
+        }
+      } else if (e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        handleNewThread();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleNewThread, previewDrawer]);
+
   const handleRenameThread = useCallback((threadId: string, title: string) => {
-    setThreads((prev) =>
-      prev.map((th) => (th.id === threadId ? { ...th, title } : th))
-    );
+    setThreads((prev) => prev.map((th) => (th.id === threadId ? { ...th, title } : th)));
   }, []);
 
   const handleDeleteThread = useCallback(
@@ -310,11 +363,16 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   );
 
   const handleSend = useCallback(
-    async (overrideText?: string, overrideMode?: LecturerAssistantToolAction) => {
+    async (
+      overrideText?: string,
+      overrideMode?: LecturerAssistantToolAction,
+      baseTurnsOverride?: StudioChatTurn[]
+    ) => {
       const prompt = (overrideText ?? input).trim();
       const mode = overrideMode ?? toolAction;
       if (!prompt || loading || !selectedCourseId || !activeThread) return;
 
+      const baseTurns = baseTurnsOverride ?? activeThread.turns;
       const now = new Date().toISOString();
       const userTurn: StudioChatTurn = {
         id: `u-${Date.now()}`,
@@ -324,7 +382,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         createdAt: now,
       };
 
-      const historyPayload: LecturerChatHistoryItem[] = activeThread.turns
+      const historyPayload: LecturerChatHistoryItem[] = baseTurns
         .filter((turn) => !turn.isError)
         .slice(-14)
         .map((turn) => ({
@@ -333,10 +391,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         }));
 
       const targetThreadId = activeThread.id;
-      const shouldAutoTitle = activeThread.turns.length === 0;
-      const nextTitle = shouldAutoTitle
-        ? deriveThreadTitleFromPrompt(prompt)
-        : activeThread.title;
+      const shouldAutoTitle = baseTurns.length === 0;
+      const nextTitle = shouldAutoTitle ? deriveThreadTitleFromPrompt(prompt) : activeThread.title;
 
       setThreads((prev) =>
         prev
@@ -346,7 +402,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
                   ...th,
                   title: nextTitle,
                   updatedAt: now,
-                  turns: [...th.turns, userTurn],
+                  turns: [...baseTurns, userTurn],
                 }
               : th
           )
@@ -357,6 +413,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       if (overrideMode) setToolAction(overrideMode);
       setLoading(true);
       setMobileLeftOpen(false);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       try {
         const data = unwrapResult(
@@ -375,7 +434,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
                 ? { pinnedRpsWeeks: activeThread.pinnedRpsWeeks }
                 : {}),
             },
-            generateRequestId()
+            generateRequestId(),
+            controller.signal
           )
         );
 
@@ -410,9 +470,45 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
               : th
           )
         );
+
+        // Auto-dock Visual Builder preview side-by-side on desktop XL+ when visual blocks are generated
+        if (proposals && window.innerWidth >= 1280) {
+          const visualProposal = proposals.find((p) => {
+            const rec = p.proposal.payload as unknown as { elements?: ActivityElement[] };
+            return Array.isArray(rec?.elements) && rec.elements.length > 0;
+          });
+          if (visualProposal) {
+            const rec = visualProposal.proposal.payload as unknown as {
+              title?: string;
+              targetTitle?: string;
+              elements: ActivityElement[];
+              activities?: ActivityMeta[];
+            };
+            setPreviewDrawer({
+              title: rec.title || rec.targetTitle || visualProposal.proposal.summary,
+              subtitle: visualProposal.proposal.summary,
+              elements: rec.elements,
+              activities: rec.activities,
+              courseId: visualProposal.proposal.courseId,
+            });
+          }
+        }
+
         void refreshLecturerUsage(true);
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : 'Gagal menghubungi asisten AI.';
+        const isAborted =
+          controller.signal.aborted ||
+          (err instanceof ApiError && err.code === 'ABORTED') ||
+          (err instanceof Error && err.name === 'AbortError');
+        if (isAborted) {
+          return;
+        }
+        const errMsg =
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to reach AI assistant.'
+              : 'Gagal menghubungi asisten AI.';
         const errTurn: StudioChatTurn = {
           id: `e-${Date.now()}`,
           role: 'ai',
@@ -427,6 +523,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         );
         pushToast(errMsg, 'error');
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         setLoading(false);
       }
     },
@@ -439,8 +538,41 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       activePageContext,
       pushToast,
       refreshLecturerUsage,
-      t,
+      isEn,
     ]
+  );
+
+  const handleRetryTurn = useCallback(
+    (turnId: string) => {
+      if (!activeThread || loading) return;
+      const idx = activeThread.turns.findIndex((tr) => tr.id === turnId);
+      if (idx <= 0) return;
+      for (let i = idx - 1; i >= 0; i--) {
+        const candidate = activeThread.turns[i];
+        if (candidate.role === 'dosen') {
+          void handleSend(
+            candidate.text,
+            (candidate.toolAction as LecturerAssistantToolAction | undefined) ?? toolAction
+          );
+          return;
+        }
+      }
+    },
+    [activeThread, loading, handleSend, toolAction]
+  );
+
+  const handleEditAndResend = useCallback(
+    (turnId: string, newText: string) => {
+      if (!activeThread || loading) return;
+      const idx = activeThread.turns.findIndex((tr) => tr.id === turnId);
+      if (idx < 0) return;
+      const targetTurn = activeThread.turns[idx];
+      const priorTurns = activeThread.turns.slice(0, idx);
+      const mode =
+        (targetTurn.toolAction as LecturerAssistantToolAction | undefined) ?? toolAction;
+      void handleSend(newText, mode, priorTurns);
+    },
+    [activeThread, loading, handleSend, toolAction]
   );
 
   const updateProposalInTurn = useCallback(
@@ -497,11 +629,16 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           status: 'executed',
           executedResult: result,
         }));
-        pushToast(`Berhasil: ${result.title}`, 'success');
+        pushToast(`${isEn ? 'Created' : 'Berhasil'}: ${result.title}`, 'success');
         await refreshWorkspace();
         void refreshLecturerUsage(true);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal menjalankan aksi.';
+        const msg =
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to execute action.'
+              : 'Gagal menjalankan aksi.';
         updateProposalInTurn(turnId, proposalId, (prev) => ({
           ...prev,
           status: 'pending',
@@ -510,7 +647,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         pushToast(msg, 'error');
       }
     },
-    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace, refreshLecturerUsage]
+    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace, refreshLecturerUsage, isEn]
   );
 
   const handleCancelProposal = useCallback(
@@ -615,12 +752,19 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       courses={courses}
       selectedCourseId={selectedCourseId}
       onSelectCourse={(cid) => {
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+        setLoading(false);
         setSelectedCourseId(cid);
+        setPreviewDrawer(null);
         setMobileLeftOpen(false);
       }}
       threads={threads}
       activeThreadId={activeThread?.id ?? ''}
       onSelectThread={(tid) => {
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+        setLoading(false);
         setActiveThreadId(tid);
         setMobileLeftOpen(false);
       }}
@@ -670,7 +814,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           <button
             type="button"
             onClick={() => setLeftOpenDesktop((v) => !v)}
-            aria-label="Toggle riwayat obrolan"
+            aria-label={isEn ? 'Toggle chat history' : 'Toggle riwayat obrolan'}
             className="hidden lg:inline-flex w-8 h-8 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
@@ -679,7 +823,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           <button
             type="button"
             onClick={() => setMobileLeftOpen(true)}
-            aria-label="Buka riwayat obrolan"
+            aria-label={isEn ? 'Open chat history' : 'Buka riwayat obrolan'}
             className="lg:hidden inline-flex w-8 h-8 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
@@ -694,7 +838,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
               {activeThread?.title || t('aiStudio.heading')}
             </h1>
             {selectedCourse && (
-              <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[10px] font-mono-tabular font-semibold text-[var(--text-ink-2)] shrink-0">
+              <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] text-[10px] font-mono-tabular font-semibold text-[var(--text-ink-2)] shrink-0">
                 {selectedCourse.code}
               </span>
             )}
@@ -703,7 +847,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
         <div className="flex items-center gap-2 shrink-0">
           {aiStatus && (
-            <div className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-ink-2)]">
+            <div className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-ink-2)]">
               <CheckCircle2
                 className={`w-3 h-3 ${
                   aiStatus.configured
@@ -723,16 +867,19 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           {/* Desktop Right Inspector Toggle */}
           <button
             type="button"
-            onClick={() => setRightOpenDesktop((v) => !v)}
-            aria-label="Toggle panel konteks dan antrean"
+            onClick={() => {
+              setPreviewDrawer(null);
+              setRightOpenDesktop((v) => !v);
+            }}
+            aria-label={isEn ? 'Toggle context and queue panel' : 'Toggle panel konteks dan antrean'}
             className={`hidden xl:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
-              rightOpenDesktop
+              rightOpenDesktop && !previewDrawer
                 ? 'border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
             <PanelRight className="w-3.5 h-3.5" />
-            <span>Konteks</span>
+            <span>{isEn ? 'Context' : 'Konteks'}</span>
             {pendingQueueCount > 0 && (
               <span className="px-1.5 rounded-full bg-[var(--brand-action)] text-white text-[10px] font-mono-tabular">
                 {pendingQueueCount}
@@ -744,7 +891,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           <button
             type="button"
             onClick={() => setMobileRightOpen(true)}
-            aria-label="Buka panel konteks dan antrean"
+            aria-label={isEn ? 'Open context and queue panel' : 'Buka panel konteks dan antrean'}
             className="xl:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
           >
             <PanelRight className="w-3.5 h-3.5" />
@@ -777,6 +924,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           input={input}
           onChangeInput={setInput}
           onSend={(text, mode) => void handleSend(text, mode)}
+          onStop={handleStop}
+          onRetryTurn={handleRetryTurn}
+          onEditAndResend={handleEditAndResend}
           onConfirmProposal={handleConfirmProposal}
           onCancelProposal={handleCancelProposal}
           onOpenExecutedEntity={handleOpenExecutedEntity}
@@ -787,6 +937,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           onUnpinFile={handleTogglePinFile}
           onUnpinWeek={handleTogglePinWeek}
           onOpenContextPicker={() => {
+            setPreviewDrawer(null);
             setInspectorTab('context');
             if (window.innerWidth >= 1280) {
               setRightOpenDesktop(true);
@@ -798,11 +949,66 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           upcomingLiveTitle={upcomingLiveTitle}
         />
 
-        {/* Right Inspector (Desktop XL+) */}
-        {rightOpenDesktop && (
-          <div className="hidden xl:block w-[320px] shrink-0 h-full overflow-hidden">
-            {inspectorNode}
-          </div>
+        {/* Docked Side-by-Side Visual Builder Preview Pane (Desktop XL+) */}
+        {previewDrawer ? (
+          <aside
+            className={`hidden xl:flex shrink-0 h-full flex-col bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] overflow-hidden transition-[width] duration-200 ${
+              previewWide
+                ? 'w-[62%] min-w-[540px] max-w-[920px]'
+                : 'w-[46%] min-w-[440px] max-w-[680px]'
+            }`}
+          >
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">
+                  {previewDrawer.title || t('aiStudio.visualBuilder.drawerTitle')}
+                </h2>
+                {previewDrawer.subtitle && (
+                  <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                    {previewDrawer.subtitle}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPreviewWide((v) => !v)}
+                  aria-label={previewWide ? (isEn ? 'Narrow preview' : 'Perkecil pratinjau') : (isEn ? 'Expand preview' : 'Perlebar pratinjau')}
+                  title={previewWide ? (isEn ? 'Split view' : 'Tampilan bagi') : (isEn ? 'Wide preview' : 'Pratinjau lebar')}
+                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  {previewWide ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDrawer(null)}
+                  aria-label={isEn ? 'Close preview' : 'Tutup pratinjau'}
+                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[var(--bg-canvas)]">
+              <VisualBlocksPreviewStage
+                elements={previewDrawer.elements}
+                activities={previewDrawer.activities}
+                courseId={previewDrawer.courseId}
+                compact={false}
+              />
+            </div>
+          </aside>
+        ) : (
+          /* Right Inspector (Desktop XL+, collapsed by default) */
+          rightOpenDesktop && (
+            <div className="hidden xl:block w-[312px] shrink-0 h-full overflow-hidden">
+              {inspectorNode}
+            </div>
+          )
         )}
       </div>
 
@@ -811,16 +1017,18 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         open={mobileLeftOpen}
         side="left"
         onClose={() => setMobileLeftOpen(false)}
-        ariaLabel="Riwayat obrolan AI Studio"
+        ariaLabel={isEn ? 'AI Studio chat history' : 'Riwayat obrolan AI Studio'}
         scrimClassName="bg-[var(--scrim)] backdrop-blur-xs lg:hidden"
         panelClassName="w-[290px] max-w-[85vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden lg:hidden"
       >
         <div className="h-12 px-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
-          <span className="text-xs font-bold text-[var(--text-ink)]">Obrolan AI Studio</span>
+          <span className="text-xs font-bold text-[var(--text-ink)]">
+            {isEn ? 'AI Studio Chats' : 'Obrolan AI Studio'}
+          </span>
           <button
             type="button"
             onClick={() => setMobileLeftOpen(false)}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
           >
             <X className="w-4 h-4" />
@@ -834,16 +1042,18 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         open={mobileRightOpen}
         side="right"
         onClose={() => setMobileRightOpen(false)}
-        ariaLabel="Konteks dan antrean AI Studio"
+        ariaLabel={isEn ? 'AI Studio context and queue' : 'Konteks dan antrean AI Studio'}
         scrimClassName="bg-[var(--scrim)] backdrop-blur-xs xl:hidden"
         panelClassName="w-[340px] max-w-[90vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden xl:hidden"
       >
         <div className="h-12 px-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
-          <span className="text-xs font-bold text-[var(--text-ink)]">Konteks & Antrean</span>
+          <span className="text-xs font-bold text-[var(--text-ink)]">
+            {isEn ? 'Context & Queue' : 'Konteks & Antrean'}
+          </span>
           <button
             type="button"
             onClick={() => setMobileRightOpen(false)}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
           >
             <X className="w-4 h-4" />
@@ -852,14 +1062,14 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         <div className="flex-1 min-h-0 overflow-hidden">{inspectorNode}</div>
       </AnimatedDrawer>
 
-      {/* Wide Interactive Visual Builder Preview Drawer */}
+      {/* Mobile/Tablet Visual Builder Preview Drawer (< XL; XL+ uses docked split pane above) */}
       <AnimatedDrawer
         open={Boolean(previewDrawer)}
         side="right"
         onClose={() => setPreviewDrawer(null)}
         ariaLabel={t('aiStudio.visualBuilder.drawerTitle')}
-        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
-        panelClassName="w-[740px] max-w-[95vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden"
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs xl:hidden"
+        panelClassName="w-[740px] max-w-[95vw] h-full bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden xl:hidden"
       >
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
@@ -875,7 +1085,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           <button
             type="button"
             onClick={() => setPreviewDrawer(null)}
-            aria-label="Close preview"
+            aria-label={isEn ? 'Close preview' : 'Tutup pratinjau'}
             className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
           >
             <X className="w-4 h-4" />

@@ -2518,7 +2518,8 @@ export interface AiApi {
       pinnedFileIds?: string[];
       pinnedRpsWeeks?: number[];
     },
-    requestId: string
+    requestId: string,
+    signal?: AbortSignal
   ): Promise<
     Result<{
       output: string;

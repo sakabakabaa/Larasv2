@@ -100,12 +100,13 @@ export function createRealAiApi(): AiApi {
         return { ok: true };
       });
     },
-    lecturerAssistant(payload, requestId) {
+    lecturerAssistant(payload, requestId, signal) {
       return safeApiCall(() =>
         rawApiRequest('/api/ai/lecturer-assistant', {
           method: 'POST',
           body: payload,
           requestId,
+          signal,
         })
       );
     },
