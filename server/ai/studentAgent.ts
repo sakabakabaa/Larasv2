@@ -19,6 +19,7 @@ import {
 } from '../../src/shared/studentStudio.ts';
 import type { AttendanceStatus, CourseSection } from '../../src/types/lms.ts';
 import {
+  buildCourseScopeSystemRule,
   buildStudentHelpContext,
   sanitizeConversationLanguage,
   sanitizeDelimiterText,
@@ -230,14 +231,23 @@ export async function runStudentStudyAgent(
       .filter((s) => s.studentId === user.id)
       .map((s) => [s.assignmentId, s])
   );
-  const unsubmittedTitles = publishedAssignments
+  const unsubmittedSignatures = publishedAssignments
     .filter((a) => {
       const sub = mySubByAsg.get(a.id);
       return !sub || (sub.status !== 'submitted' && sub.status !== 'graded');
     })
-    .map((a) => a.title);
+    .map((a) => ({
+      title: a.title,
+      brief: a.brief,
+      instructions: a.instructions,
+      elementPrompts: (a.elements ?? []).flatMap((el) =>
+        [el.title, el.instruction, el.instructionDe, el.bodyText, el.passageText, el.gapTemplate].filter(
+          (v): v is string => typeof v === 'string' && v.trim().length >= 20
+        )
+      ),
+    }));
 
-  const assignmentRefCheck = detectActiveAssignmentReference(message, unsubmittedTitles);
+  const assignmentRefCheck = detectActiveAssignmentReference(message, unsubmittedSignatures);
   const socraticGuardActive =
     hintsOnly || mode === 'hint' || assignmentRefCheck.triggered;
 
@@ -282,6 +292,7 @@ export async function runStudentStudyAgent(
     courseRow
       ? `Active course: ${courseRow.code} — ${courseRow.title} (${courseRow.semester}, schedule: ${courseRow.scheduleLabel}).`
       : `Active course ID: ${courseId}.`,
+    buildCourseScopeSystemRule(courseRow?.code, courseRow?.title),
     modeDirective,
     socraticRule,
     profileDirective,

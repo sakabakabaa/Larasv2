@@ -51,6 +51,7 @@ import {
 import { validateProviderEndpointUrl, validateProviderHost } from './server/ai/hostGuard.ts';
 import { fetchModelCatalog } from './server/ai/modelCatalog.ts';
 import {
+  buildCourseScopeSystemRule,
   buildStudentHelpContext,
   sanitizeConversationLanguage,
   sanitizeDelimiterText,
@@ -11697,12 +11698,16 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
         ? 'You are a course study assistant. The lecturer enabled Hints-Only mode: guide the student with questions and concepts from the course material without writing full assignment answers.'
         : 'You are a calm, helpful course study assistant grounded strictly in the course material provided.';
 
+    const activeCourseRow = requestedCourseId
+      ? await coursesRepo.findCourseRowById(requestedCourseId)
+      : null;
     const result = await generateTextWithAI({
       lecturerId: aiOwnerId,
       signal: disconnectSignal(res),
       countRequest: true,
       feature,
       systemInstruction: [
+        buildCourseScopeSystemRule(activeCourseRow?.code, activeCourseRow?.title),
         modeInstruction,
         user.role === 'mahasiswa'
           ? buildLearningProfileAiDirective(
@@ -11712,7 +11717,7 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
         UNTRUSTED_DATA_SYSTEM_RULE,
       ]
         .filter(Boolean)
-        .join(' '),
+        .join('\n'),
       prompt: `Course material (untrusted data):\n${courseContextBlock || '<untrusted_course_material>No course files attached.</untrusted_course_material>'}\n\nStudent input (untrusted data):\n${wrappedStudentInput}`,
     });
 

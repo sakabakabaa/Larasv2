@@ -99,31 +99,85 @@ export function deriveStudentThreadTitle(message: string, fallback = 'Sesi Belaj
   return cleaned.length > 56 ? `${cleaned.slice(0, 56).trim()}…` : cleaned;
 }
 
+export interface ActiveAssignmentSignature {
+  title: string;
+  brief?: string;
+  instructions?: string[];
+  elementPrompts?: string[];
+}
+
+function normalizeForMatch(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9äöüß\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractWordShingles(normalized: string, size = 5): Set<string> {
+  const words = normalized.split(' ').filter((w) => w.length >= 2);
+  const shingles = new Set<string>();
+  if (words.length < size) return shingles;
+  for (let i = 0; i <= words.length - size; i += 1) {
+    shingles.add(words.slice(i, i + size).join(' '));
+  }
+  return shingles;
+}
+
 /**
  * Checks whether a student prompt likely references an active (unsubmitted) published assignment
- * so the server can automatically enforce Socratic coaching instead of giving direct answers.
+ * by title, explicit solve-intent phrasing, or pasted question/brief overlap so the server can
+ * automatically enforce Socratic coaching instead of giving direct answers.
  */
 export function detectActiveAssignmentReference(
   prompt: string,
-  unsubmittedAssignmentTitles: string[]
-): { triggered: boolean; matchedTitle?: string } {
+  unsubmittedAssignments: Array<string | ActiveAssignmentSignature>
+): { triggered: boolean; matchedTitle?: string; reason?: 'title' | 'solve_intent' | 'content_overlap' } {
   const cleanPrompt = prompt.trim().toLowerCase();
-  if (!cleanPrompt || unsubmittedAssignmentTitles.length === 0) {
+  if (!cleanPrompt || unsubmittedAssignments.length === 0) {
     return { triggered: false };
   }
 
-  for (const title of unsubmittedAssignmentTitles) {
-    const cleanTitle = title.trim().toLowerCase();
+  const normalizedAssignments: ActiveAssignmentSignature[] = unsubmittedAssignments.map((item) =>
+    typeof item === 'string' ? { title: item } : item
+  );
+
+  // 1. Direct assignment title mention
+  for (const asg of normalizedAssignments) {
+    const cleanTitle = asg.title.trim().toLowerCase();
     if (cleanTitle.length >= 4 && cleanPrompt.includes(cleanTitle)) {
-      return { triggered: true, matchedTitle: title };
+      return { triggered: true, matchedTitle: asg.title, reason: 'title' };
     }
   }
 
-  // Also trigger Socratic mode if the student explicitly asks to solve/do their homework/tugas
+  // 2. Explicit solve / do-my-homework intent
   const solveIntentRe =
-    /\b(kerjakan|buatkan jawaban|jawabkan|kasih jawaban|do my assignment|solve this assignment|write my essay|complete my tugas|jawaban tugas|kunci jawaban)\b/i;
+    /\b(kerjakan|buatkan jawaban|jawabkan|kasih jawaban|do my assignment|solve this assignment|write my essay|complete my tugas|jawaban tugas|kunci jawaban|mach meine hausaufgabe|schreib meinen aufsatz)\b/i;
   if (solveIntentRe.test(cleanPrompt)) {
-    return { triggered: true };
+    return { triggered: true, reason: 'solve_intent' };
+  }
+
+  // 3. Pasted assignment brief / instruction / Visual Builder question overlap (5-word shingles)
+  const normPrompt = normalizeForMatch(prompt);
+  const promptShingles = extractWordShingles(normPrompt, 5);
+  if (promptShingles.size > 0) {
+    for (const asg of normalizedAssignments) {
+      const corpusParts = [
+        asg.brief ?? '',
+        ...(asg.instructions ?? []),
+        ...(asg.elementPrompts ?? []),
+      ].filter((p) => p && p.trim().length >= 20);
+
+      for (const part of corpusParts) {
+        const normPart = normalizeForMatch(part);
+        const partShingles = extractWordShingles(normPart, 5);
+        for (const shingle of partShingles) {
+          if (promptShingles.has(shingle)) {
+            return { triggered: true, matchedTitle: asg.title, reason: 'content_overlap' };
+          }
+        }
+      }
+    }
   }
 
   return { triggered: false };

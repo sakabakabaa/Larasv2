@@ -24,8 +24,21 @@ test('deriveStudentThreadTitle strips slash commands and trims long prompts', ()
   assert.ok(title.endsWith('…'));
 });
 
-test('detectActiveAssignmentReference triggers Socratic guard on unsubmitted assignment titles or solve requests', () => {
-  const unsubmitted = ['TP 1 - Mein Alltag', 'Quiz Kapitel 3'];
+import { buildCourseScopeSystemRule } from '../../../server/ai/studentHelpPrompt.ts';
+
+test('detectActiveAssignmentReference triggers Socratic guard on title, solve intent, and pasted assignment body', () => {
+  const unsubmitted = [
+    {
+      title: 'TP 1 - Mein Alltag',
+      brief: 'Schreiben Sie einen kurzen Text über Ihren typischen Tag von morgens bis abends auf Deutsch.',
+      instructions: ['Verwenden Sie mindestens drei trennbare Verben im Präsens.'],
+      elementPrompts: ['Beschreiben Sie, wann Sie aufstehen und was Sie am Wochenende gern machen.'],
+    },
+    {
+      title: 'Quiz Kapitel 3',
+      brief: 'Latihan artikel dan kasus Akkusativ.',
+    },
+  ];
 
   const byTitle = detectActiveAssignmentReference(
     'Bantu saya dengan TP 1 - Mein Alltag dong',
@@ -33,18 +46,44 @@ test('detectActiveAssignmentReference triggers Socratic guard on unsubmitted ass
   );
   assert.equal(byTitle.triggered, true);
   assert.equal(byTitle.matchedTitle, 'TP 1 - Mein Alltag');
+  assert.equal(byTitle.reason, 'title');
 
   const byIntent = detectActiveAssignmentReference(
     'Tolong buatkan jawaban lengkap untuk latihan ini',
     unsubmitted
   );
   assert.equal(byIntent.triggered, true);
+  assert.equal(byIntent.reason, 'solve_intent');
+
+  // Pasted raw assignment question without mentioning the title or saying "kerjakan"
+  const byPastedBrief = detectActiveAssignmentReference(
+    'Schreiben Sie einen kurzen Text über Ihren typischen Tag von morgens bis abends auf Deutsch.',
+    unsubmitted
+  );
+  assert.equal(byPastedBrief.triggered, true);
+  assert.equal(byPastedBrief.matchedTitle, 'TP 1 - Mein Alltag');
+  assert.equal(byPastedBrief.reason, 'content_overlap');
+
+  const byPastedElement = detectActiveAssignmentReference(
+    'Beschreiben Sie, wann Sie aufstehen und was Sie am Wochenende gern machen.',
+    unsubmitted
+  );
+  assert.equal(byPastedElement.triggered, true);
+  assert.equal(byPastedElement.matchedTitle, 'TP 1 - Mein Alltag');
+  assert.equal(byPastedElement.reason, 'content_overlap');
 
   const normalConcept = detectActiveAssignmentReference(
     'Apa perbedaan artikel der, die, dan das?',
     unsubmitted
   );
   assert.equal(normalConcept.triggered, false);
+});
+
+test('buildCourseScopeSystemRule scopes replies to the active course and declines off-topic requests', () => {
+  const rule = buildCourseScopeSystemRule('JR241', 'VERSTEHEN A1');
+  assert.ok(rule.includes('JR241 — VERSTEHEN A1'));
+  assert.ok(rule.toLowerCase().includes('politely decline'));
+  assert.ok(rule.toLowerCase().includes('never bypass'));
 });
 
 test('extractStudentThreadArtifacts extracts practice sets, charts, and sanitized SVGs', () => {
