@@ -6,18 +6,19 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
 const CONFIG = {
-  /** Lower horizon so the globe peeks subtly at the bottom behind cards. */
-  topCrownRatio: 0.72,
-  radiusScale: 0.76,
-  focusDepthRatio: 0.16,
+  /** Compact bottom horizon dome that stays well within the content width. */
+  topCrownRatio: 0.76,
+  maxRadiusPx: 330,
+  minRadiusPx: 190,
+  focusDepthRatio: 0.24,
 
   initialLatDeg: -6.21,
   initialLonDeg: 106.85,
 
   angularSpeedDegPerSec: 2.0,
-  ringStepDeg: 1.75,
-  dotMinRadius: 1.25,
-  dotMaxRadius: 1.8,
+  ringStepDeg: 1.85,
+  dotMinRadius: 1.0,
+  dotMaxRadius: 1.45,
   minFrontZ: 0.04,
 
   blinkActiveFraction: 0.17,
@@ -608,7 +609,10 @@ export const HorizonGlobeBackground: React.FC = () => {
       state.width = w;
       state.height = h;
       state.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      state.radius = Math.max(w, h) * CONFIG.radiusScale;
+      state.radius = Math.max(
+        CONFIG.minRadiusPx,
+        Math.min(w * 0.34, h * 0.48, CONFIG.maxRadiusPx)
+      );
       state.topOfGlobe = h * CONFIG.topCrownRatio;
       state.centerX = w / 2;
       state.centerY = state.topOfGlobe + state.radius;
@@ -884,12 +888,12 @@ export const HorizonGlobeBackground: React.FC = () => {
         if (selectedProj && item.nation === selectedProj.nation) continue;
         ctx.fillStyle = palette.pinRing;
         ctx.beginPath();
-        ctx.arc(item.sx, item.sy, 4.0, 0, Math.PI * 2);
+        ctx.arc(item.sx, item.sy, 3.2, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = palette.pinCore;
         ctx.beginPath();
-        ctx.arc(item.sx, item.sy, 2.0, 0, Math.PI * 2);
+        ctx.arc(item.sx, item.sy, 1.6, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -899,8 +903,8 @@ export const HorizonGlobeBackground: React.FC = () => {
         positionTooltipAbovePin(sx, sy);
 
         const pulseT = (Math.sin(state.pulsePhase - Math.PI / 2) + 1) / 2;
-        const haloRadius = 7.5 + pulseT * 8.5;
-        const haloAlpha = (1 - pulseT) * 0.25;
+        const haloRadius = 6.0 + pulseT * 7.0;
+        const haloAlpha = (1 - pulseT) * 0.24;
 
         ctx.fillStyle = palette.brandAction;
         ctx.globalAlpha = haloAlpha;
@@ -911,17 +915,17 @@ export const HorizonGlobeBackground: React.FC = () => {
 
         ctx.fillStyle = palette.pinHalo;
         ctx.beginPath();
-        ctx.arc(sx, sy, 6.8, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 5.6, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = palette.brandAction;
         ctx.beginPath();
-        ctx.arc(sx, sy, 5.0, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 4.0, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = palette.pinCore;
         ctx.beginPath();
-        ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
         ctx.fill();
       }
     };
