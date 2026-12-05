@@ -6736,6 +6736,16 @@ export const en = {
   'adminAi.cmd.failedToast': 'Could not run Admin AI command.',
   'adminAi.cmd.clearResult': 'Back to search',
   'palette.meta.academicCalendar': 'Academic terms, holidays, and exam periods',
+  'adminErrors.agentPrompt.title': 'Coding Agent Fix Prompt',
+  'adminErrors.agentPrompt.desc': 'Generate a PII-safe diagnostic prompt ready to paste into your coding agent.',
+  'adminErrors.agentPrompt.copyBtn': 'Copy prompt',
+  'adminErrors.agentPrompt.copiedBtn': 'Copied',
+  'adminErrors.agentPrompt.previewBtn': 'Preview & notes',
+  'adminErrors.agentPrompt.hidePreview': 'Hide preview',
+  'adminErrors.agentPrompt.notesLabel': 'Optional reproduction notes',
+  'adminErrors.agentPrompt.notesPlaceholder': 'e.g. Happens when lecturer clicks Publish with empty UAS column...',
+  'adminErrors.agentPrompt.copiedToast': 'Coding agent fix prompt copied to clipboard.',
+  'adminErrors.agentPrompt.copyFailedToast': 'Could not copy prompt to clipboard.',
 } as const;
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';

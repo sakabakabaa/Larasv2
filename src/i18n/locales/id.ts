@@ -6739,6 +6739,16 @@ export const id: Record<TranslationKey, string> = {
   'adminAi.cmd.failedToast': 'Gagal menjalankan perintah AI Admin.',
   'adminAi.cmd.clearResult': 'Kembali ke pencarian',
   'palette.meta.academicCalendar': 'Semester akademik, libur, dan jadwal ujian',
+  'adminErrors.agentPrompt.title': 'Prompt Perbaikan Coding Agent',
+  'adminErrors.agentPrompt.desc': 'Buat prompt diagnostik bebas PII yang siap ditempel ke coding agent Anda.',
+  'adminErrors.agentPrompt.copyBtn': 'Salin prompt',
+  'adminErrors.agentPrompt.copiedBtn': 'Tersalin',
+  'adminErrors.agentPrompt.previewBtn': 'Pratinjau & catatan',
+  'adminErrors.agentPrompt.hidePreview': 'Sembunyikan',
+  'adminErrors.agentPrompt.notesLabel': 'Catatan reproduksi (opsional)',
+  'adminErrors.agentPrompt.notesPlaceholder': 'mis. Terjadi saat dosen klik Terbitkan dengan kolom UAS kosong...',
+  'adminErrors.agentPrompt.copiedToast': 'Prompt perbaikan untuk coding agent disalin ke clipboard.',
+  'adminErrors.agentPrompt.copyFailedToast': 'Gagal menyalin prompt ke clipboard.',
 };
 
 export default id;

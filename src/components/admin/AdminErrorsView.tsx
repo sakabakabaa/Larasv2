@@ -33,6 +33,7 @@ import {
   toApiError,
   unwrapResult,
 } from '../../data/api';
+import { buildCodingAgentErrorPrompt } from '../../shared/errorAgentPrompt';
 import {
   EmptyState,
   ErrorState,
@@ -146,6 +147,15 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
   const [detail, setDetail] = useState<ErrorEventDTO | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<ApiError | null>(null);
+  const [agentPromptOpen, setAgentPromptOpen] = useState(false);
+  const [agentPromptNotes, setAgentPromptNotes] = useState('');
+  const [copiedAgentPrompt, setCopiedAgentPrompt] = useState(false);
+
+  useEffect(() => {
+    setAgentPromptOpen(false);
+    setAgentPromptNotes('');
+    setCopiedAgentPrompt(false);
+  }, [detail?.id]);
   const [copiedRequestId, setCopiedRequestId] = useState(false);
 
   // Drawer link controls
@@ -370,6 +380,19 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       window.setTimeout(() => setCopiedRequestId(false), 2000);
     } catch {
       pushToast(t('adminErrors.toast.requestIdCopyFailed'), 'error');
+    }
+  };
+
+  const handleCopyAgentPrompt = async () => {
+    if (!detail) return;
+    const promptText = buildCodingAgentErrorPrompt(detail, agentPromptNotes);
+    try {
+      await navigator.clipboard.writeText(promptText);
+      setCopiedAgentPrompt(true);
+      pushToast(t('adminErrors.agentPrompt.copiedToast'), 'success');
+      window.setTimeout(() => setCopiedAgentPrompt(false), 1800);
+    } catch {
+      pushToast(t('adminErrors.agentPrompt.copyFailedToast'), 'error');
     }
   };
 
@@ -1261,6 +1284,68 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                         </dd>
                       </div>
                     </dl>
+                  </section>
+
+                  {/* Coding Agent Fix Prompt Generator */}
+                  <section className="rounded-xl border border-[var(--brand-action)]/30 bg-[var(--bg-surface)] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-xs font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                          <span>{t('adminErrors.agentPrompt.title')}</span>
+                        </h3>
+                        <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                          {t('adminErrors.agentPrompt.desc')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setAgentPromptOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+                        >
+                          {agentPromptOpen
+                            ? t('adminErrors.agentPrompt.hidePreview')
+                            : t('adminErrors.agentPrompt.previewBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyAgentPrompt()}
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--brand-action)] text-white text-xs font-semibold hover:opacity-95"
+                        >
+                          {copiedAgentPrompt ? (
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>
+                            {copiedAgentPrompt
+                              ? t('adminErrors.agentPrompt.copiedBtn')
+                              : t('adminErrors.agentPrompt.copyBtn')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {agentPromptOpen && (
+                      <div className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-semibold text-[var(--text-ink-2)]">
+                            {t('adminErrors.agentPrompt.notesLabel')}
+                          </label>
+                          <input
+                            type="text"
+                            value={agentPromptNotes}
+                            onChange={(e) => setAgentPromptNotes(e.target.value)}
+                            placeholder={t('adminErrors.agentPrompt.notesPlaceholder')}
+                            className="w-full h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                          />
+                        </div>
+                        <pre className="max-h-56 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-[11px] font-mono text-[var(--text-ink-2)] whitespace-pre-wrap break-words">
+                          {buildCodingAgentErrorPrompt(detail, agentPromptNotes)}
+                        </pre>
+                      </div>
+                    )}
                   </section>
 
                   {/* Current Links + Link/Unlink Controls */}
