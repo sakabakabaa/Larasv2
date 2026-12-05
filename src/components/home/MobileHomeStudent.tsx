@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Check, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { StudentActionKind } from '../../shared/mobileHome';
 import { MobileHeroCard } from './MobileHeroCard';
 import { DotMatrixCourseTile } from '../courses/DotMatrixCodeGraphic';
+import { FilterChipRail } from '../mobile/FilterChipRail';
 
 export interface MobileHomeClassCard {
   title: string;
@@ -22,6 +23,7 @@ export interface MobileHomeTask {
   title: string;
   subtitle: string;
   done: boolean;
+  courseId?: string;
 }
 
 export interface MobileHomeCourseCard {
@@ -41,13 +43,15 @@ export interface MobileHomeStudentProps {
   onNextAction: () => void;
   classCard: MobileHomeClassCard | null;
   assignment: { title: string; dueText: string | null; overdue: boolean } | null;
-  lesson: { id: string; title: string; courseCode: string } | null;
+  lesson: { id: string; title: string; courseCode: string; courseId?: string } | null;
   dueSoon: MobileHomeTask[];
   onToggleTask: (taskId: string) => void;
   onOpenLesson: () => void;
   courses: MobileHomeCourseCard[];
   onOpenCourse: (courseId: string) => void;
   onAllCourses: () => void;
+  selectedCourseId?: string;
+  onSelectCourseId?: (courseId: string) => void;
 }
 
 interface HeroContent {
@@ -76,6 +80,8 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
   courses,
   onOpenCourse,
   onAllCourses,
+  selectedCourseId = 'all',
+  onSelectCourseId,
 }) => {
   const { t } = useI18n();
 
@@ -128,53 +134,101 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
 
   const progress = hero.progressPct === null ? null : Math.min(100, Math.max(0, hero.progressPct));
 
+  const courseChips = useMemo(
+    () => [
+      { id: 'all', label: t('homeDash.all') },
+      ...courses.map((c) => ({
+        id: c.id,
+        label: c.code || c.title,
+        accentColor: c.accentColor,
+      })),
+    ],
+    [courses, t]
+  );
+
+  const visibleDueSoon = useMemo(
+    () =>
+      selectedCourseId === 'all'
+        ? dueSoon
+        : dueSoon.filter((task) => !task.courseId || task.courseId === selectedCourseId),
+    [dueSoon, selectedCourseId]
+  );
+
+  const visibleCourses = useMemo(
+    () =>
+      selectedCourseId === 'all'
+        ? courses
+        : courses.filter((c) => c.id === selectedCourseId),
+    [courses, selectedCourseId]
+  );
+
   // Lesson ids are unique across tasks (custom tasks use their own ids), so an id match is a duplicate.
   const heroLessonId = nextAction === 'continue_lesson' && lesson ? lesson.id : null;
   const showContinueLearning =
     !!lesson &&
     lesson.id !== heroLessonId &&
-    !dueSoon.some((task) => task.id === lesson.id);
+    !visibleDueSoon.some((task) => task.id === lesson.id) &&
+    (selectedCourseId === 'all' || !lesson.courseId || lesson.courseId === selectedCourseId);
 
   return (
-    <div className="px-4 pt-4 pb-28 space-y-5">
-      {/* Compact greeting: name, then clock and date on one small line */}
-      <div className="space-y-1">
-        <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
-          {greeting}
-        </h1>
-        <p className="flex flex-wrap items-center gap-x-2 text-xs font-medium text-[var(--text-ink-3)]">
-          <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">{clockText}</span>
-          <span aria-hidden="true">·</span>
-          <span>{dateText}</span>
-        </p>
+    <div className="pt-3 pb-4 space-y-4">
+      {/* Compact greeting + YouTube-style horizontal course filter rail */}
+      <div className="px-4 space-y-3">
+        <div className="space-y-0.5">
+          <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
+            {greeting}
+          </h1>
+          <p className="flex flex-wrap items-center gap-x-2 text-xs font-medium text-[var(--text-ink-3)]">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">{clockText}</span>
+            <span aria-hidden="true">·</span>
+            <span>{dateText}</span>
+          </p>
+        </div>
+
+        {courses.length > 1 && onSelectCourseId && (
+          <FilterChipRail
+            items={courseChips}
+            activeId={selectedCourseId}
+            onSelect={onSelectCourseId}
+            ariaLabel={t('mobileHome.yourCourses')}
+            className="-mx-4 px-4 py-0.5"
+          />
+        )}
       </div>
 
-      {/* Next-action card: same brand hero as desktop, the one primary button on the screen */}
-      <MobileHeroCard
-        eyebrow={t('mobileHome.nextAction')}
-        timeText={hero.big}
-        title={hero.title}
-        meta={hero.meta}
-        subtitle={hero.subtitle}
-        subtitleOverdue={hero.subtitleOverdue}
-        progressPct={progress}
-        ctaLabel={hero.label}
-        onCta={onNextAction}
-      />
+      {/* Next-action card: the one primary focal card on the screen */}
+      <div className="px-4">
+        <MobileHeroCard
+          eyebrow={t('mobileHome.nextAction')}
+          timeText={hero.big}
+          title={hero.title}
+          meta={hero.meta}
+          subtitle={hero.subtitle}
+          subtitleOverdue={hero.subtitleOverdue}
+          progressPct={progress}
+          ctaLabel={hero.label}
+          onCta={onNextAction}
+        />
+      </div>
 
-      {/* Due soon: next incomplete tasks */}
-      {dueSoon.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
-            {t('mobileHome.dueSoon')}
-          </h2>
-          <ul className="bento-card px-4 divide-y divide-[var(--border-subtle)]">
-            {dueSoon.map((task) => (
+      {/* Due soon: Threads-style edge-to-edge hairline feed */}
+      {visibleDueSoon.length > 0 && (
+        <section>
+          <div className="px-4 pb-2 flex items-center justify-between">
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+              {t('mobileHome.dueSoon')}
+            </h2>
+            <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-ink-3)]">
+              {visibleDueSoon.length}
+            </span>
+          </div>
+          <ul className="bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+            {visibleDueSoon.map((task) => (
               <li key={task.id}>
                 <button
                   type="button"
                   onClick={() => onToggleTask(task.id)}
-                  className="w-full min-h-[44px] py-2.5 flex items-center gap-3 text-left"
+                  className="w-full min-h-[52px] px-4 py-3 flex items-center gap-3 text-left active:bg-[var(--bg-surface-2)] transition-colors"
                 >
                   <span
                     className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
@@ -187,13 +241,13 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span
-                      className={`block text-xs font-semibold truncate ${
+                      className={`block text-[13.5px] font-semibold truncate ${
                         task.done ? 'line-through text-[var(--text-ink-3)]' : 'text-[var(--text-ink)]'
                       }`}
                     >
                       {task.title}
                     </span>
-                    <span className="block text-[11px] text-[var(--text-ink-3)] truncate">
+                    <span className="block text-xs text-[var(--text-ink-3)] truncate mt-0.5">
                       {task.subtitle}
                     </span>
                   </span>
@@ -204,22 +258,22 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
         </section>
       )}
 
-      {/* Continue learning: hidden when the hero or a Due soon row already shows this lesson */}
+      {/* Continue learning: edge-to-edge Threads-style row */}
       {showContinueLearning && lesson && (
-        <section className="space-y-2">
-          <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
+        <section>
+          <h2 className="px-4 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
             {t('mobileHome.continueLearning')}
           </h2>
           <button
             type="button"
             onClick={onOpenLesson}
-            className="w-full min-h-[44px] bento-card px-4 py-3 flex items-center justify-between gap-3 text-left"
+            className="w-full min-h-[54px] bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-[var(--bg-surface-2)] transition-colors"
           >
             <span className="min-w-0">
-              <span className="block text-sm font-semibold text-[var(--text-ink)] truncate">
+              <span className="block text-[13.5px] font-semibold text-[var(--text-ink)] truncate">
                 {lesson.title}
               </span>
-              <span className="block text-[11px] text-[var(--text-ink-3)] truncate">
+              <span className="block text-xs text-[var(--text-ink-3)] truncate mt-0.5">
                 {lesson.courseCode}
               </span>
             </span>
@@ -228,34 +282,34 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
         </section>
       )}
 
-      {/* Your courses: small horizontal strip, last on the page */}
-      {courses.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
+      {/* Your courses: YouTube-style horizontal media strip */}
+      {visibleCourses.length > 0 && (
+        <section className="space-y-2">
+          <div className="px-4 flex items-center justify-between">
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
               {t('mobileHome.yourCourses')}
             </h2>
             <button
               type="button"
               onClick={onAllCourses}
-              className="min-h-[44px] px-2 text-xs font-semibold text-[var(--brand-text)]"
+              className="min-h-[36px] px-1 text-xs font-semibold text-[var(--brand-text)]"
             >
               {t('mobileHome.allCourses')}
             </button>
           </div>
-          <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
-            {courses.map((course) => (
+          <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 pb-1">
+            {visibleCourses.map((course) => (
               <button
                 key={course.id}
                 type="button"
                 onClick={() => onOpenCourse(course.id)}
-                className="w-36 shrink-0 bento-card !rounded-[18px] p-2 text-left transition-transform active:scale-[0.98]"
+                className="w-40 shrink-0 rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2 text-left transition-transform active:scale-[0.98]"
               >
                 <DotMatrixCourseTile
                   code={course.code || course.title}
-                  className="h-20 w-full rounded-[12px]"
+                  className="h-22 w-full rounded-[11px]"
                 />
-                <div className="mt-2 px-1 flex items-center justify-between gap-2">
+                <div className="mt-2 px-0.5 flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[var(--text-ink)] truncate">{course.title}</p>
                   <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
                     {course.progressPct}%

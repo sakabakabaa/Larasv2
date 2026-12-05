@@ -342,7 +342,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
       className={
         isGradingStudio
           ? 'w-full max-w-[1640px] mx-auto px-3 sm:px-6 pt-3 pb-4'
-          : 'max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6'
+          : 'max-w-6xl mx-auto px-4 sm:px-8 pt-4 lg:pt-5 pb-12 space-y-4 lg:space-y-6'
       }
     >
       {!isGradingStudio && (
@@ -356,7 +356,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap pb-0.5 sm:pb-0">
             {role === 'dosen' ? (
               <>
                 <div
@@ -630,7 +630,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
         <TugasList
           items={listItems}
           role={role === 'dosen' ? 'dosen' : 'mahasiswa'}
-          courses={courses.map((c) => ({ id: c.id, code: c.code }))}
+          courses={courses.map((c) => ({ id: c.id, code: c.code, accentColor: c.accentColor }))}
           courseFilter={courseFilter}
           onCourseFilterChange={setCourseFilter}
           todayIso={todayIso}

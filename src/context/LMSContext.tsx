@@ -136,6 +136,11 @@ function clearGuestSupportSessionStorage() {
   } catch { /* storage may be unavailable */ }
 }
 import { clearRecoverySnooze } from '../utils/recoverySnooze';
+import {
+  clearOfflineWorkspaceCache,
+  loadOfflineWorkspaceSnapshot,
+  saveOfflineWorkspaceSnapshot,
+} from '../utils/offlineWorkspaceCache';
 import { getEffectiveScore } from '../utils/formatters';
 import { buildCourseGradebook, type ResolvedGradebookColumn } from '../shared/gradebook';
 import type { V1CalendarJsonPayload } from '../shared/academicSchedule';
@@ -245,6 +250,7 @@ interface LMSContextValue {
   authLoading: boolean;
   workspaceLoading: boolean;
   workspaceError: ApiError | null;
+  workspaceOfflineCachedAt: string | null;
   isOffline: boolean;
   sessionExpired: boolean;
   setSessionExpired: (expired: boolean) => void;
@@ -877,6 +883,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authLoading, setAuthLoading] = useState(true);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<ApiError | null>(null);
+  const [workspaceOfflineCachedAt, setWorkspaceOfflineCachedAt] = useState<string | null>(null);
   const [browserOffline, setBrowserOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine === false : false
   );
@@ -1381,15 +1388,78 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCourseSectionsByCourse(data.courseSections ?? {});
       setStudentSectionsByCourse(data.studentSections ?? {});
       setSessionExpired(false);
+      setWorkspaceOfflineCachedAt(null);
       setIsOffline(typeof navigator !== 'undefined' ? navigator.onLine === false : false);
+      if (authUserIdRef.current && !impersonationActiveRef.current) {
+        saveOfflineWorkspaceSnapshot(authUserIdRef.current, {
+          courses: data.courses ?? [],
+          lessons: data.lessons ?? [],
+          assignments: data.assignments ?? [],
+          submissions: data.submissions ?? [],
+          liveSessions: nextSessions,
+          attendance: data.attendance ?? [],
+          files: data.files ?? [],
+          folders: data.folders ?? [],
+          announcements: data.announcements ?? [],
+          exams: data.exams ?? [],
+          personalEvents: data.personalEvents ?? [],
+          academicTerms: data.academicTerms ?? [],
+          academicCalendarEvents: data.academicCalendarEvents ?? [],
+          gradebookColumns: data.gradebookColumns ?? [],
+          gradebookEntries: data.gradebookEntries ?? [],
+          students: data.students ?? [],
+          courseSections: data.courseSections ?? {},
+          studentSections: data.studentSections ?? {},
+        });
+      }
     } catch (err) {
       const apiErr = reportApiError(err);
+      const isNetworkFailure =
+        apiErr.code === 'OFFLINE' ||
+        apiErr.code === 'NETWORK_ERROR' ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false);
+      if (isNetworkFailure && authUserIdRef.current && !impersonationActiveRef.current) {
+        const cached = loadOfflineWorkspaceSnapshot(authUserIdRef.current);
+        if (cached) {
+          setCourses(cached.data.courses ?? []);
+          setLessons(cached.data.lessons ?? []);
+          setAssignments(cached.data.assignments ?? []);
+          setSubmissions(cached.data.submissions ?? []);
+          setLiveSessions(cached.data.liveSessions ?? []);
+          setAttendance(cached.data.attendance ?? []);
+          setFiles(cached.data.files ?? []);
+          setFolders(cached.data.folders ?? []);
+          setAnnouncements(cached.data.announcements ?? []);
+          setExams(cached.data.exams ?? []);
+          setPersonalEvents(cached.data.personalEvents ?? []);
+          setAcademicTerms(cached.data.academicTerms ?? []);
+          setAcademicCalendarEvents(cached.data.academicCalendarEvents ?? []);
+          setGradebookColumns(cached.data.gradebookColumns ?? []);
+          setGradebookEntries(cached.data.gradebookEntries ?? []);
+          setStudents(cached.data.students ?? []);
+          setCourseSectionsByCourse(cached.data.courseSections ?? {});
+          setStudentSectionsByCourse(cached.data.studentSections ?? {});
+          setWorkspaceOfflineCachedAt(cached.savedAt);
+          setWorkspaceError(null);
+          return;
+        }
+      }
       setWorkspaceError(apiErr);
       pushToast(formatApiErrorForToast(apiErr, t('lms.toast.workspaceLoadFailed')), 'error');
     } finally {
       setWorkspaceLoading(false);
     }
-  }, [pushToast, reportApiError]);
+  }, [pushToast, reportApiError, setIsOffline]);
+
+  // Auto-resync cached offline workspace when connectivity returns
+  useEffect(() => {
+    if (typeof window === 'undefined' || !workspaceOfflineCachedAt) return;
+    const onBackOnline = () => {
+      if (authUserIdRef.current) { void refreshWorkspace(); }
+    };
+    window.addEventListener('online', onBackOnline);
+    return () => window.removeEventListener('online', onBackOnline);
+  }, [workspaceOfflineCachedAt, refreshWorkspace]);
 
   const logServerAudit = useCallback(
     (
@@ -1844,6 +1914,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await api.auth.logout(generateRequestId()).catch(() => {});
     swrCache.clear();
     clearGuestSupportSessionStorage();
+    clearOfflineWorkspaceCache();
+    setWorkspaceOfflineCachedAt(null);
     authUserIdRef.current = null;
     impersonationActiveRef.current = false;
     setImpersonationHeaderActive(false);
@@ -5596,6 +5668,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authLoading,
     workspaceLoading,
     workspaceError,
+    workspaceOfflineCachedAt,
     isOffline,
     sessionExpired,
     setSessionExpired,

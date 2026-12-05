@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>LARAS — Academic Workspace | laraslernen.com</title>
     <meta name="description" content="LARAS Academic Workspace (laraslernen.com) — a calm, modern university learning management system for lecturers and students." />
     <meta property="og:title" content="LARAS — Academic Workspace" />
@@ -10,10 +10,15 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#f5f6f8" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="LARAS" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/brand/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16x16.png" />
-    <link rel="apple-touch-icon" sizes="48x48" href="/brand/favicon-48x48.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
     <script>
       (function () {
         try {
@@ -24,6 +29,8 @@
             document.documentElement.style.colorScheme = 'dark';
             var meta = document.querySelector('meta[name="theme-color"]');
             if (meta) meta.setAttribute('content', '#0f1216');
+            var statusMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+            if (statusMeta) statusMeta.setAttribute('content', 'black-translucent');
           } else {
             document.documentElement.classList.remove('dark');
             document.documentElement.style.colorScheme = 'light';

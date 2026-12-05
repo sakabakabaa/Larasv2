@@ -47,6 +47,9 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --impersonation-bar-h: 0px;
     --app-header-h: 3rem;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --mobile-dock-h: calc(60px + var(--safe-bottom));
 
     /* LARAS Light Palette */
     --bg-canvas: #f5f6f8;
@@ -229,6 +232,9 @@
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
     color: var(--text-ink);
+    overscroll-behavior-y: contain;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   * {

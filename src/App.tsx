@@ -21,7 +21,7 @@ import { LMSProvider, useLMS } from './context/LMSContext';
 import { FilePreviewProvider } from './context/FilePreviewContext';
 import { MotionProvider } from './context/MotionContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { I18nProvider, useT } from './i18n';
+import { I18nProvider, useI18n } from './i18n';
 import {
   AnimatedModal,
   CountBadgePop,
@@ -110,6 +110,8 @@ import {
 
 import { AppBackdrop } from './components/AppBackdrop';
 import { HorizonGlobeBackground } from './components/HorizonGlobeBackground';
+import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
+import { PwaUpdateBanner } from './components/pwa/PwaUpdateBanner';
 
 const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   beranda: Home,
@@ -138,13 +140,14 @@ const AppShell: React.FC = () => {
     courses,
     workspaceLoading,
     workspaceError,
+    workspaceOfflineCachedAt,
     sessionExpired,
     setSessionExpired,
     login,
     refreshSession,
     refreshWorkspace,
   } = useLMS();
-  const t = useT();
+  const { t, locale } = useI18n();
   const [legalNoticeKind, setLegalNoticeKind] = useState<LegalNoticeKind | null>(() => {
     if (typeof window === 'undefined') return null;
     return getLegalNoticeFromPath(window.location.pathname);
@@ -155,11 +158,45 @@ const AppShell: React.FC = () => {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const [mobileHeaderHidden, setMobileHeaderHidden] = useState(false);
   const [reauthOpen, setReauthOpen] = useState(false);
   const [reauthIdentifier, setReauthIdentifier] = useState('');
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
+
+  // Threads/YouTube-style auto-hiding top header on mobile scroll
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let lastY = window.scrollY;
+    let ticking = false;
+
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        const y = window.scrollY;
+        const delta = y - lastY;
+        if (y <= 48) {
+          setMobileHeaderHidden(false);
+        } else if (delta > 12) {
+          setMobileHeaderHidden(true);
+        } else if (delta < -10) {
+          setMobileHeaderHidden(false);
+        }
+        lastY = y;
+        ticking = false;
+      });
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Always reveal mobile header on route changes
+  useEffect(() => {
+    setMobileHeaderHidden(false);
+  }, [route.view]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -337,8 +374,12 @@ const AppShell: React.FC = () => {
           {(route.view === 'kelas' || route.view === 'tugas') && role !== 'admin' && (
             <HorizonGlobeBackground />
           )}
-          {/* Sticky Top Header (Desktop: centered search + right notifications/profile; Mobile: menu + logo + search + chat + notifications + profile) */}
-          <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-[var(--app-header-h)] bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr]">
+          {/* Sticky Top Header (Desktop: centered search + right notifications/profile; Mobile: auto-hiding Threads/YouTube bar with safe-area support) */}
+          <header
+            className={`sticky top-[var(--impersonation-bar-h)] z-30 min-h-[calc(var(--app-header-h)+var(--safe-top))] lg:min-h-0 lg:h-[var(--app-header-h)] pt-[var(--safe-top)] lg:pt-0 bg-[var(--bg-canvas)]/92 backdrop-blur-xl border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] transition-transform duration-200 ease-out ${
+              mobileHeaderHidden ? '-translate-y-full lg:translate-y-0' : 'translate-y-0'
+            }`}
+          >
           {/* Mobile Left: Drawer Trigger + Logo */}
           <div className="flex lg:hidden items-center gap-2.5 min-w-0">
             <button
@@ -444,7 +485,7 @@ const AppShell: React.FC = () => {
           </div>
         </header>
 
-        <main className={`relative z-10 flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
+        <main className={`relative z-10 flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-[var(--mobile-dock-h)] lg:pb-0 flex flex-col' : 'pb-[calc(var(--mobile-dock-h)+20px)] lg:pb-10'}`}>
           {route.view !== 'asisten' && <BreadcrumbBar />}
           {sessionExpired && route.view !== 'live_class' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
@@ -460,11 +501,24 @@ const AppShell: React.FC = () => {
             </div>
           )}
           {isOffline && route.view !== 'live_class' && route.view !== 'builder' && (
-            <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
+            <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-3">
               <OfflineBanner
                 visible={isOffline}
                 retrying={workspaceLoading}
                 onRetrySync={() => void refreshWorkspace()}
+                message={
+                  workspaceOfflineCachedAt
+                    ? (() => {
+                        const timeStr = new Date(workspaceOfflineCachedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+                        if (locale === 'id') return `Menampilkan salinan tersimpan (hanya baca) dari pukul ${timeStr}.`;
+                        if (locale === 'de') return `Gespeicherte schreibgeschützte Daten von ${timeStr} werden angezeigt.`;
+                        return `Showing saved read-only data from ${timeStr}.`;
+                      })()
+                    : undefined
+                }
               />
             </div>
           )}
@@ -822,40 +876,61 @@ const AppShell: React.FC = () => {
           </form>
         </AnimatedModal>
 
-        {/* Mobile Floating Bottom Pill Nav (< lg) */}
+        {/* Mobile Full-Width Translucent Bottom Dock (< lg, Threads/YouTube style) */}
         <nav
           aria-label={t('nav.mobile.label')}
-          className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-xs bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-around gap-1"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/90 backdrop-blur-xl pb-[var(--safe-bottom)]"
         >
-          {mobileNavSpecs.map((tab) => {
-            const Icon = MOBILE_ICONS[tab.id];
-            const active = isMobileTabActive(tab.id);
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => navigate(tab.route)}
-                aria-current={active ? 'page' : undefined}
-                aria-label={t(tab.labelKey)}
-                title={t(tab.labelKey)}
-                className={`relative tactile-press shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
-                  active
-                    ? 'text-[var(--on-brand)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {active && (
-                  <SlidingTabIndicator
-                    layoutId="mobile-bottom-nav-pill"
-                    className="rounded-full bg-[var(--brand-action)] shadow-sm"
+          <div className="mx-auto max-w-lg h-[60px] px-1.5 flex items-stretch justify-around">
+            {mobileNavSpecs.map((tab) => {
+              const Icon = MOBILE_ICONS[tab.id];
+              const active = isMobileTabActive(tab.id);
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    if (active && typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    } else {
+                      navigate(tab.route);
+                    }
+                  }}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={t(tab.labelKey)}
+                  className={`relative tactile-press flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] ${
+                    active
+                      ? 'text-[var(--brand-text)]'
+                      : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  {active && (
+                    <SlidingTabIndicator
+                      layoutId="mobile-bottom-nav-indicator"
+                      className="top-0 bottom-auto left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-full bg-[var(--brand-action)]"
+                    />
+                  )}
+                  <Icon
+                    className={`w-[21px] h-[21px] shrink-0 transition-transform ${
+                      active ? 'scale-105' : ''
+                    }`}
+                    aria-hidden="true"
                   />
-                )}
-                <Icon className="relative z-10 w-5 h-5 shrink-0" aria-hidden="true" />
-              </button>
-            );
-          })}
+                  <span
+                    className={`text-[10px] leading-none truncate max-w-[68px] ${
+                      active ? 'font-semibold' : 'font-medium'
+                    }`}
+                  >
+                    {t(tab.labelKey)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
+        <PwaInstallPrompt />
+        <PwaUpdateBanner />
         <AssistantDrawer />
         <FloatingChatWidget />
         <AccountGuards />

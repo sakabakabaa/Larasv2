@@ -851,9 +851,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
         id: mobileNextLesson.id,
         title: mobileNextLesson.title,
         courseCode: getCourseById(mobileNextLesson.courseId)?.code ?? '',
+        courseId: mobileNextLesson.courseId,
       }
     : null;
-  const mobileDueSoon = unifiedTasks.filter((task) => !task.done).slice(0, 3);
+  const mobileDueSoon = unifiedTasks.filter((task) => !task.done).slice(0, 5);
   const mobileCourseCards = courses.map((course) => ({
     id: course.id,
     title: course.title,
@@ -882,11 +883,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
         }).phase === 'ended',
     }))
     .sort((a, b) => Number(a.ended) - Number(b.ended) || compareHomeClassSchedule(a.session, b.session))
-    .slice(0, 3)
+    .slice(0, 5)
     .map(({ session: s }) => ({
       id: s.id,
       title: s.title,
       courseCode: getCourseById(s.courseId)?.code ?? '',
+      courseId: s.courseId,
       startTime: s.startTime,
     }));
   const oldestGrading = [...gradingQueue].sort((a, b) => {
@@ -1076,6 +1078,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             courses={mobileCourseCards}
             onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'materi' })}
             onAllCourses={() => navigate({ view: 'kelas' })}
+            selectedCourseId={courseFilterId}
+            onSelectCourseId={setCourseFilterId}
           />
         ) : (
           <div className="space-y-4">
@@ -1105,66 +1109,74 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
               courses={mobileCourseCards}
               onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'materi' })}
               onAllCourses={() => navigate({ view: 'kelas' })}
+              selectedCourseId={courseFilterId}
+              onSelectCourseId={setCourseFilterId}
             />
 
-            {/* Student Recently Graded card (mobile) */}
-            <section
-              aria-label={t('homeDash.recentGrades.title')}
-              className="mx-4 mb-2 bento-card p-4 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
-                  {t('homeDash.recentGrades.title')}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: 'pemberitahuan' })}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
-                >
-                  <span>{t('notifications.viewAll')}</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-              {notifications.filter((n) => !n.unavailable).length === 0 ? (
-                <p className="text-xs text-[var(--text-ink-3)]">
-                  {t('homeDash.recentGrades.empty')}
-                </p>
-              ) : (
-                <div className="divide-y divide-[var(--border-subtle)]">
-                  {notifications
-                    .filter((n) => !n.unavailable)
-                    .slice(0, 3)
-                    .map((item) => {
-                      const unseen = !item.seenAt;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            if (unseen) void markNotificationsSeen([item.id]);
-                            navigate(item.route);
-                          }}
-                          className="w-full py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3 text-left min-h-[44px]"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                              {item.title}
-                            </p>
-                            <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                              {item.courseCode}
-                            </p>
-                          </div>
-                          {unseen && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
-                              {t('notifications.badge.new')}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
-            </section>
+            {/* Student Recently Graded feed (mobile, Threads-style edge-to-edge) */}
+            {(() => {
+              const selectedCourseCode =
+                courseFilterId === 'all' ? null : getCourseById(courseFilterId)?.code ?? null;
+              const mobileRecent = notifications
+                .filter((n) => !n.unavailable)
+                .filter((n) => !selectedCourseCode || n.courseCode === selectedCourseCode)
+                .slice(0, 3);
+              return (
+                <section aria-label={t('homeDash.recentGrades.title')} className="pb-2">
+                  <div className="px-4 pb-2 flex items-center justify-between gap-2">
+                    <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                      {t('homeDash.recentGrades.title')}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'pemberitahuan' })}
+                      className="inline-flex items-center gap-1 min-h-[32px] text-xs font-semibold text-[var(--brand-text)] whitespace-nowrap"
+                    >
+                      <span>{t('notifications.viewAll')}</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {mobileRecent.length === 0 ? (
+                    <div className="bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] px-4 py-4">
+                      <p className="text-xs text-[var(--text-ink-3)]">
+                        {t('homeDash.recentGrades.empty')}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+                      {mobileRecent.map((item) => {
+                        const unseen = !item.seenAt;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              if (unseen) void markNotificationsSeen([item.id]);
+                              navigate(item.route);
+                            }}
+                            className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-[var(--bg-surface-2)] transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[13.5px] font-semibold text-[var(--text-ink)] truncate">
+                                {item.title}
+                              </p>
+                              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                                {item.courseCode}
+                              </p>
+                            </div>
+                            {unseen && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                                {t('notifications.badge.new')}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })()}
           </div>
         )}
       </div>
