@@ -33,6 +33,27 @@ export const STUDENT_PRACTICE_ELEMENT_TYPES: readonly ActivityElementType[] = [
   'passage',
 ] as const;
 
+export type QuickPracticePreset = 'mixed' | 'quiz' | 'vocab' | 'grammar';
+export type QuickPracticeDifficulty = 'auto' | 'easy' | 'medium' | 'challenge';
+
+export interface QuickPracticeRequest {
+  courseId: string;
+  topic?: string;
+  week?: number;
+  preset: QuickPracticePreset;
+  difficulty?: QuickPracticeDifficulty;
+  language?: string;
+  fresh?: boolean;
+}
+
+export interface QuickPracticeResponse {
+  artifact: StudentPracticeArtifact;
+  cached: boolean;
+  modelUsed?: string;
+  usedToday?: number;
+  sources: AISourceRef[];
+}
+
 export interface StudentPracticeArtifact {
   id: string;
   title: string;

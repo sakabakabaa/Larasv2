@@ -690,6 +690,100 @@ export function createMockAiApi(store: MockStore): AiApi {
         return { thread: summary, userMessage, aiMessage, usedToday: nextUsed };
       });
     },
+    quickPractice(payload, requestId) {
+      return store.runMutation('ai.quickPractice', requestId, () => {
+        store.assertAcademic();
+        const course = store.workspace.courses.find((c) => c.id === payload.courseId);
+        const nextUsed = (course?.studentAILimits.usedToday ?? 0) + 1;
+        if (course && payload.fresh) {
+          course.studentAILimits = { ...course.studentAILimits, usedToday: nextUsed };
+        }
+        const topicLabel = payload.topic?.trim() || course?.title || 'Course Review';
+        const now = Date.now().toString(36);
+        return {
+          cached: !payload.fresh,
+          modelUsed: 'mock-quick-practice',
+          usedToday: course?.studentAILimits.usedToday ?? nextUsed,
+          sources: [],
+          artifact: {
+            id: `qp-mock-${now}`,
+            title: `${course?.code ?? 'Practice'} · ${topicLabel}`,
+            subtitle: `5 exercises · ${payload.preset}`,
+            elements: [
+              {
+                id: `qp-el-1-${now}`,
+                type: 'flashcards' as const,
+                title: '1. Key Vocabulary Flashcards',
+                instruction: 'Flip each card to review core terms from this topic.',
+                instructionDe: 'Drehen Sie jede Karte um, um die Begriffe zu wiederholen.',
+                showGerman: true,
+                points: 0,
+                flashcards: [
+                  { id: 'fc-1', front: 'der Bahnhof', back: 'train station', hint: 'masculine (der)' },
+                  { id: 'fc-2', front: 'die Fahrkarte', back: 'ticket', hint: 'feminine (die)' },
+                  { id: 'fc-3', front: 'abfahren', back: 'to depart', hint: 'separable verb: fährt ab' },
+                  { id: 'fc-4', front: 'ankommen', back: 'to arrive', hint: 'separable verb: kommt an' },
+                ],
+              },
+              {
+                id: `qp-el-2-${now}`,
+                type: 'mcq' as const,
+                title: '2. Quick Concept Check',
+                instruction: 'Choose the grammatically correct sentence with a modal verb.',
+                instructionDe: 'Wählen Sie den grammatikalisch richtigen Satz mit einem Modalverb.',
+                showGerman: true,
+                points: 20,
+                options: [
+                  'Ich muss eine Fahrkarte kaufen.',
+                  'Ich muss kaufen eine Fahrkarte.',
+                  'Ich eine Fahrkarte muss kaufen.',
+                  'Muss ich eine Fahrkarte kaufen.',
+                ],
+                correctOptionIndex: 0,
+                explanation: 'In a German main clause, the modal verb takes position 2 and the infinitive goes to the end.',
+              },
+              {
+                id: `qp-el-3-${now}`,
+                type: 'gap_fill' as const,
+                title: '3. Fill in the Blanks',
+                instruction: 'Complete the sentence with the correct verb forms.',
+                instructionDe: 'Ergänzen Sie den Satz mit der richtigen Verbform.',
+                showGerman: true,
+                points: 20,
+                gapTemplate: 'Der Zug ___ um 08:15 Uhr ___ .',
+                gapAnswers: ['fährt', 'ab'],
+                explanation: 'The separable verb "abfahren" splits into "fährt" (pos. 2) and "ab" (end).',
+              },
+              {
+                id: `qp-el-4-${now}`,
+                type: 'pair_match' as const,
+                title: '4. Match Questions & Answers',
+                instruction: 'Pair each question with its natural reply.',
+                instructionDe: 'Ordnen Sie jede Frage der passenden Antwort zu.',
+                showGerman: true,
+                points: 20,
+                pairs: [
+                  { id: 'pm-1', left: 'Wann fährt der Zug ab?', right: 'Um 09:30 Uhr.' },
+                  { id: 'pm-2', left: 'Auf welchem Gleis?', right: 'Auf Gleis 4.' },
+                  { id: 'pm-3', left: 'Was kostet die Fahrkarte?', right: '15 Euro.' },
+                ],
+              },
+              {
+                id: `qp-el-5-${now}`,
+                type: 'sort_list' as const,
+                title: '5. Put the Sentence in Order',
+                instruction: 'Arrange the parts into a correct German sentence.',
+                instructionDe: 'Bringen Sie die Satzteile in die richtige Reihenfolge.',
+                showGerman: true,
+                points: 20,
+                sortItems: ['Morgen', 'fahre', 'ich', 'nach Berlin.'],
+                explanation: 'When a time expression starts the sentence, the verb stays in position 2.',
+              },
+            ],
+          },
+        };
+      });
+    },
     updateRecommendationStatus(recId, status, requestId) {
       return store.runMutation('ai.updateRecommendationStatus', requestId, () => {
         store.assertDosen();

@@ -19,6 +19,7 @@ import {
   PenLine,
   Plus,
   Radio,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -26,6 +27,7 @@ import {
   Trash2,
   Volume2,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
@@ -48,6 +50,8 @@ import { Select } from './ui/controls';
 import { SimpleMarkdown } from './ai/SimpleMarkdown';
 import {
   STUDENT_TOOL_LABEL_MAP,
+  type QuickPracticeDifficulty,
+  type QuickPracticePreset,
   type StudentStudioMode,
   type StudentStudioThreadSummary,
   type StudentStudioTurn,
@@ -225,6 +229,14 @@ export const StudentPracticeView: React.FC<{
   const [historyOpen, setHistoryOpen] = useState(!embedded);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
+  // Quick Practice (5 AI exercises by subject) state
+  const [quickPracticeSets, setQuickPracticeSets] = useState<StudentStudioArtifact[]>([]);
+  const [quickPracticeBusy, setQuickPracticeBusy] = useState(false);
+  const [quickTopicKey, setQuickTopicKey] = useState<string>('all');
+  const [quickPreset, setQuickPreset] = useState<QuickPracticePreset>('mixed');
+  const [quickDifficulty, setQuickDifficulty] = useState<QuickPracticeDifficulty>('auto');
+  const [quickBarOpen, setQuickBarOpen] = useState(false);
+
   // Artifact pane state
   const [artifactOpen, setArtifactOpen] = useState(false);
   const [artifactWide, setArtifactWide] = useState(false);
@@ -380,10 +392,52 @@ export const StudentPracticeView: React.FC<{
     }
   };
 
-  // Extract interactive practice, chart, and SVG artifacts across the thread
+  // Reset course-scoped Quick Practice sets when switching courses
+  useEffect(() => {
+    setQuickPracticeSets([]);
+    setQuickTopicKey('all');
+  }, [course?.id]);
+
+  const courseTopicOptions = useMemo(() => {
+    if (!course) return [] as Array<{ key: string; label: string; week?: number; topic?: string }>;
+    const opts: Array<{ key: string; label: string; week?: number; topic?: string }> = [
+      {
+        key: 'all',
+        label: isEn ? `All ${course.code} topics` : `Semua topik ${course.code}`,
+      },
+    ];
+    const seenWeeks = new Set<number>();
+    for (const sec of course.sections ?? []) {
+      if (!sec.title?.trim() || seenWeeks.has(sec.week)) continue;
+      seenWeeks.add(sec.week);
+      opts.push({
+        key: `w:${sec.week}`,
+        label: `${isEn ? 'Week' : 'Minggu'} ${sec.week} · ${sec.title}`,
+        week: sec.week,
+        topic: sec.title,
+      });
+    }
+    const courseLessons = lessons.filter((l) => l.courseId === course.id);
+    for (const les of courseLessons) {
+      if (seenWeeks.has(les.week)) continue;
+      seenWeeks.add(les.week);
+      opts.push({
+        key: `w:${les.week}`,
+        label: `${isEn ? 'Week' : 'Minggu'} ${les.week} · ${les.topic || les.title}`,
+        week: les.week,
+        topic: les.topic || les.title,
+      });
+    }
+    return opts;
+  }, [course, lessons, isEn]);
+
+  // Extract interactive practice, chart, and SVG artifacts across the thread + Quick Practice sets
   const artifacts = useMemo<StudentStudioArtifact[]>(
-    () => (course ? extractStudentThreadArtifacts(messages, course.id) : []),
-    [messages, course]
+    () => [
+      ...quickPracticeSets,
+      ...(course ? extractStudentThreadArtifacts(messages, course.id) : []),
+    ],
+    [quickPracticeSets, messages, course]
   );
 
   useEffect(() => {
@@ -543,6 +597,193 @@ export const StudentPracticeView: React.FC<{
 
   const limits = course.studentAILimits;
   const limitReached = limits.usedToday >= limits.dailyMessageLimit;
+  const practiceAllowed = allowedFeatures.includes('practice');
+
+  const handleRunQuickPractice = async (opts?: { fresh?: boolean }) => {
+    if (quickPracticeBusy || !course) return;
+    if (!limits.enabled) {
+      pushToast(t('practice.toast.paused'), 'error');
+      return;
+    }
+    if (!practiceAllowed) {
+      pushToast(
+        isEn
+          ? 'Interactive practice is disabled for this course.'
+          : 'Latihan interaktif dinonaktifkan untuk kelas ini.',
+        'error'
+      );
+      return;
+    }
+    if (opts?.fresh && limitReached) {
+      pushToast(
+        t('practice.toast.limitReached', { limit: limits.dailyMessageLimit, code: course.code }),
+        'error'
+      );
+      return;
+    }
+
+    const selectedOpt = courseTopicOptions.find((o) => o.key === quickTopicKey);
+    setQuickPracticeBusy(true);
+    try {
+      const res = unwrapResult(
+        await api.ai.quickPractice(
+          {
+            courseId: course.id,
+            week: selectedOpt?.week,
+            topic: selectedOpt?.topic,
+            preset: quickPreset,
+            difficulty: quickDifficulty,
+            language: authUser?.language ?? 'id',
+            fresh: Boolean(opts?.fresh),
+          },
+          generateRequestId()
+        )
+      );
+      if (typeof res.usedToday === 'number') {
+        incrementStudentAIUsage(course.id, res.usedToday);
+      }
+      const newArt: StudentStudioArtifact = {
+        id: `quick:${res.artifact.id}`,
+        kind: 'practice',
+        turnId: 'quick-practice',
+        courseId: course.id,
+        title: res.artifact.title,
+        subtitle: res.cached
+          ? `${res.artifact.elements.length} ${isEn ? 'exercises · instant' : 'soal · instan'}`
+          : `${res.artifact.elements.length} ${isEn ? 'fresh exercises' : 'soal baru'}`,
+        elements: res.artifact.elements,
+        activities: res.artifact.activities,
+      };
+      setQuickPracticeSets((prev) => [newArt, ...prev.slice(0, 7)]);
+      setActiveArtifactId(newArt.id);
+      setArtifactOpen(true);
+      setQuickBarOpen(false);
+      pushToast(
+        res.cached
+          ? isEn
+            ? '5 exercises loaded instantly (0 daily quota used).'
+            : '5 soal latihan siap instan (tidak mengurangi kuota harian).'
+          : isEn
+            ? '5 fresh AI exercises ready!'
+            : '5 soal latihan AI baru siap dikerjakan!',
+        'success'
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to generate practice exercises.'
+            : 'Gagal membuat soal latihan.',
+        'error'
+      );
+    } finally {
+      setQuickPracticeBusy(false);
+    }
+  };
+
+  const quickPracticeCard = practiceAllowed ? (
+    <div className="rounded-2xl border border-[var(--brand-action)]/25 bg-[var(--bg-surface)] p-4 shadow-xs space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] inline-flex items-center justify-center shrink-0">
+            <Zap className="w-4 h-4" />
+          </span>
+          <div>
+            <h3 className="text-xs sm:text-sm font-bold text-[var(--text-ink)]">
+              {isEn ? 'Quick Practice · 5 AI Exercises' : 'Latihan Cepat · 5 Soal AI'}
+            </h3>
+            <p className="text-[11px] text-[var(--text-ink-3)]">
+              {isEn
+                ? 'Pick a topic and start practicing immediately — cached sets don’t use your daily limit.'
+                : 'Pilih topik lalu mulai langsung — set tersimpan tidak mengurangi kuota harianmu.'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <Select
+          value={quickTopicKey}
+          onChange={(e) => setQuickTopicKey(e.target.value)}
+          aria-label={isEn ? 'Select practice topic' : 'Pilih topik latihan'}
+          className="px-2.5 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-xs text-[var(--text-ink)]"
+        >
+          {courseTopicOptions.map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label}
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          value={quickPreset}
+          onChange={(e) => setQuickPreset(e.target.value as QuickPracticePreset)}
+          aria-label={isEn ? 'Select exercise format' : 'Pilih format latihan'}
+          className="px-2.5 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-xs text-[var(--text-ink)]"
+        >
+          <option value="mixed">
+            {isEn ? 'Mixed 5-Exercise Drill' : '5 Latihan Campuran'}
+          </option>
+          <option value="quiz">
+            {isEn ? '5-Question Quiz' : 'Kuis 5 Soal'}
+          </option>
+          <option value="vocab">
+            {isEn ? 'Vocabulary & Matching' : 'Kosakata & Pasangan'}
+          </option>
+          <option value="grammar">
+            {isEn ? 'Grammar & Gap-Fill' : 'Tata Bahasa & Isian'}
+          </option>
+        </Select>
+
+        <Select
+          value={quickDifficulty}
+          onChange={(e) => setQuickDifficulty(e.target.value as QuickPracticeDifficulty)}
+          aria-label={isEn ? 'Select difficulty' : 'Pilih tingkat kesulitan'}
+          className="px-2.5 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-xs text-[var(--text-ink)]"
+        >
+          <option value="auto">{isEn ? 'Auto (My CEFR)' : 'Otomatis (CEFR)'}</option>
+          <option value="easy">{isEn ? 'Easy · Basics' : 'Mudah · Dasar'}</option>
+          <option value="medium">{isEn ? 'Medium · Class Level' : 'Sedang · Standar Kelas'}</option>
+          <option value="challenge">{isEn ? 'Exam-Ready · Hard' : 'Siap Ujian · Menantang'}</option>
+        </Select>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <button
+          type="button"
+          disabled={quickPracticeBusy || !limits.enabled}
+          onClick={() => void handleRunQuickPractice({ fresh: false })}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] disabled:opacity-50 transition-colors"
+        >
+          {quickPracticeBusy ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Zap className="w-3.5 h-3.5" />
+          )}
+          <span>
+            {quickPracticeBusy
+              ? isEn
+                ? 'Preparing 5 exercises…'
+                : 'Menyiapkan 5 soal…'
+              : isEn
+                ? 'Start 5 Exercises'
+                : 'Mulai 5 Soal'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={quickPracticeBusy || !limits.enabled || limitReached}
+          onClick={() => void handleRunQuickPractice({ fresh: true })}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] disabled:opacity-50 transition-colors"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${quickPracticeBusy ? 'animate-spin' : ''}`} />
+          <span>{isEn ? 'Generate Fresh Set' : 'Buat Set Baru'}</span>
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   const handleStop = () => {
     abortRef.current?.abort();
@@ -893,6 +1134,24 @@ export const StudentPracticeView: React.FC<{
               : t('practice.status.paused')}
           </span>
 
+          {practiceAllowed && (
+            <button
+              type="button"
+              disabled={!limits.enabled}
+              onClick={() => setQuickBarOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
+                quickBarOpen
+                  ? 'bg-[var(--brand-action)] text-white'
+                  : 'bg-[var(--brand-tint)] text-[var(--brand-text)] hover:opacity-90'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {isEn ? '5 Exercises' : '5 Soal Latihan'}
+              </span>
+            </button>
+          )}
+
           {artifacts.length > 0 && (
             <button
               type="button"
@@ -962,6 +1221,13 @@ export const StudentPracticeView: React.FC<{
             })}
           </div>
 
+          {/* Quick Practice Drawer Bar (when toggled during active chat) */}
+          {quickBarOpen && messages.length > 0 && quickPracticeCard && (
+            <div className="shrink-0 px-3 sm:px-6 pt-2 pb-1">
+              <div className="max-w-3xl mx-auto w-full">{quickPracticeCard}</div>
+            </div>
+          )}
+
           {/* Conversation Stream */}
           <div
             ref={scrollContainerRef}
@@ -986,6 +1252,8 @@ export const StudentPracticeView: React.FC<{
                         : 'Tanya materi kuliah, berlatih dengan flashcard & kuis interaktif, atau minta petunjuk bertahap — semuanya tersimpan per kelas.'}
                     </p>
                   </div>
+
+                  {quickPracticeCard}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {visibleStarters.map((card, idx) => {
@@ -1407,6 +1675,10 @@ export const StudentPracticeView: React.FC<{
                 wide={artifactWide}
                 onToggleWide={() => setArtifactWide((w) => !w)}
                 onAskFollowUp={(prompt) => pasteToComposer(prompt)}
+                onGenerateFreshPractice={
+                  practiceAllowed ? () => void handleRunQuickPractice({ fresh: true }) : undefined
+                }
+                freshPracticeBusy={quickPracticeBusy}
               />
             )}
           </CollapsiblePane>
@@ -1447,6 +1719,10 @@ export const StudentPracticeView: React.FC<{
               setArtifactOpen(false);
               pasteToComposer(prompt);
             }}
+            onGenerateFreshPractice={
+              practiceAllowed ? () => void handleRunQuickPractice({ fresh: true }) : undefined
+            }
+            freshPracticeBusy={quickPracticeBusy}
           />
         )}
       </AnimatedDrawer>

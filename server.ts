@@ -106,7 +106,16 @@ import * as lessonPlansRepo from './server/repositories/lessonPlansRepo.ts';
 import * as learningProfilesRepo from './server/repositories/learningProfilesRepo.ts';
 import * as studentAiThreadsRepo from './server/repositories/studentAiThreadsRepo.ts';
 import { runStudentStudyAgent } from './server/ai/studentAgent.ts';
-import { normalizeStudentStudioMode } from './src/shared/studentStudio.ts';
+import {
+  buildQuickPracticeCacheKey,
+  generateQuickPracticeSet,
+  peekQuickPracticeCache,
+} from './server/ai/quickPractice.ts';
+import {
+  normalizeStudentStudioMode,
+  type QuickPracticeDifficulty,
+  type QuickPracticePreset,
+} from './src/shared/studentStudio.ts';
 import * as selfEnrollRepo from './server/repositories/selfEnrollRepo.ts';
 import { buildLearningProfileAiDirective } from './src/shared/academicCohort.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
@@ -11843,6 +11852,111 @@ app.delete('/api/ai/student/threads/:threadId', requireAuth, async (req: AuthedR
     res.json({ deleted: true, threadId: String(req.params.threadId) });
   } catch (err) {
     next(err);
+  }
+});
+
+app.post('/api/ai/student/quick-practice', requireAuth, async (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
+    return res.status(403).json({ error: 'Only enrolled students and course lecturers can generate practice sets.' });
+  }
+  const { courseId, topic, week, preset, difficulty, language, fresh } = (req.body ?? {}) as {
+    courseId?: string;
+    topic?: string;
+    week?: number;
+    preset?: string;
+    difficulty?: string;
+    language?: string;
+    fresh?: boolean;
+  };
+  const cleanCourseId = String(courseId ?? '').trim();
+  if (!cleanCourseId) return res.status(400).json({ error: 'courseId is required.' });
+
+  const validPresets: QuickPracticePreset[] = ['mixed', 'quiz', 'vocab', 'grammar'];
+  const cleanPreset: QuickPracticePreset = validPresets.includes(preset as QuickPracticePreset)
+    ? (preset as QuickPracticePreset)
+    : 'mixed';
+  const validDiffs: QuickPracticeDifficulty[] = ['auto', 'easy', 'medium', 'challenge'];
+  const cleanDiff: QuickPracticeDifficulty = validDiffs.includes(difficulty as QuickPracticeDifficulty)
+    ? (difficulty as QuickPracticeDifficulty)
+    : 'auto';
+  const cleanWeek =
+    typeof week === 'number' && Number.isInteger(week) && week >= 1 && week <= 24
+      ? week
+      : undefined;
+  const cleanTopic = typeof topic === 'string' ? topic.trim().slice(0, 140) : undefined;
+  const cleanLang = sanitizeConversationLanguage(language);
+
+  let aiOwnerId = user.id;
+  let usedToday: number | undefined;
+
+  try {
+    const cacheKey = buildQuickPracticeCacheKey({
+      courseId: cleanCourseId,
+      topic: cleanTopic,
+      week: cleanWeek,
+      preset: cleanPreset,
+      difficulty: cleanDiff,
+      language: cleanLang,
+    });
+    const willServeCached = !fresh && Boolean(peekQuickPracticeCache(cacheKey));
+
+    if (user.role === 'mahasiswa') {
+      const access = await assertUserCanAccessCourse(user, cleanCourseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      const course = await coursesRepo.findCourseRowById(cleanCourseId);
+      if (!course) return res.status(404).json({ error: 'Course not found.' });
+      aiOwnerId = course.lecturerId;
+
+      const limits = course.studentAILimits as StudentAILimits;
+      if (limits.enabled === false) {
+        return res.status(403).json({ error: 'Student AI is paused for this course.' });
+      }
+      if (limits.allowedFeatures && !limits.allowedFeatures.includes('practice')) {
+        return res.status(403).json({ error: 'Interactive practice is not enabled for this course.' });
+      }
+
+      if (!willServeCached) {
+        const reserved = await aiSettingsRepo.reserveStudentAiMessage(
+          user.id,
+          cleanCourseId,
+          limits.dailyMessageLimit
+        );
+        if (reserved === null) {
+          return res.status(429).json({ error: 'Daily AI message limit reached for this course.' });
+        }
+        usedToday = reserved;
+      } else {
+        usedToday = await aiSettingsRepo.getStudentAiUsageToday(user.id, cleanCourseId);
+      }
+    } else {
+      const ownership = await assertLecturerOwnsCourse(user, cleanCourseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+    }
+
+    const generated = await generateQuickPracticeSet({
+      user: { id: user.id, name: user.name, role: user.role },
+      courseId: cleanCourseId,
+      lecturerOwnerId: aiOwnerId,
+      topic: cleanTopic,
+      week: cleanWeek,
+      preset: cleanPreset,
+      difficulty: cleanDiff,
+      language: cleanLang,
+      fresh: Boolean(fresh),
+      signal: disconnectSignal(res),
+    });
+
+    return res.json({
+      artifact: generated.artifact,
+      cached: generated.cached,
+      modelUsed: generated.modelUsed,
+      sources: generated.sources,
+      ...(usedToday === undefined ? {} : { usedToday }),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to generate practice exercises.';
+    return res.status(502).json({ error: message });
   }
 });
 

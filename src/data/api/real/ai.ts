@@ -196,6 +196,16 @@ export function createRealAiApi(): AiApi {
         })
       );
     },
+    quickPractice(payload, requestId, signal) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/ai/student/quick-practice', {
+          method: 'POST',
+          body: payload,
+          requestId,
+          signal,
+        })
+      );
+    },
     updateRecommendationStatus(recId, status, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(`/api/recommendations/${encodeURIComponent(recId)}`, {

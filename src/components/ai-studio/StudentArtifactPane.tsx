@@ -8,6 +8,7 @@ import {
   Layers,
   Maximize2,
   Minimize2,
+  RefreshCw,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ interface StudentArtifactPaneProps {
   onToggleWide: () => void;
   showWidthToggle?: boolean;
   onAskFollowUp: (prompt: string) => void;
+  onGenerateFreshPractice?: () => void;
+  freshPracticeBusy?: boolean;
 }
 
 function getBadge(artifact: StudentStudioArtifact, isEn: boolean) {
@@ -57,6 +60,8 @@ export const StudentArtifactPane: React.FC<StudentArtifactPaneProps> = ({
   onToggleWide,
   showWidthToggle = true,
   onAskFollowUp,
+  onGenerateFreshPractice,
+  freshPracticeBusy = false,
 }) => {
   const { locale } = useI18n();
   const isEn = locale === 'en';
@@ -264,15 +269,15 @@ export const StudentArtifactPane: React.FC<StudentArtifactPaneProps> = ({
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shrink-0">
+      <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={() =>
             onAskFollowUp(
               activeArtifact.kind === 'practice'
                 ? isEn
-                  ? `Give me 3 more practice questions based on "${activeArtifact.title}", slightly harder: `
-                  : `Buatkan 3 soal latihan tambahan dari "${activeArtifact.title}" yang sedikit lebih menantang: `
+                  ? `Explain any tricky concepts from "${activeArtifact.title}" step by step: `
+                  : `Jelaskan konsep sulit dari "${activeArtifact.title}" langkah demi langkah: `
                 : isEn
                   ? `Explain "${activeArtifact.title}" step by step: `
                   : `Jelaskan "${activeArtifact.title}" langkah demi langkah: `
@@ -284,13 +289,33 @@ export const StudentArtifactPane: React.FC<StudentArtifactPaneProps> = ({
           <span>
             {activeArtifact.kind === 'practice'
               ? isEn
-                ? 'More practice'
-                : 'Latihan lagi'
+                ? 'Ask AI about this'
+                : 'Tanya AI tentang ini'
               : isEn
                 ? 'Ask about this'
                 : 'Tanya tentang ini'}
           </span>
         </button>
+
+        {activeArtifact.kind === 'practice' && onGenerateFreshPractice && (
+          <button
+            type="button"
+            disabled={freshPracticeBusy}
+            onClick={onGenerateFreshPractice}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${freshPracticeBusy ? 'animate-spin' : ''}`} />
+            <span>
+              {freshPracticeBusy
+                ? isEn
+                  ? 'Generating…'
+                  : 'Membuat…'
+                : isEn
+                  ? 'New 5 Exercises'
+                  : '5 Soal Baru'}
+            </span>
+          </button>
+        )}
       </div>
     </div>
   );

@@ -104,6 +104,8 @@ import type {
   LecturerChatHistoryItem,
 } from '../../shared/lecturerAssistant';
 import type {
+  QuickPracticeRequest,
+  QuickPracticeResponse,
   StudentStudioMode,
   StudentStudioThreadDetail,
   StudentStudioThreadSummary,
@@ -2606,6 +2608,11 @@ export interface AiApi {
       usedToday?: number;
     }>
   >;
+  quickPractice(
+    payload: QuickPracticeRequest,
+    requestId: string,
+    signal?: AbortSignal
+  ): Promise<Result<QuickPracticeResponse>>;
   updateRecommendationStatus(
     recId: string,
     status: AIRecommendation['status'],
