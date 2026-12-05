@@ -198,8 +198,8 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
   assert.deepEqual(resolveRouteRedirect({ view: 'analytics' }, 'mahasiswa').route, { view: 'beranda' });
 
   const aiDosen = resolveRouteRedirect({ view: 'ai_hub' }, 'dosen');
-  assert.deepEqual(aiDosen.route, { view: 'beranda' });
-  assert.equal(aiDosen.openAssistantPanel, true);
+  assert.deepEqual(aiDosen.route, { view: 'asisten' });
+  assert.equal(aiDosen.openAssistantPanel, false);
 
   const aiStudent = resolveRouteRedirect({ view: 'ai_hub' }, 'mahasiswa');
   assert.deepEqual(aiStudent.route, { view: 'latihan' });
@@ -311,8 +311,8 @@ test('deep link path parser redirects legacy URLs and respects roles', () => {
     qaFocus: undefined,
   });
   const aiLink = resolvePathDeepLink('/assistant', '', 'dosen');
-  assert.equal(aiLink?.openAssistantPanel, true);
-  assert.deepEqual(aiLink?.route, { view: 'beranda' });
+  assert.equal(aiLink?.openAssistantPanel, false);
+  assert.deepEqual(aiLink?.route, { view: 'asisten' });
 
   // New tab/sub-tab/action deep links
   assert.deepEqual(resolvePathDeepLink('/wawasan', '?tab=latihan', 'dosen')?.route, {
