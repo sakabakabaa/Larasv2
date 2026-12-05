@@ -265,14 +265,6 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
                     {t('courseWs.statAvg', { score: classAvg })}
                   </span>
-                  {queueCount > 0 && (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono-tabular font-semibold text-[var(--semantic-warning)]">
-                        {t('courseWs.statToGrade', { count: queueCount })}
-                      </span>
-                    </>
-                  )}
                 </>
               )}
             </div>
@@ -286,7 +278,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => navigate({ view: 'rps', courseId: course.id })}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>{t('courseWs.rpsButton')}</span>
@@ -294,7 +286,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setAiLimitsOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{t('courseWs.aiButton')}</span>

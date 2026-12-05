@@ -25,7 +25,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, LessonType, Submission } from '../types/lms';
 import { useI18n } from '../i18n';
-import { AnimatedAccordion } from './motion';
+import { AnimatedAccordion, AnimatedPopover } from './motion';
 import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
 import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
 import { useWorkspaceMinWidth } from './workspace/tokens';
@@ -163,6 +163,26 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const [selectedClass, setSelectedClass] = useState<SectionSelection>(classSwitchSpec.selection);
   const [activeFilter, setActiveFilter] = useState<WeeklyFilterChip>('all');
   const [expandedOutcomes, setExpandedOutcomes] = useState<Set<number>>(() => new Set());
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAddMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addMenuOpen]);
 
   // Reconcile class selection when course, role, URL param, or loaded sections change
   useEffect(() => {
@@ -616,16 +636,16 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               )}
 
               {actionStrip.dueHighlight && (
-                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                         actionStrip.dueHighlight.isOverdue && role !== 'dosen'
                           ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
                           : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
                       }`}
                     >
-                      <Clock className="w-4 h-4" />
+                      <Clock className="w-3.5 h-3.5" />
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-[11px] font-semibold">
@@ -719,7 +739,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       )}
 
       {/* 2. Weekly Schedule Overview Header & Sticky Controls */}
-      <section className="space-y-2.5">
+      <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
@@ -744,80 +764,84 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'jadwal', courseId: course.id })}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
-            >
-              <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t('courseOv.openCalendar')}</span>
-            </button>
+          <div className="flex items-center gap-2">
             {role === 'dosen' ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setWeeklyScheduleOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
-                >
-                  <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t('weeklySchedule.button')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAnnouncementsCompose(true);
-                    setAnnouncementsOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
-                >
-                  <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">{t('courseWs.announcementsBtn')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScheduleLiveOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
-                >
-                  <Radio className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t('courseLive.schedule')}</span>
-                </button>
+              <div className="relative inline-flex items-stretch" ref={addMenuRef}>
                 <button
                   type="button"
                   onClick={() => openAddLessonForWeek(nextDefaultWeek)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-l-lg text-xs font-semibold border border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('courseOv.addLesson')}</span>
                 </button>
-              </>
-            ) : (
-              courseAnnouncements.length > 0 && !actionStrip.latestAnnouncement && (
                 <button
                   type="button"
-                  onClick={() => setAnnouncementsOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                  aria-label={t('courseWs.announcementsBtn')}
+                  aria-expanded={addMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setAddMenuOpen((v) => !v)}
+                  className="inline-flex items-center justify-center h-8 w-7 rounded-r-lg border border-l-0 border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] transition-colors"
                 >
-                  <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t('courseWs.announcementsBtn')}</span>
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
-              )
+                <AnimatedPopover
+                  open={addMenuOpen}
+                  placement="bottom-right"
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 py-1 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setScheduleLiveOpen((v) => !v);
+                    }}
+                    className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2 font-medium"
+                  >
+                    <Radio className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                    <span>{t('courseLive.schedule')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setAnnouncementsCompose(true);
+                      setAnnouncementsOpen(true);
+                    }}
+                    className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2 font-medium"
+                  >
+                    <Megaphone className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                    <span>{t('courseWs.announcementsBtn')}</span>
+                  </button>
+                </AnimatedPopover>
+              </div>
+            ) : (
+              <>
+                {courseAnnouncements.length > 0 && !actionStrip.latestAnnouncement && (
+                  <button
+                    type="button"
+                    onClick={() => setAnnouncementsOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                  >
+                    <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t('courseWs.announcementsBtn')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate({ view: 'jadwal', courseId: course.id })}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
+                >
+                  <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t('courseOv.openCalendar')}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
-
-        {role === 'dosen' && (
-          <div className="flex items-start gap-2 text-xs text-[var(--text-ink-3)] min-w-0">
-            <CalendarClock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
-            {weeklyScheduleSummary ? (
-              <span className="font-mono-tabular text-[var(--text-ink-2)] break-words min-w-0">
-                {weeklyScheduleSummary}
-              </span>
-            ) : (
-              <span>{t('weeklySchedule.notSetHint')}</span>
-            )}
-          </div>
-        )}
 
         <ScheduleLiveClassForm
           course={course}
@@ -850,7 +874,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     <div
                       role="tablist"
                       aria-label={t('weeklyOv.classSwitchLabel')}
-                      className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto no-scrollbar max-w-full"
+                      className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/80 overflow-x-auto no-scrollbar max-w-full"
                     >
                       {classSwitchOptions.map((opt, idx) => {
                         const active = selectedClass === opt.id;
@@ -866,10 +890,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                             tabIndex={active ? 0 : -1}
                             onClick={() => handleSelectClass(opt.id)}
                             onKeyDown={(e) => handleClassTabKeyDown(e, idx)}
-                            className={`h-7 px-3 rounded-[10px] text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                            className={`h-7 px-3 rounded-[9px] text-xs transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
                               active
-                                ? 'bg-[var(--brand-action)] text-white font-semibold'
-                                : 'text-[var(--text-ink-2)] font-medium hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                                ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] font-semibold shadow-xs border border-[var(--border-subtle)]/80'
+                                : 'text-[var(--text-ink-3)] font-medium hover:text-[var(--text-ink)]'
                             }`}
                           >
                             {opt.label}
@@ -914,6 +938,31 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   )}
                 </FilterButton>
               </div>
+
+              {role === 'dosen' && (
+                <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setWeeklyScheduleOpen(true)}
+                    title={t('weeklySchedule.button')}
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface)] border border-transparent hover:border-[var(--border-subtle)] transition-colors min-w-0 max-w-full"
+                  >
+                    <CalendarClock className="w-3.5 h-3.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
+                    <span className="font-mono-tabular truncate">
+                      {weeklyScheduleSummary || t('weeklySchedule.button')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'jadwal', courseId: course.id })}
+                    title={t('courseOv.openCalendar')}
+                    aria-label={t('courseOv.openCalendar')}
+                    className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0"
+                  >
+                    <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
