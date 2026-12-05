@@ -30,6 +30,7 @@ import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
 import { AnimatedPopover } from '../motion';
 import { BackButton } from '../ui/BackButton';
+import { AdminMiniRing } from './AdminCharts';
 import {
   AdminAccountActionDialog,
   AdminAccountActionType,
@@ -406,7 +407,27 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
 
             {/* 2. Kesehatan akun */}
             <section className="bento-card p-5 space-y-3">
-              <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('adminUser360.health.heading')}</h2>
+              {(() => {
+                const checks = [
+                  data.profile.status !== 'deactivated',
+                  data.accountHealth.activated,
+                  data.accountHealth.emailVerified,
+                  data.accountHealth.recoveryEmailVerified,
+                  !data.accountHealth.mustChangePassword,
+                ];
+                const healthScore = Math.round((checks.filter(Boolean).length / checks.length) * 100);
+                return (
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('adminUser360.health.heading')}</h2>
+                    <AdminMiniRing
+                      pct={healthScore}
+                      size={38}
+                      strokeWidth={4}
+                      color={healthScore >= 80 ? 'var(--semantic-success)' : healthScore >= 50 ? 'var(--semantic-warning)' : 'var(--semantic-danger)'}
+                    />
+                  </div>
+                );
+              })()}
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                   <p className="text-[var(--text-ink-3)]">{t('adminUser360.health.activationStatus')}</p>

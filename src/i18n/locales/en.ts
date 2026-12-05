@@ -3314,7 +3314,7 @@ export const en = {
   'impersonation.dialog.start.deactivatedAck': 'I understand this account is deactivated and still want to inspect it.',
   'impersonation.dialog.start.modeLabel': 'Impersonation mode',
   'impersonation.dialog.start.viewDesc': 'Safe for quick support. All changes and mutations are rejected by the server.',
-  'impersonation.dialog.start.fullDesc': 'Can make changes on behalf of the user. Requires password verification.',
+  'impersonation.dialog.start.fullDesc': 'Can make changes on behalf of the user. Click to start immediately.',
   'impersonation.dialog.start.reasonLabel': 'Reason for impersonation',
   'impersonation.dialog.start.reasonPlaceholder': 'Example: Investigating assignment submission issue reported by student',
   'impersonation.dialog.start.reasonHint': 'Recorded in the Audit Log and visible to the user under Administrator access.',

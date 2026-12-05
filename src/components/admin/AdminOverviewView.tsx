@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
   Clock,
   Cpu,
@@ -19,6 +21,12 @@ import { AdminOverviewDTO, ApiError, api, toApiError, unwrapResult } from '../..
 import type { AdminAiTargetView, AdminOpsDigestDTO } from '../../shared/adminAi';
 import { formatAgeMinutes } from '../../shared/adminCrm';
 import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
+import {
+  AdminDonutChart,
+  AdminHorizontalBarChart,
+  AdminMiniRing,
+  AdminSegmentedBar,
+} from './AdminCharts';
 
 const AUDIT_CATEGORY_KEYS: Record<string, TranslationKey> = {
   auth: 'audit.category.auth',
@@ -82,6 +90,48 @@ export const AdminOverviewView: React.FC = () => {
     void loadSummary();
   }, [loadSummary]);
 
+  const telemetry = useMemo(() => {
+    if (!overview) return null;
+    const activated = Math.max(0, overview.usersTotal - overview.notActivated - overview.deactivated);
+    const activationPct =
+      overview.usersTotal > 0 ? Math.round((activated / overview.usersTotal) * 100) : 100;
+
+    const catCounts = new Map<string, number>();
+    for (const log of overview.recentAudit) {
+      catCounts.set(log.category, (catCounts.get(log.category) ?? 0) + 1);
+    }
+    const catColors: Record<string, string> = {
+      auth: 'var(--semantic-info)',
+      roster: 'var(--semantic-success)',
+      grades: 'var(--brand-action)',
+      ai: 'var(--semantic-accent)',
+      support: 'var(--semantic-warning)',
+      live_class: 'var(--semantic-info)',
+      admin: 'var(--brand-600)',
+      impersonation: 'var(--semantic-danger)',
+    };
+    const auditBars = Array.from(catCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, count]) => {
+        const key = AUDIT_CATEGORY_KEYS[cat];
+        return {
+          id: cat,
+          label: key ? t(key) : cat,
+          value: count,
+          color: catColors[cat] ?? 'var(--brand-action)',
+        };
+      });
+
+    const healthState: 'healthy' | 'attention' | 'critical' =
+      overview.errors24h >= 10 || overview.failedAiCalls24h >= 5
+        ? 'critical'
+        : overview.errors24h > 0 || overview.failedAiCalls24h > 0 || overview.openTickets > 5
+          ? 'attention'
+          : 'healthy';
+
+    return { activated, activationPct, auditBars, healthState };
+  }, [overview, t]);
+
   if (role !== 'admin') {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
@@ -94,9 +144,34 @@ export const AdminOverviewView: React.FC = () => {
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4 pb-12 space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            {t('adminOverview.eyebrow')}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+              {t('adminOverview.eyebrow')}
+            </p>
+            {telemetry && (
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                  telemetry.healthState === 'healthy'
+                    ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                    : telemetry.healthState === 'critical'
+                      ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                      : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    telemetry.healthState === 'healthy'
+                      ? 'bg-[var(--semantic-success)]'
+                      : telemetry.healthState === 'critical'
+                        ? 'bg-[var(--semantic-danger)]'
+                        : 'bg-[var(--semantic-warning)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                {t(`adminAi.digest.health.${telemetry.healthState}`)}
+              </span>
+            )}
+          </div>
           <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-ink)] tracking-tight mt-1">
             {t('adminOverview.welcome', { name: authUser?.name ?? t('auth.role.admin') })}
           </h1>
@@ -108,7 +183,7 @@ export const AdminOverviewView: React.FC = () => {
           type="button"
           onClick={() => void loadSummary()}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
+          className="tactile-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           {t('adminOverview.reloadBtn')}
@@ -293,15 +368,19 @@ export const AdminOverviewView: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate({ view: 'dukungan' })}
-              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className={`bento-card bento-interactive p-4 text-left ${
+                overview.openTickets > 0 ? 'border-[var(--brand-action)]/30' : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
                   {t('adminOverview.kpi.openTickets')}
                 </span>
-                <Inbox className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                <span className="w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+                  <Inbox className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+              <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
                 {formatNumber(overview.openTickets)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
@@ -318,15 +397,17 @@ export const AdminOverviewView: React.FC = () => {
                     : { view: 'dukungan' }
                 )
               }
-              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className="bento-card bento-interactive p-4 text-left"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
                   {t('adminOverview.kpi.oldestWaiting')}
                 </span>
-                <Clock className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
+                <span className="w-7 h-7 rounded-lg bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] flex items-center justify-center shrink-0">
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-2 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums truncate">
+              <p className="mt-2.5 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums truncate">
                 {overview.oldestWaitingTicket
                   ? formatAgeMinutes(overview.oldestWaitingTicket.ageMinutes, t)
                   : t('adminOverview.kpi.none')}
@@ -341,17 +422,32 @@ export const AdminOverviewView: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate({ view: 'pengguna' })}
-              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className="bento-card bento-interactive p-4 text-left"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">
-                  {t('adminOverview.kpi.notActivated')}
-                </span>
-                <UserCheck className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-ink-3)] block">
+                    {t('adminOverview.kpi.notActivated')}
+                  </span>
+                  <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+                    {formatNumber(overview.notActivated)}
+                  </p>
+                </div>
+                {telemetry && (
+                  <AdminMiniRing
+                    pct={telemetry.activationPct}
+                    color={
+                      telemetry.activationPct >= 80
+                        ? 'var(--semantic-success)'
+                        : telemetry.activationPct >= 50
+                          ? 'var(--semantic-warning)'
+                          : 'var(--semantic-danger)'
+                    }
+                    size={42}
+                    strokeWidth={4}
+                  />
+                )}
               </div>
-              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {formatNumber(overview.notActivated)}
-              </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
                 {t('adminOverview.kpi.usersBreakdown', {
                   total: formatNumber(overview.usersTotal),
@@ -364,22 +460,25 @@ export const AdminOverviewView: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate({ view: 'galat', preset: '24h' })}
-              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className={`bento-card bento-interactive p-4 text-left ${
+                overview.errors24h > 0 ? 'border-[var(--semantic-danger)]/35' : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
                   {t('adminOverview.kpi.errors24h')}
                 </span>
-                <AlertTriangle
-                  className={`w-4 h-4 shrink-0 ${
+                <span
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                     overview.errors24h > 0
-                      ? 'text-[var(--semantic-danger)]'
-                      : 'text-[var(--text-ink-3)]'
+                      ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                      : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
                   }`}
-                  aria-hidden="true"
-                />
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+              <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
                 {formatNumber(overview.errors24h)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
@@ -392,22 +491,25 @@ export const AdminOverviewView: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate({ view: 'galat', preset: 'ai' })}
-              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className={`bento-card bento-interactive p-4 text-left ${
+                overview.failedAiCalls24h > 0 ? 'border-[var(--semantic-warning)]/35' : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
                   {t('adminOverview.kpi.failedAi')}
                 </span>
-                <Sparkles
-                  className={`w-4 h-4 shrink-0 ${
+                <span
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                     overview.failedAiCalls24h > 0
-                      ? 'text-[var(--semantic-warning)]'
-                      : 'text-[var(--text-ink-3)]'
+                      ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                      : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
                   }`}
-                  aria-hidden="true"
-                />
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+              <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
                 {formatNumber(overview.failedAiCalls24h)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
@@ -417,6 +519,117 @@ export const AdminOverviewView: React.FC = () => {
               </p>
             </button>
           </section>
+
+          {/* Visual Telemetry Row: User Composition Donut + Audit Category Graph */}
+          {telemetry && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <section className="lg:col-span-7 bento-card p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                    <span>{t('nav.item.pengguna')}</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'pengguna' })}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
+                  >
+                    {t('adminOverview.quickLinks.users')}
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <AdminDonutChart
+                  ariaLabel={t('nav.item.pengguna')}
+                  centerValue={formatNumber(overview.usersTotal)}
+                  centerLabel={t('nav.item.pengguna')}
+                  formatValue={formatNumber}
+                  onSelectSegment={() => navigate({ view: 'pengguna' })}
+                  segments={[
+                    {
+                      id: 'students',
+                      label: t('auth.role.student'),
+                      value: overview.studentsTotal,
+                      color: 'var(--brand-action)',
+                    },
+                    {
+                      id: 'lecturers',
+                      label: t('auth.role.lecturer'),
+                      value: overview.lecturersTotal,
+                      color: 'var(--semantic-info)',
+                    },
+                    {
+                      id: 'admins',
+                      label: t('adminUsers.role.adminShort'),
+                      value: overview.adminsTotal,
+                      color: 'var(--semantic-accent)',
+                    },
+                  ]}
+                />
+
+                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)]">
+                    <span className="font-medium uppercase tracking-wider">
+                      {t('adminUser360.health.activationStatus')}
+                    </span>
+                    <span className="font-mono font-semibold text-[var(--text-ink)]">
+                      {telemetry.activationPct}%
+                    </span>
+                  </div>
+                  <AdminSegmentedBar
+                    height={8}
+                    formatValue={formatNumber}
+                    onSelect={() => navigate({ view: 'pengguna' })}
+                    segments={[
+                      {
+                        id: 'active',
+                        label: t('adminUsers.status.active'),
+                        value: telemetry.activated,
+                        color: 'var(--semantic-success)',
+                      },
+                      {
+                        id: 'pending',
+                        label: t('adminUsers.status.pending'),
+                        value: overview.notActivated,
+                        color: 'var(--semantic-warning)',
+                      },
+                      {
+                        id: 'deactivated',
+                        label: t('adminUsers.status.deactivated'),
+                        value: overview.deactivated,
+                        color: 'var(--semantic-danger)',
+                      },
+                    ]}
+                  />
+                </div>
+              </section>
+
+              <section className="lg:col-span-5 bento-card p-5 space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                    <span>{t('adminOverview.recentAudit.title')}</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'audit' })}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
+                  >
+                    {t('adminOverview.recentAudit.viewAll')}
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <AdminHorizontalBarChart
+                  maxItems={5}
+                  items={telemetry.auditBars}
+                  formatValue={formatNumber}
+                  onSelect={() => navigate({ view: 'audit' })}
+                  emptyLabel={t('adminOverview.recentAudit.emptyTitle')}
+                />
+              </section>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <section className="bento-card p-5 space-y-4">

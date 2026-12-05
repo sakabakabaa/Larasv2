@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  BarChart3,
   CheckCircle2,
   Compass,
   Download,
@@ -47,6 +49,7 @@ import { StudentLearningProfileCard } from './profile/StudentLearningProfileCard
 import { ProfilePictureSection } from './profile/ProfilePictureSection';
 import { NotificationSettingsSection } from './notifications/NotificationSettingsSection';
 import { FilterButton, FilterOptionList, FilterSection, Select } from './ui/controls';
+import { AdminHorizontalBarChart, AdminTimelineChart, type TimelineBucket } from './admin/AdminCharts';
 
 // ==========================================
 // 1. USER SETTINGS VIEW
@@ -1069,6 +1072,48 @@ export const AuditLogsView: React.FC = () => {
 
   const visibleLogs = logs.filter((l) => catFilter === 'all' || l.category === catFilter);
 
+  const auditCharts = useMemo(() => {
+    const catCounts = new Map<string, number>();
+    const dayCounts = new Map<string, { label: string; count: number; sortKey: number }>();
+    const catColors: Record<string, string> = {
+      auth: 'var(--semantic-info)',
+      roster: 'var(--semantic-success)',
+      grades: 'var(--brand-action)',
+      ai: 'var(--semantic-accent)',
+      support: 'var(--semantic-warning)',
+      live_class: 'var(--semantic-info)',
+      admin: 'var(--brand-600)',
+      impersonation: 'var(--semantic-danger)',
+    };
+    for (const log of logs) {
+      catCounts.set(log.category, (catCounts.get(log.category) ?? 0) + 1);
+      const ts = Date.parse(log.timestamp);
+      if (Number.isFinite(ts)) {
+        const d = new Date(ts);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const label = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const sortKey = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const existing = dayCounts.get(key) ?? { label, count: 0, sortKey };
+        existing.count += 1;
+        dayCounts.set(key, existing);
+      }
+    }
+    const categoryBars = Array.from(catCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, count]) => ({
+        id: cat,
+        label: cat,
+        value: count,
+        color: catColors[cat] ?? 'var(--brand-action)',
+        monoLabel: true,
+      }));
+    const timelineBuckets: TimelineBucket[] = Array.from(dayCounts.entries())
+      .sort((a, b) => a[1].sortKey - b[1].sortKey)
+      .slice(-14)
+      .map(([id, item]) => ({ id, label: item.label, value: item.count }));
+    return { categoryBars, timelineBuckets };
+  }, [logs]);
+
   const handleExport = () => {
     downloadTextFile('larasv2_audit_logs.json', JSON.stringify(visibleLogs, null, 2), 'application/json');
     pushToast(t('audit.exported'), 'success');
@@ -1140,7 +1185,55 @@ export const AuditLogsView: React.FC = () => {
         </div>
       </header>
 
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+      {logs.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <section className="lg:col-span-7 bento-card p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)] flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                <span>{t('audit.title')}</span>
+              </h2>
+              <span className="font-mono text-[11px] font-semibold text-[var(--text-ink-2)] tabular-nums">
+                {logs.length}
+              </span>
+            </div>
+            <AdminTimelineChart
+              buckets={auditCharts.timelineBuckets}
+              color="var(--brand-action)"
+              height={128}
+              ariaLabel={t('audit.title')}
+              emptyLabel={t('audit.emptyTitle')}
+            />
+          </section>
+
+          <section className="lg:col-span-5 bento-card p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)] flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                <span>{t('audit.col.category')}</span>
+              </h2>
+              {catFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setCatFilter('all')}
+                  className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
+                >
+                  {t('files.filter.reset')}
+                </button>
+              )}
+            </div>
+            <AdminHorizontalBarChart
+              maxItems={5}
+              activeId={catFilter === 'all' ? null : catFilter}
+              onSelect={(cat) => setCatFilter(catFilter === cat ? 'all' : cat)}
+              items={auditCharts.categoryBars}
+              emptyLabel={t('audit.emptyTitle')}
+            />
+          </section>
+        </div>
+      )}
+
+      <div className="bento-card overflow-hidden">
         {loading ? (
           <div className="p-4">
             <LoadingSkeleton variant="table" count={6} label={t('audit.loading')} />

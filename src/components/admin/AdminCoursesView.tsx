@@ -29,6 +29,7 @@ import {
 import { formatCourseTerm } from '../../shared/courseOverview';
 import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
 import { Select } from '../ui/controls';
+import { AdminHorizontalBarChart, AdminSegmentedBar } from './AdminCharts';
 
 const FLAG_KEYS: Readonly<Record<AdminCourseFlag, TranslationKey>> = {
   noStudents: 'adminCourses.flag.noStudents',
@@ -365,6 +366,90 @@ export const AdminCoursesView: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {/* Visual Course Health & Enrollment Summary Strip */}
+      {rows && rows.length > 0 && (() => {
+        const activeRows = rows.filter((c) => !c.archivedAt);
+        const archivedCount = rows.length - activeRows.length;
+        const linkedActive = activeRows.filter((c) => c.termId !== null).length;
+        const unlinkedActive = activeRows.length - linkedActive;
+        const attentionCount = activeRows.filter((c) => courseFlags(c).length > 0).length;
+        const totalStudents = activeRows.reduce((s, c) => s + c.studentCount, 0);
+        const totalToGrade = activeRows.reduce((s, c) => s + c.toGradeCount, 0);
+        const topEnrolled = [...activeRows]
+          .sort((a, b) => b.studentCount - a.studentCount)
+          .slice(0, 4);
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section className="lg:col-span-7 bento-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] px-3 py-2.5">
+                  <p className="text-[10.5px] font-medium text-[var(--text-ink-3)] uppercase tracking-wider">{t('adminCourses.filter.active')}</p>
+                  <p className="mt-1 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums">{activeRows.length}</p>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] px-3 py-2.5">
+                  <p className="text-[10.5px] font-medium text-[var(--text-ink-3)] uppercase tracking-wider">{t('adminCourses.col.students')}</p>
+                  <p className="mt-1 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums">{totalStudents}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFilter(filter === 'attention' ? 'active' : 'attention')}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    filter === 'attention'
+                      ? 'border-[var(--semantic-warning)] bg-[var(--semantic-warning-tint)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 hover:border-[var(--semantic-warning)]/50'
+                  }`}
+                >
+                  <p className="text-[10.5px] font-medium text-[var(--text-ink-3)] uppercase tracking-wider">{t('adminCourses.col.toGrade')}</p>
+                  <p className="mt-1 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+                    {totalToGrade}
+                    {attentionCount > 0 && (
+                      <span className="ml-1.5 text-[11px] font-semibold text-[var(--semantic-warning)]">· {attentionCount}!</span>
+                    )}
+                  </p>
+                </button>
+              </div>
+              <AdminSegmentedBar
+                height={9}
+                onSelect={(id) => {
+                  if (id === 'archived') setFilter('archived');
+                  else if (id === 'unlinked') {
+                    setFilter('active');
+                    setTermFilter('unlinked');
+                  } else {
+                    setFilter('active');
+                    setTermFilter('all');
+                  }
+                }}
+                segments={[
+                  { id: 'linked', label: t('adminCourses.filter.active'), value: linkedActive, color: 'var(--semantic-success)' },
+                  { id: 'unlinked', label: t('adminCourses.filterTermUnlinked'), value: unlinkedActive, color: 'var(--semantic-warning)' },
+                  { id: 'archived', label: t('adminCourses.filter.archived'), value: archivedCount, color: 'var(--text-ink-3)' },
+                ]}
+              />
+            </section>
+
+            <section className="lg:col-span-5 bento-card p-4 sm:p-5 space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                {t('adminCourses.sort.students')}
+              </h2>
+              <AdminHorizontalBarChart
+                maxItems={4}
+                activeId={query || null}
+                onSelect={(code) => setQuery(query === code ? '' : code)}
+                items={topEnrolled.map((c) => ({
+                  id: c.code,
+                  label: c.code,
+                  sublabel: c.title,
+                  value: c.studentCount,
+                  color: 'var(--brand-action)',
+                  monoLabel: true,
+                }))}
+              />
+            </section>
+          </div>
+        );
+      })()}
 
       {aiProposals && (
         <section className="rounded-2xl border border-[var(--brand-action)]/30 bg-[var(--bg-surface)] p-4 space-y-3">

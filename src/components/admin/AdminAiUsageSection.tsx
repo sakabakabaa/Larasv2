@@ -566,65 +566,91 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
 
       {/* 4-Column KPI Strip with Lecturer vs Student Split */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
+        <div className="bento-card p-4 space-y-2">
           <p className="text-xs text-[var(--text-ink-3)]">{t('adminAiUsage.kpi.tokens')}</p>
           {loading && !data ? (
-            <div className="h-7 w-24 mt-1.5 rounded bg-[var(--bg-surface-2)]" />
+            <div className="h-7 w-24 rounded bg-[var(--bg-surface-2)]" />
           ) : (
             <p
-              className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1"
+              className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums"
               title={formatNumber(data?.totals.tokens ?? 0)}
             >
               {formatCompactTokens(data?.totals.tokens ?? 0)}
             </p>
           )}
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-1 font-mono tabular-nums">
-            {isId ? 'Dosen' : 'Lec'} {formatCompactTokens(data?.totals.lecturerTokens ?? 0)} ·{' '}
-            {isId ? 'Mhs' : 'Stu'} {formatCompactTokens(data?.totals.studentTokens ?? 0)}
-          </p>
+          {(() => {
+            const lec = data?.totals.lecturerTokens ?? 0;
+            const stu = data?.totals.studentTokens ?? 0;
+            const sum = Math.max(1, lec + stu);
+            const lecPct = Math.round((lec / sum) * 100);
+            return (
+              <div className="space-y-1">
+                <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-2)] overflow-hidden flex gap-[1px]">
+                  {lec > 0 && <div className="h-full bg-[var(--brand-action)]" style={{ width: `${lecPct}%` }} />}
+                  {stu > 0 && <div className="h-full bg-[var(--semantic-info)]" style={{ width: `${100 - lecPct}%` }} />}
+                </div>
+                <p className="text-[11px] text-[var(--text-ink-3)] font-mono tabular-nums">
+                  {isId ? 'Dosen' : 'Lec'} {formatCompactTokens(lec)} · {isId ? 'Mhs' : 'Stu'} {formatCompactTokens(stu)}
+                </p>
+              </div>
+            );
+          })()}
         </div>
 
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
+        <div className="bento-card p-4 space-y-2">
           <p className="text-xs text-[var(--text-ink-3)]">{t('adminAiUsage.kpi.requests')}</p>
           {loading && !data ? (
-            <div className="h-7 w-20 mt-1.5 rounded bg-[var(--bg-surface-2)]" />
+            <div className="h-7 w-20 rounded bg-[var(--bg-surface-2)]" />
           ) : (
-            <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
+            <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
               {formatNumber(data?.totals.requests ?? 0)}
             </p>
           )}
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-1 font-mono tabular-nums">
-            {isId ? 'Dosen' : 'Lec'} {formatNumber(data?.totals.lecturerRequests ?? 0)} ·{' '}
-            {isId ? 'Mhs' : 'Stu'} {formatNumber(data?.totals.studentRequests ?? 0)}
-          </p>
+          {(() => {
+            const lec = data?.totals.lecturerRequests ?? 0;
+            const stu = data?.totals.studentRequests ?? 0;
+            const sum = Math.max(1, lec + stu);
+            const lecPct = Math.round((lec / sum) * 100);
+            return (
+              <div className="space-y-1">
+                <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-2)] overflow-hidden flex gap-[1px]">
+                  {lec > 0 && <div className="h-full bg-[var(--brand-action)]" style={{ width: `${lecPct}%` }} />}
+                  {stu > 0 && <div className="h-full bg-[var(--semantic-info)]" style={{ width: `${100 - lecPct}%` }} />}
+                </div>
+                <p className="text-[11px] text-[var(--text-ink-3)] font-mono tabular-nums">
+                  {isId ? 'Dosen' : 'Lec'} {formatNumber(lec)} · {isId ? 'Mhs' : 'Stu'} {formatNumber(stu)}
+                </p>
+              </div>
+            );
+          })()}
         </div>
 
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
+        <div className="bento-card p-4 space-y-1.5">
           <p className="text-xs text-[var(--text-ink-3)]">
             {isId ? 'Pengguna Aktif (Dosen & Mhs)' : 'Active Users (Lec & Stu)'}
           </p>
           {loading && !data ? (
-            <div className="h-7 w-16 mt-1.5 rounded bg-[var(--bg-surface-2)]" />
+            <div className="h-7 w-16 rounded bg-[var(--bg-surface-2)]" />
           ) : (
-            <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
+            <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
               {formatNumber(data?.totals.activeLecturers ?? 0)}
-              <span className="text-sm font-normal text-[var(--text-ink-3)]">
+              <span className="text-xs font-normal text-[var(--text-ink-3)]">
                 {' '}
                 {isId ? 'dosen' : 'lec'} ·{' '}
               </span>
               {formatNumber(data?.totals.activeStudents ?? 0)}
-              <span className="text-sm font-normal text-[var(--text-ink-3)]">
+              <span className="text-xs font-normal text-[var(--text-ink-3)]">
                 {' '}
                 {isId ? 'mhs' : 'stu'}
               </span>
             </p>
           )}
           <p
-            className={`text-[11px] mt-1 ${
+            className={`text-[11px] ${
               (data?.totals.overLimitLecturers ?? 0) > 0
-                ? 'text-[var(--semantic-danger)]'
+                ? 'text-[var(--semantic-danger)] font-medium'
                 : (data?.totals.nearLimitLecturers ?? 0) > 0
-                  ? 'text-[var(--semantic-warning)]'
+                  ? 'text-[var(--semantic-warning)] font-medium'
                   : 'text-[var(--text-ink-3)]'
             }`}
           >
@@ -638,9 +664,9 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
           </p>
         </div>
 
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
+        <div className="bento-card p-4 space-y-1.5">
           <p className="text-xs text-[var(--text-ink-3)]">{t('adminAiUsage.kpi.providers')}</p>
-          <p className="text-sm font-semibold text-[var(--text-ink)] mt-1.5 flex items-center gap-1.5">
+          <p className="text-sm font-semibold text-[var(--text-ink)] pt-0.5 flex items-center gap-1.5">
             <CheckCircle2
               className={`w-4 h-4 shrink-0 ${
                 geminiActive
@@ -655,7 +681,7 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
                 : t('aiSettings.builtin.notConfigured')}
             </span>
           </p>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-1.5 font-mono tabular-nums">
+          <p className="text-[11px] text-[var(--text-ink-3)] font-mono tabular-nums">
             {t('adminAiUsage.kpi.providersCount', {
               count: formatNumber(data?.activeProviderCount ?? (geminiActive ? 1 : 0)),
             })}
@@ -666,7 +692,7 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
       {/* Two-Column Analytics Split: Daily Trend Chart + Feature Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Daily Trend Chart */}
-        <section className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col justify-between gap-4">
+        <section className="lg:col-span-7 bento-card p-5 flex flex-col justify-between gap-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--text-ink)]">

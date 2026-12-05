@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
+  BarChart3,
   Calendar,
   Check,
   ChevronLeft,
@@ -43,6 +45,12 @@ import {
 } from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
 import { DateTimeField, Select } from '../ui/controls';
+import {
+  AdminHorizontalBarChart,
+  AdminSegmentedBar,
+  AdminTimelineChart,
+  type TimelineBucket,
+} from './AdminCharts';
 
 interface AdminErrorsViewProps {
   initialErrorId?: string;
@@ -477,6 +485,42 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  const errorTimelineBuckets = useMemo<TimelineBucket[]>(() => {
+    if (errors.length === 0) return [];
+    const byHour = timePreset === '1h' || timePreset === '24h';
+    const map = new Map<string, { label: string; severe: number; warn: number; sortKey: number }>();
+
+    for (const ev of errors) {
+      const ts = Date.parse(ev.createdAt);
+      if (!Number.isFinite(ts)) continue;
+      const d = new Date(ts);
+      const key = byHour
+        ? `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`
+        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const label = byHour
+        ? `${String(d.getHours()).padStart(2, '0')}:00`
+        : `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const sortKey = byHour
+        ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()).getTime()
+        : new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const entry = map.get(key) ?? { label, severe: 0, warn: 0, sortKey };
+      const count = Math.max(1, ev.occurrences);
+      if (ev.status === 0 || ev.status >= 500) entry.severe += count;
+      else entry.warn += count;
+      map.set(key, entry);
+    }
+
+    return Array.from(map.entries())
+      .sort((a, b) => a[1].sortKey - b[1].sortKey)
+      .slice(-14)
+      .map(([id, item]) => ({
+        id,
+        label: item.label,
+        value: item.severe,
+        secondaryValue: item.warn,
+      }));
+  }, [errors, timePreset]);
+
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4 pb-12 space-y-6">
       {/* Header */}
@@ -485,8 +529,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             {t('adminErrors.eyebrow')}
           </p>
-          <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-ink)] tracking-tight mt-1">
-            {t('adminErrors.title')}
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2.5">
+            <AlertTriangle className="w-6 h-6 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+            <span>{t('adminErrors.title')}</span>
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-ink-2)] mt-1">
             {t('adminErrors.subtitle')}
@@ -497,7 +542,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           type="button"
           onClick={() => void loadErrors()}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
+          className="tactile-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           {t('common.reload')}
@@ -513,13 +558,19 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
             setTimePreset('24h');
             setPage(1);
           }}
-          className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+          className={`bento-card bento-interactive p-4 text-left ${
+            sourceFilter === 'all' && timePreset === '24h' && !debouncedRoute
+              ? 'border-[var(--brand-action)]/50 ring-1 ring-[var(--brand-action)]/20'
+              : ''
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.kpi.last24h')}</span>
-            <AlertTriangle className="w-4 h-4 text-[var(--semantic-danger)] shrink-0" aria-hidden="true" />
+            <span className="w-7 h-7 rounded-lg bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+          <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
             {formatNumber(summary.last24h)}
           </p>
           <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.last24hSub')}</p>
@@ -528,17 +579,23 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
         <button
           type="button"
           onClick={() => {
-            setSourceFilter('server');
+            setSourceFilter(sourceFilter === 'server' ? 'all' : 'server');
             setTimePreset('24h');
             setPage(1);
           }}
-          className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+          className={`bento-card bento-interactive p-4 text-left ${
+            sourceFilter === 'server'
+              ? 'border-[var(--semantic-info)]/60 ring-1 ring-[var(--semantic-info)]/20'
+              : ''
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.source.server')}</span>
-            <Server className="w-4 h-4 text-[var(--semantic-info)] shrink-0" aria-hidden="true" />
+            <span className="w-7 h-7 rounded-lg bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] flex items-center justify-center shrink-0">
+              <Server className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+          <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
             {formatNumber(summary.serverLast24h)}
           </p>
           <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.serverSub')}</p>
@@ -547,17 +604,23 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
         <button
           type="button"
           onClick={() => {
-            setSourceFilter('client');
+            setSourceFilter(sourceFilter === 'client' ? 'all' : 'client');
             setTimePreset('24h');
             setPage(1);
           }}
-          className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+          className={`bento-card bento-interactive p-4 text-left ${
+            sourceFilter === 'client'
+              ? 'border-[var(--semantic-accent)]/60 ring-1 ring-[var(--semantic-accent)]/20'
+              : ''
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.source.client')}</span>
-            <AlertCircle className="w-4 h-4 text-[var(--semantic-accent)] shrink-0" aria-hidden="true" />
+            <span className="w-7 h-7 rounded-lg bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)] flex items-center justify-center shrink-0">
+              <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+          <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
             {formatNumber(summary.clientLast24h)}
           </p>
           <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.clientSub')}</p>
@@ -572,55 +635,113 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
             setTimePreset('24h');
             setPage(1);
           }}
-          className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+          className={`bento-card bento-interactive p-4 text-left ${
+            debouncedRoute === 'ai:'
+              ? 'border-[var(--semantic-warning)]/60 ring-1 ring-[var(--semantic-warning)]/20'
+              : ''
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.kpi.aiFailures')}</span>
-            <Sparkles className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
+            <span className="w-7 h-7 rounded-lg bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] flex items-center justify-center shrink-0">
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+          <p className="mt-2.5 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
             {formatNumber(summary.aiFailuresLast24h)}
           </p>
           <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.aiFailuresSub')}</p>
         </button>
       </section>
 
-      {/* Top Routes (24h) */}
-      {summary.topRoutes.length > 0 && (
-        <section className="bento-card p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
-              {t('adminErrors.topRoutes.title')}
-            </h2>
-            <span className="text-[11px] text-[var(--text-ink-3)]">{t('adminErrors.topRoutes.hint')}</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {summary.topRoutes.map((item) => {
-              const active = debouncedRoute === item.route;
-              return (
-                <button
-                  key={item.route}
-                  type="button"
-                  onClick={() => {
-                    setRouteInput(item.route);
-                    setDebouncedRoute(item.route);
-                    setPage(1);
-                  }}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-colors ${
-                    active
-                      ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:border-[var(--brand-action)]/50'
-                  }`}
-                >
-                  <span className="font-mono truncate max-w-[210px]">{item.route}</span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-[var(--bg-surface)] font-mono text-[10px] font-semibold text-[var(--text-ink-2)]">
-                    {formatNumber(item.count)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+      {/* Visual Telemetry: Error Volume Timeline + Top Failing Routes Bar Graph */}
+      {(summary.last24h > 0 || errorTimelineBuckets.length > 0 || summary.topRoutes.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <section className="lg:col-span-7 bento-card p-5 flex flex-col justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)] flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                <span>{t('adminErrors.kpi.last24h')}</span>
+              </h2>
+              <div className="flex items-center gap-3 text-[10.5px] text-[var(--text-ink-3)]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-[var(--semantic-danger)]" aria-hidden="true" />
+                  5xx / NET
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
+                  4xx
+                </span>
+              </div>
+            </div>
+
+            <AdminTimelineChart
+              buckets={errorTimelineBuckets}
+              color="var(--semantic-danger)"
+              secondaryColor="var(--semantic-warning)"
+              height={132}
+              ariaLabel={t('adminErrors.kpi.last24h')}
+              formatValue={formatNumber}
+              emptyLabel={t('adminErrors.empty.title')}
+            />
+
+            <div className="pt-2 border-t border-[var(--border-subtle)]">
+              <AdminSegmentedBar
+                height={8}
+                activeId={sourceFilter === 'all' ? null : sourceFilter}
+                onSelect={(id) => {
+                  setSourceFilter(sourceFilter === id ? 'all' : (id as ErrorEventSource));
+                  setPage(1);
+                }}
+                formatValue={formatNumber}
+                segments={[
+                  {
+                    id: 'server',
+                    label: t('adminErrors.source.server'),
+                    value: summary.serverLast24h,
+                    color: 'var(--semantic-info)',
+                  },
+                  {
+                    id: 'client',
+                    label: t('adminErrors.source.client'),
+                    value: summary.clientLast24h,
+                    color: 'var(--semantic-accent)',
+                  },
+                ]}
+              />
+            </div>
+          </section>
+
+          <section className="lg:col-span-5 bento-card p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)] flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                <span>{t('adminErrors.topRoutes.title')}</span>
+              </h2>
+              <span className="text-[10.5px] text-[var(--text-ink-3)]">{t('adminErrors.topRoutes.hint')}</span>
+            </div>
+
+            <AdminHorizontalBarChart
+              maxItems={5}
+              activeId={debouncedRoute || null}
+              onSelect={(route) => {
+                const next = debouncedRoute === route ? '' : route;
+                setRouteInput(next);
+                setDebouncedRoute(next);
+                setPage(1);
+              }}
+              formatValue={formatNumber}
+              emptyLabel={t('adminErrors.empty.title')}
+              items={summary.topRoutes.map((item) => ({
+                id: item.route,
+                label: item.route,
+                value: item.count,
+                color: item.route.startsWith('ai:') ? 'var(--semantic-warning)' : 'var(--brand-action)',
+                monoLabel: true,
+              }))}
+            />
+          </section>
+        </div>
       )}
 
       {/* Filter Bar */}

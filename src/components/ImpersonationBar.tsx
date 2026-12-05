@@ -17,14 +17,15 @@ export const ImpersonationBar: React.FC = () => {
     impersonation,
     serverTimeOffsetMs,
     stopImpersonation,
+    upgradeImpersonation,
     refreshSession,
-    setUpgradeImpersonationDialogOpen,
   } = useLMS();
   const { reducedMotion } = useMotionPreference();
   const t = useT();
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now() + serverTimeOffsetMs);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const expiryHandledRef = useRef<string | null>(null);
@@ -202,10 +203,19 @@ export const ImpersonationBar: React.FC = () => {
           {!isFull && (
             <button
               type="button"
-              onClick={() => setUpgradeImpersonationDialogOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/18 hover:bg-white/28 text-white border border-white/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-black/40"
+              disabled={upgrading || stopping}
+              onClick={async () => {
+                if (upgrading) return;
+                setUpgrading(true);
+                try {
+                  await upgradeImpersonation({ ttlMinutes: 30 });
+                } finally {
+                  setUpgrading(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/18 hover:bg-white/28 text-white border border-white/30 transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-black/40"
             >
-              <span>{t('impersonation.bar.upgrade')}</span>
+              <span>{upgrading ? t('common.processing') : t('impersonation.bar.upgrade')}</span>
               <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </button>
           )}

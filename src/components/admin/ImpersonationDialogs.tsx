@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
-  AlertTriangle,
   Check,
   Copy,
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
   Mail,
   ShieldAlert,
@@ -284,106 +284,43 @@ export const GlobalStepUpDialog: React.FC = () => {
 };
 
 // ==========================================
-// 2. START IMPERSONATION DIALOG
+// 2. START IMPERSONATION DIALOG (1-CLICK)
 // ==========================================
 export const StartImpersonationDialog: React.FC<{
   targetUser: AuthUser | null;
   onClose: () => void;
 }> = ({ targetUser, onClose }) => {
-  const {
-    stepUpActiveUntil,
-    serverTimeOffsetMs,
-    startImpersonation,
-    ensureStepUp,
-  } = useLMS();
+  const { startImpersonation } = useLMS();
   const t = useT();
 
-  const [mode, setMode] = useState<'view' | 'full'>('view');
-  const [reason, setReason] = useState('');
-  const [ticketRef, setTicketRef] = useState('');
-  const [ttlMinutes, setTtlMinutes] = useState<number>(15);
-  const [confirmDeactivated, setConfirmDeactivated] = useState(false);
-  const [adminPassword, setAdminPassword] = useState('');
-  const [showPw, setShowPw] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [startingMode, setStartingMode] = useState<'view' | 'full' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (targetUser) {
-      setMode('view');
-      setReason('');
-      setTicketRef('');
-      setTtlMinutes(15);
-      setConfirmDeactivated(false);
-      setAdminPassword('');
-      setShowPw(false);
+      setStartingMode(null);
       setError(null);
-      setBusy(false);
     }
   }, [targetUser]);
 
-  const stepUpCached = isStepUpValid(stepUpActiveUntil, Date.now() + serverTimeOffsetMs);
+  const busy = startingMode !== null;
 
-  const handleModeChange = (nextMode: 'view' | 'full') => {
-    setMode(nextMode);
-    setTtlMinutes(15);
-    setError(null);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!targetUser) return;
-
-    const cleanReason = reason.trim();
-    if (cleanReason.length < 5) {
-      setError(t('impersonation.dialog.reasonMinError'));
-      return;
-    }
-    if (targetUser.status === 'deactivated' && !confirmDeactivated) {
-      setError(t('impersonation.dialog.start.confirmDeactivatedError'));
-      return;
-    }
-
-    setBusy(true);
+  const handleOneClickStart = async (selectedMode: 'view' | 'full') => {
+    if (!targetUser || busy) return;
+    setStartingMode(selectedMode);
     setError(null);
     try {
       await startImpersonation({
         userId: targetUser.id,
-        mode,
-        reason: cleanReason,
-        ticketRef: ticketRef.trim() || undefined,
-        ttlMinutes,
-        confirmDeactivated: confirmDeactivated || undefined,
-        ...(mode === 'full' && !stepUpCached && adminPassword ? { adminPassword } : {}),
+        mode: selectedMode,
+        ttlMinutes: selectedMode === 'full' ? 30 : 60,
+        confirmDeactivated: targetUser.status === 'deactivated' || undefined,
       });
       onClose();
     } catch (err) {
-      const apiErr = toApiError(err);
-      if (apiErr.code === 'STEP_UP_REQUIRED') {
-        const verified = await ensureStepUp(t('impersonation.dialog.start.stepUpPrompt'));
-        if (verified) {
-          try {
-            await startImpersonation({
-              userId: targetUser.id,
-              mode,
-              reason: cleanReason,
-              ticketRef: ticketRef.trim() || undefined,
-              ttlMinutes,
-              confirmDeactivated: confirmDeactivated || undefined,
-            });
-            onClose();
-            return;
-          } catch (retryErr) {
-            setError(mapImpersonationErrorMessage(toApiError(retryErr)));
-          }
-        } else {
-          setError(t('impersonation.dialog.stepUpCancelled'));
-        }
-      } else {
-        setError(mapImpersonationErrorMessage(apiErr));
-      }
+      setError(mapImpersonationErrorMessage(toApiError(err)));
     } finally {
-      setBusy(false);
+      setStartingMode(null);
     }
   };
 
@@ -396,7 +333,7 @@ export const StartImpersonationDialog: React.FC<{
       disableClose={busy}
     >
       {targetUser && (
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+        <div className="p-5 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="start-impersonation-title" className="text-base font-bold text-[var(--text-ink)]">
@@ -418,24 +355,6 @@ export const StartImpersonationDialog: React.FC<{
             </button>
           </div>
 
-          {targetUser.status === 'deactivated' && (
-            <div className="p-3 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-2">
-              <div className="flex items-start gap-2 text-xs font-semibold text-[var(--semantic-warning)]">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{t('impersonation.dialog.start.deactivatedBanner')}</span>
-              </div>
-              <label className="flex items-start gap-2 text-xs text-[var(--text-ink-2)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={confirmDeactivated}
-                  onChange={(e) => setConfirmDeactivated(e.target.checked)}
-                  className="mt-0.5 rounded border-[var(--border-strong)]"
-                />
-                <span>{t('impersonation.dialog.start.deactivatedAck')}</span>
-              </label>
-            </div>
-          )}
-
           {error && (
             <ErrorShake triggerKey={error}>
               <div
@@ -455,178 +374,46 @@ export const StartImpersonationDialog: React.FC<{
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => handleModeChange('view')}
-                className={`p-3 rounded-xl border text-left transition-colors ${
-                  mode === 'view'
-                    ? 'border-[var(--semantic-warning)] bg-[var(--semantic-warning-tint)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 hover:bg-[var(--bg-surface-2)]'
-                }`}
+                disabled={busy}
+                onClick={() => void handleOneClickStart('view')}
+                className="tactile-press p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 hover:border-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] text-left transition-colors disabled:opacity-60"
               >
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-ink)]">
-                  <Eye className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
-                  <span>{t('impersonation.mode.view')}</span>
+                <div className="flex items-center justify-between gap-1.5 text-xs font-bold text-[var(--text-ink)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Eye className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
+                    <span>{t('impersonation.mode.view')}</span>
+                  </span>
+                  {startingMode === 'view' && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--semantic-warning)]" aria-hidden="true" />
+                  )}
                 </div>
-                <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
+                <p className="text-[11px] text-[var(--text-ink-2)] mt-1.5 leading-snug">
                   {t('impersonation.dialog.start.viewDesc')}
                 </p>
               </button>
 
               <button
                 type="button"
-                onClick={() => handleModeChange('full')}
-                className={`p-3 rounded-xl border text-left transition-colors ${
-                  mode === 'full'
-                    ? 'border-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 hover:bg-[var(--bg-surface-2)]'
-                }`}
+                disabled={busy}
+                onClick={() => void handleOneClickStart('full')}
+                className="tactile-press p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 hover:border-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] text-left transition-colors disabled:opacity-60"
               >
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-ink)]">
-                  <ShieldAlert className="w-3.5 h-3.5 text-[var(--semantic-danger)]" aria-hidden="true" />
-                  <span>{t('impersonation.mode.full')}</span>
+                <div className="flex items-center justify-between gap-1.5 text-xs font-bold text-[var(--text-ink)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ShieldAlert className="w-3.5 h-3.5 text-[var(--semantic-danger)]" aria-hidden="true" />
+                    <span>{t('impersonation.mode.full')}</span>
+                  </span>
+                  {startingMode === 'full' && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--semantic-danger)]" aria-hidden="true" />
+                  )}
                 </div>
-                <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
+                <p className="text-[11px] text-[var(--text-ink-2)] mt-1.5 leading-snug">
                   {t('impersonation.dialog.start.fullDesc')}
                 </p>
               </button>
             </div>
           </div>
-
-          <div>
-            <label
-              htmlFor="imp-start-reason"
-              className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
-            >
-              {t('impersonation.dialog.start.reasonLabel')} <span className="text-[var(--semantic-danger)]">*</span>
-            </label>
-            <textarea
-              id="imp-start-reason"
-              rows={2}
-              required
-              minLength={5}
-              maxLength={500}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={t('impersonation.dialog.start.reasonPlaceholder')}
-              className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-            />
-            <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-              {t('impersonation.dialog.start.reasonHint')}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="imp-start-ticket"
-                className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
-              >
-                {t('impersonation.dialog.ticketRefOptional')}
-              </label>
-              <input
-                id="imp-start-ticket"
-                type="text"
-                value={ticketRef}
-                onChange={(e) => setTicketRef(e.target.value)}
-                placeholder={t('impersonation.dialog.ticketRefPlaceholder')}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="imp-start-ttl"
-                className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
-              >
-                {t('impersonation.dialog.start.durationLabel')}
-              </label>
-              <Select
-                id="imp-start-ttl"
-                value={ttlMinutes}
-                onChange={(e) => setTtlMinutes(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-              >
-                {mode === 'full' ? (
-                  <>
-                    <option value={10}>{t('impersonation.dialog.duration.plain', { count: 10 })}</option>
-                    <option value={15}>{t('impersonation.dialog.duration.default', { count: 15 })}</option>
-                    <option value={30}>{t('impersonation.dialog.duration.max', { count: 30 })}</option>
-                  </>
-                ) : (
-                  <>
-                    <option value={15}>{t('impersonation.dialog.duration.plain', { count: 15 })}</option>
-                    <option value={30}>{t('impersonation.dialog.duration.default', { count: 30 })}</option>
-                    <option value={60}>{t('impersonation.dialog.duration.max', { count: 60 })}</option>
-                  </>
-                )}
-              </Select>
-            </div>
-          </div>
-
-          {mode === 'full' && (
-            <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2">
-              {stepUpCached ? (
-                <div className="flex items-center gap-2 text-xs font-medium text-[var(--semantic-success)]">
-                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{t('impersonation.dialog.start.stepUpActive')}</span>
-                </div>
-              ) : (
-                <div>
-                  <label
-                    htmlFor="imp-start-pw"
-                    className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
-                  >
-                    {t('impersonation.dialog.start.passwordRequiredForFull')}
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="imp-start-pw"
-                      type={showPw ? 'text' : 'password'}
-                      value={adminPassword}
-                      onChange={(e) => setAdminPassword(e.target.value)}
-                      placeholder={t('impersonation.dialog.adminPasswordPlaceholder')}
-                      autoComplete="current-password"
-                      className="w-full pl-3 pr-9 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPw((v) => !v)}
-                      aria-label={showPw ? t('auth.login.hidePassword') : t('auth.login.showPassword')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
-                    >
-                      {showPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
-                mode === 'full'
-                  ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
-                  : 'btn-brand'
-              }`}
-            >
-              {busy
-                ? t('impersonation.dialog.start.starting')
-                : mode === 'full'
-                ? t('impersonation.dialog.start.submitFull')
-                : t('impersonation.dialog.start.submitView')}
-            </button>
-          </div>
-        </form>
+        </div>
       )}
     </AccessibleDialog>
   );

@@ -716,7 +716,7 @@ export interface StepUpResponse {
 export interface StartImpersonationInput {
   userId: string;
   mode: 'view' | 'full';
-  reason: string;
+  reason?: string;
   ticketRef?: string | null;
   ttlMinutes?: number;
   confirmDeactivated?: boolean;
@@ -724,7 +724,7 @@ export interface StartImpersonationInput {
 }
 
 export interface UpgradeImpersonationInput {
-  reason: string;
+  reason?: string;
   ticketRef?: string | null;
   ttlMinutes?: number;
   adminPassword?: string;

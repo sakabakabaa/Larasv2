@@ -58,6 +58,7 @@ import { DateField, Select } from '../ui/controls';
 import { CalendarMonthView } from '../calendar/CalendarMonthView';
 import { CalendarAgendaView } from '../calendar/CalendarAgendaView';
 import { formatFullDateLabel, formatMonthYear } from '../calendar/calendarFormatting';
+import { AdminSegmentedBar } from './AdminCharts';
 
 const CATEGORY_LABEL_KEYS: Record<AcademicCalendarEventCategory, TranslationKey> = {
   national_holiday: 'academicCalendar.category.national_holiday',
@@ -779,6 +780,66 @@ export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps>
           </button>
         </div>
       </div>
+
+      {/* Active Term Progress & Event Composition Strip */}
+      {(academicTerms.length > 0 || academicCalendarEvents.length > 0) && (() => {
+        const currentTerm = academicTerms.find((tm) => tm.isCurrent) ?? findActiveTermForDate(todayIso, academicTerms);
+        const currentWeek = currentTerm ? getTeachingWeekForDate(todayIso, currentTerm) : null;
+        const progressPct = currentTerm && currentWeek !== null
+          ? Math.min(100, Math.max(0, Math.round((currentWeek / Math.max(1, currentTerm.teachingWeeks)) * 100)))
+          : 0;
+        const holidayCount = academicCalendarEvents.filter((e) => e.category === 'national_holiday' || e.category === 'collective_leave').length;
+        const examCount = academicCalendarEvents.filter((e) => e.category === 'exam_period').length;
+        const otherCount = Math.max(0, academicCalendarEvents.length - holidayCount - examCount);
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {currentTerm && (
+              <section className="lg:col-span-5 bento-card p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-ink)] truncate">{currentTerm.name}</span>
+                  <span className="font-mono text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
+                    {currentWeek !== null
+                      ? t('calendar.teachingWeek', { week: currentWeek, total: currentTerm.teachingWeeks })
+                      : `${currentTerm.startDate} — ${currentTerm.endDate}`}
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--brand-action)] transition-all duration-300"
+                    style={{ width: `${Math.max(progressPct, currentWeek ? 4 : 0)}%` }}
+                  />
+                </div>
+                <p className="text-[11px] font-mono text-[var(--text-ink-3)]">
+                  {currentTerm.startDate} — {currentTerm.endDate} · {progressPct}%
+                </p>
+              </section>
+            )}
+            <section className={`${currentTerm ? 'lg:col-span-7' : 'lg:col-span-12'} bento-card p-4 space-y-2.5`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                  {t('academicCalendar.tabs.events')}
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-[var(--text-ink-2)]">
+                  {academicCalendarEvents.length}
+                </span>
+              </div>
+              <AdminSegmentedBar
+                height={8}
+                onSelect={(id) => {
+                  if (id === 'holidays') setFilterCategory(filterCategory === 'national_holiday' ? 'all' : 'national_holiday');
+                  else if (id === 'exams') setFilterCategory(filterCategory === 'exam_period' ? 'all' : 'exam_period');
+                  else setFilterCategory('all');
+                }}
+                segments={[
+                  { id: 'holidays', label: t('academicCalendar.category.national_holiday'), value: holidayCount, color: 'var(--semantic-danger)' },
+                  { id: 'exams', label: t('academicCalendar.category.exam_period'), value: examCount, color: 'var(--semantic-warning)' },
+                  { id: 'other', label: t('academicCalendar.category.term_marker'), value: otherCount, color: 'var(--semantic-info)' },
+                ]}
+              />
+            </section>
+          </div>
+        );
+      })()}
 
       {/* Tabs */}
       <div className="flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-fit">

@@ -33,6 +33,7 @@ import { StartImpersonationDialog } from './ImpersonationDialogs';
 import { RosterManagerPanel } from './RosterManagerPanel';
 import { SlidingTabIndicator } from '../motion';
 import { FilterButton, FilterOptionList, FilterSection, Select } from '../ui/controls';
+import { AdminSegmentedBar } from './AdminCharts';
 
 const ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   mahasiswa: 'auth.role.student',
@@ -251,7 +252,74 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
       {tab === 'roster' ? (
         <RosterManagerPanel onChanged={() => void loadDirectory()} />
       ) : (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
+        <div className="space-y-4">
+          {users.length > 0 && (() => {
+            const activeCount = users.filter((u) => u.status !== 'deactivated' && u.activated).length;
+            const pendingCount = users.filter((u) => u.status !== 'deactivated' && !u.activated).length;
+            const deactivatedCount = users.filter((u) => u.status === 'deactivated').length;
+            const studentCount = users.filter((u) => u.role === 'mahasiswa').length;
+            const lecturerCount = users.filter((u) => u.role === 'dosen').length;
+            const adminCount = users.filter((u) => u.role === 'admin').length;
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <section className="bento-card p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                      {t('adminUsers.col.role')}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-[var(--text-ink-2)] tabular-nums">
+                      {formatNumber(total)}
+                    </span>
+                  </div>
+                  <AdminSegmentedBar
+                    height={8}
+                    activeId={filters.role || null}
+                    formatValue={formatNumber}
+                    onSelect={(id) =>
+                      dispatch({
+                        type: 'setRole',
+                        role: filters.role === id ? '' : (id as DirectoryRoleFilter),
+                      })
+                    }
+                    segments={[
+                      { id: 'mahasiswa', label: t('auth.role.student'), value: studentCount, color: 'var(--brand-action)' },
+                      { id: 'dosen', label: t('auth.role.lecturer'), value: lecturerCount, color: 'var(--semantic-info)' },
+                      { id: 'admin', label: t('adminUsers.role.adminShort'), value: adminCount, color: 'var(--semantic-accent)' },
+                    ]}
+                  />
+                </section>
+
+                <section className="bento-card p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                      {t('adminUsers.col.status')}
+                    </span>
+                    <span className="font-mono text-[11px] text-[var(--text-ink-3)] tabular-nums">
+                      {formatNumber(startIdx)}–{formatNumber(endIdx)}
+                    </span>
+                  </div>
+                  <AdminSegmentedBar
+                    height={8}
+                    activeId={filters.status || null}
+                    formatValue={formatNumber}
+                    onSelect={(id) =>
+                      dispatch({
+                        type: 'setStatus',
+                        status: filters.status === id ? '' : (id as DirectoryStatusFilter),
+                      })
+                    }
+                    segments={[
+                      { id: 'active', label: t('adminUsers.status.active'), value: activeCount, color: 'var(--semantic-success)' },
+                      { id: 'pending', label: t('adminUsers.status.pending'), value: pendingCount, color: 'var(--semantic-warning)' },
+                      { id: 'deactivated', label: t('adminUsers.status.deactivated'), value: deactivatedCount, color: 'var(--semantic-danger)' },
+                    ]}
+                  />
+                </section>
+              </div>
+            );
+          })()}
+
+        <div className="bento-card overflow-hidden">
           {/* Filter Bar */}
           <div className="p-4 border-b border-[var(--border-subtle)] space-y-3">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -639,6 +707,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
               </div>
             </>
           )}
+        </div>
         </div>
       )}
 

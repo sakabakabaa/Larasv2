@@ -288,23 +288,8 @@ export function createMockAdminApi(store: MockStore): AdminApi {
             message: 'Akun administrator lain tidak dapat disamar.',
           });
         }
-        if (target.status === 'deactivated' && !input.confirmDeactivated) {
-          throw new ApiError({
-            code: 'TARGET_DEACTIVATED',
-            status: 403,
-            message: 'Akun pengguna sedang dinonaktifkan. Konfirmasi untuk melanjutkan.',
-          });
-        }
-
-        const cleanReason = validateReason(input.reason);
+        const cleanReason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 500) : '';
         const mode: 'view' | 'full' = input.mode === 'full' ? 'full' : 'view';
-        if (mode === 'full') {
-          if (input.adminPassword !== undefined) {
-            verifyPasswordStepUp(store, input.adminPassword);
-          } else {
-            store.assertRecentStepUp();
-          }
-        }
 
         const defaultTtl = mode === 'full' ? 15 : 30;
         const maxTtl = mode === 'full' ? 30 : 60;
@@ -368,12 +353,7 @@ export function createMockAdminApi(store: MockStore): AdminApi {
           });
         }
 
-        const cleanReason = validateReason(input.reason);
-        if (input.adminPassword !== undefined) {
-          verifyPasswordStepUp(store, input.adminPassword);
-        } else {
-          store.assertRecentStepUp();
-        }
+        const cleanReason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 500) : '';
 
         const ttlMinutes = Math.min(30, Math.max(1, Math.round(input.ttlMinutes ?? 15)));
         const expiresAt = new Date(Date.now() + ttlMinutes * 60_000).toISOString();

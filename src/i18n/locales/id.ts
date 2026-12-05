@@ -3317,7 +3317,7 @@ export const id: Record<TranslationKey, string> = {
   'impersonation.dialog.start.deactivatedAck': 'Saya memahami akun ini dinonaktifkan dan tetap ingin memeriksanya.',
   'impersonation.dialog.start.modeLabel': 'Mode penyamaran',
   'impersonation.dialog.start.viewDesc': 'Aman untuk dukungan cepat. Semua perubahan/mutasi ditolak server.',
-  'impersonation.dialog.start.fullDesc': 'Dapat melakukan perubahan atas nama pengguna. Wajib verifikasi kata sandi.',
+  'impersonation.dialog.start.fullDesc': 'Dapat melakukan perubahan atas nama pengguna. Klik untuk langsung mulai.',
   'impersonation.dialog.start.reasonLabel': 'Alasan penyamaran',
   'impersonation.dialog.start.reasonPlaceholder': 'Contoh: Memeriksa kendala pengumpulan tugas sesuai laporan mahasiswa',
   'impersonation.dialog.start.reasonHint': 'Tercatat di Log Audit dan terlihat oleh pengguna pada bagian Akses admin.',

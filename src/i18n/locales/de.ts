@@ -3201,7 +3201,7 @@ export const de: Catalog = {
   "impersonation.dialog.start.deactivatedAck": "Mir ist bewusst, dass dieses Konto deaktiviert ist, und ich möchte es dennoch prüfen.",
   "impersonation.dialog.start.modeLabel": "Identitätswechsel-Modus",
   "impersonation.dialog.start.viewDesc": "Sicher für schnellen Support. Alle Änderungen und Schreibvorgänge werden vom Server abgelehnt.",
-  "impersonation.dialog.start.fullDesc": "Kann Änderungen im Namen der Person vornehmen. Erfordert Passwortbestätigung.",
+  "impersonation.dialog.start.fullDesc": "Kann Änderungen im Namen der Person vornehmen. Klicken zum sofortigen Start.",
   "impersonation.dialog.start.reasonLabel": "Grund für den Identitätswechsel",
   "impersonation.dialog.start.reasonPlaceholder": "Beispiel: Untersuchung eines von Studierenden gemeldeten Problems bei der Aufgabenabgabe",
   "impersonation.dialog.start.reasonHint": "Wird im Audit-Log protokolliert und ist für die Person unter Administratorzugriff sichtbar.",

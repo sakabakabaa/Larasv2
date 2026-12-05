@@ -51,13 +51,13 @@ export function clampImpersonationTtlMinutes(raw?: number): number {
   );
 }
 
-function normalizeAndValidateReason(reason: unknown): string {
+function normalizeOptionalReason(reason: unknown): string {
   const trimmed = typeof reason === 'string' ? reason.trim() : '';
-  if (trimmed.length < 5 || trimmed.length > 500) {
+  if (trimmed.length > 500) {
     throw new ImpersonationError(
       400,
       'INVALID_REASON',
-      'Alasan penyamaran wajib diisi (5–500 karakter).'
+      'Alasan penyamaran maksimal 500 karakter.'
     );
   }
   return trimmed;
@@ -129,7 +129,7 @@ export async function startImpersonation(params: {
   adminId: string;
   targetUserId: string;
   mode?: 'view' | 'full';
-  reason: string;
+  reason?: string;
   ticketRef?: string | null;
   ttlMinutes?: number;
   confirmDeactivated?: boolean;
@@ -145,7 +145,7 @@ export async function startImpersonation(params: {
 
   const now = params.now ?? new Date();
   const mode: 'view' | 'full' = params.mode === 'full' ? 'full' : 'view';
-  const cleanReason = normalizeAndValidateReason(params.reason);
+  const cleanReason = normalizeOptionalReason(params.reason);
   const cleanTicketRef = normalizeTicketRef(params.ticketRef);
   const ttlMinutes = clampImpersonationTtlMinutes(params.ttlMinutes);
   const expiresAt = new Date(now.getTime() + ttlMinutes * 60_000);
@@ -221,28 +221,7 @@ export async function startImpersonation(params: {
         'Tidak diizinkan menyamar sebagai akun administrator lain.'
       );
     }
-    if (target.status === 'deactivated' && !params.confirmDeactivated) {
-      throw new ImpersonationError(
-        403,
-        'TARGET_DEACTIVATED',
-        'Akun ini telah dinonaktifkan. Konfirmasi diperlukan untuk melihatnya.'
-      );
-    }
-
-    if (mode === 'full') {
-      const verifiedAt = sess.stepUpVerifiedAt;
-      if (
-        !verifiedAt ||
-        now.getTime() - verifiedAt.getTime() > STEP_UP_MAX_AGE_MS ||
-        now.getTime() - verifiedAt.getTime() < 0
-      ) {
-        throw new ImpersonationError(
-          403,
-          'STEP_UP_REQUIRED',
-          'Verifikasi ulang kata sandi diperlukan untuk masuk mode Kendali Penuh.'
-        );
-      }
-    }
+    // Direct 1-click impersonation: no reason, password step-up, or extra checkbox required.
 
     await tx
       .update(sessions)
@@ -289,7 +268,7 @@ export async function startImpersonation(params: {
 export async function upgradeToFull(params: {
   sessionId: string;
   adminId: string;
-  reason: string;
+  reason?: string;
   ticketRef?: string | null;
   ttlMinutes?: number;
   now?: Date;
@@ -303,7 +282,7 @@ export async function upgradeToFull(params: {
   }
 
   const now = params.now ?? new Date();
-  const cleanReason = normalizeAndValidateReason(params.reason);
+  const cleanReason = normalizeOptionalReason(params.reason);
   const ttlMinutes = clampImpersonationTtlMinutes(params.ttlMinutes);
   const expiresAt = new Date(now.getTime() + ttlMinutes * 60_000);
   const db = getDb();
@@ -340,18 +319,7 @@ export async function upgradeToFull(params: {
       );
     }
 
-    const verifiedAt = sess.stepUpVerifiedAt;
-    if (
-      !verifiedAt ||
-      now.getTime() - verifiedAt.getTime() > STEP_UP_MAX_AGE_MS ||
-      now.getTime() - verifiedAt.getTime() < 0
-    ) {
-      throw new ImpersonationError(
-        403,
-        'STEP_UP_REQUIRED',
-        'Verifikasi ulang kata sandi diperlukan untuk meningkatkan ke Kendali Penuh.'
-      );
-    }
+    // Direct 1-click upgrade to Full Control: no password step-up required.
 
     const [admin] = await tx
       .select()

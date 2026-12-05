@@ -93,7 +93,7 @@ test('impersonation pure helpers format countdowns, milestones, heights, and URL
   assert.equal(validateRevertTokenFormatClient('too-short'), false);
   assert.equal(validateRevertTokenFormatClient('bad$chars!' + 'a'.repeat(30)), false);
 
-  assert.equal(formatRoleLabelIndonesian('admin'), 'Administrator');
+  assert.equal(formatRoleLabelIndonesian('admin'), 'Admin');
   assert.equal(formatRoleLabelIndonesian('dosen'), 'Dosen');
   assert.equal(formatRoleLabelIndonesian('mahasiswa'), 'Mahasiswa');
   assert.equal(formatRevertChangeKindLabel('email'), 'Perubahan email login');
@@ -188,27 +188,15 @@ test('mock API executes full impersonation lifecycle: view read-only, step-up up
   assert.equal(startWhileView.ok, false);
   if (!startWhileView.ok) assert.equal(startWhileView.error.code, 'IMPERSONATION_READ_ONLY');
 
-  // Upgrade without step-up fails with STEP_UP_REQUIRED
-  const upgFailRes = await mockApi.admin.upgradeImpersonation(
-    { reason: 'Perlu memperbaiki pengaturan bahasa', ttlMinutes: 15 },
-    'req-upg-1'
-  );
-  assert.equal(upgFailRes.ok, false);
-  if (!upgFailRes.ok) assert.equal(upgFailRes.error.code, 'STEP_UP_REQUIRED');
-
-  // Wrong step-up password fails 401
+  // Step-up endpoint still validates password for sensitive account actions
   const badStep = await mockApi.admin.stepUp('wrong-pw', 'req-step-bad');
   assert.equal(badStep.ok, false);
   if (!badStep.ok) assert.equal(badStep.error.code, 'INVALID_PASSWORD');
 
-  // Valid step-up succeeds
-  const okStep = await mockApi.admin.stepUp(MOCK_ADMIN_PASSWORD, 'req-step-ok');
-  assert.equal(okStep.ok, true);
-
-  // Upgrade now succeeds
+  // 1-click upgrade to Full Control succeeds directly without reason or password
   await swrCache.getOrFetch('view:cached', async () => 'stale-view');
   const upgOkRes = await mockApi.admin.upgradeImpersonation(
-    { reason: 'Perlu memperbaiki pengaturan bahasa', ttlMinutes: 15 },
+    { ttlMinutes: 15 },
     'req-upg-2'
   );
   assert.equal(upgOkRes.ok, true);
@@ -369,18 +357,12 @@ test('mock store handles step-up rate limiting, expired impersonation auto-exit,
   assert.equal(deactRes.ok, true);
   if (deactRes.ok) assert.equal(deactRes.data.user.status, 'deactivated');
 
-  const blockedDeactImp = await mockApi.admin.startImpersonation(
-    { userId: stu2Id, mode: 'view', reason: 'Cek status akun nonaktif' },
+  // 1-click impersonation works directly on deactivated accounts without extra confirmation or reason
+  const directDeactImp = await mockApi.admin.startImpersonation(
+    { userId: stu2Id, mode: 'view' },
     'req-imp-deact-1'
   );
-  assert.equal(blockedDeactImp.ok, false);
-  if (!blockedDeactImp.ok) assert.equal(blockedDeactImp.error.code, 'TARGET_DEACTIVATED');
-
-  const confirmedDeactImp = await mockApi.admin.startImpersonation(
-    { userId: stu2Id, mode: 'view', reason: 'Cek status akun nonaktif', confirmDeactivated: true },
-    'req-imp-deact-2'
-  );
-  assert.equal(confirmedDeactImp.ok, true);
+  assert.equal(directDeactImp.ok, true);
   await mockApi.admin.stopImpersonation(undefined, 'req-stop-deact');
 
   const reactRes = await mockApi.admin.reactivateUser(stu2Id, 'Aktif kembali semester baru', 'req-react');

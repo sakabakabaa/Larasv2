@@ -60,6 +60,7 @@ import {
 } from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
 import { Select } from '../ui/controls';
+import { AdminMiniRing, AdminSegmentedBar } from './AdminCharts';
 
 interface AdminSupportBoardViewProps {
   initialTicketRef?: string;
@@ -549,6 +550,66 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Visual Support Telemetry Strip: Pipeline Distribution + SLA Health Gauge */}
+      {(summary || tickets.length > 0) && (() => {
+        const openCount = summary?.openTickets ?? (grouped.baru.length + grouped.ditangani.length + grouped.menunggu_pengguna.length);
+        const breached = summary?.breachedSlaCount ?? 0;
+        const warning = summary?.warningSlaCount ?? 0;
+        const onTrack = Math.max(0, openCount - breached - warning);
+        const slaHealthPct = openCount > 0 ? Math.round(((openCount - breached) / openCount) * 100) : 100;
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section className="lg:col-span-8 bento-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
+                  {t('adminSupport.drawer.pipelineLabel')}
+                </h2>
+                <span className="font-mono text-[11px] font-semibold text-[var(--text-ink-2)] tabular-nums">
+                  {formatNumber(tickets.length)}
+                </span>
+              </div>
+              <AdminSegmentedBar
+                height={10}
+                formatValue={formatNumber}
+                onSelect={(id) => setMobileColumn(id as PipelineStatus)}
+                segments={[
+                  { id: 'baru', label: t(PIPELINE_LABEL_KEYS.baru), value: grouped.baru.length, color: 'var(--brand-action)' },
+                  { id: 'ditangani', label: t(PIPELINE_LABEL_KEYS.ditangani), value: grouped.ditangani.length, color: 'var(--semantic-info)' },
+                  { id: 'menunggu_pengguna', label: t(PIPELINE_LABEL_KEYS.menunggu_pengguna), value: grouped.menunggu_pengguna.length, color: 'var(--semantic-warning)' },
+                  { id: 'selesai', label: t(PIPELINE_LABEL_KEYS.selesai), value: grouped.selesai.length, color: 'var(--semantic-success)' },
+                ]}
+              />
+            </section>
+
+            <section className="lg:col-span-4 bento-card p-4 sm:p-5 flex items-center justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)]">SLA</p>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1 text-[var(--semantic-success)] font-medium">
+                    <span className="w-2 h-2 rounded-full bg-[var(--semantic-success)]" aria-hidden="true" />
+                    <strong className="font-mono">{formatNumber(onTrack)}</strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[var(--semantic-warning)] font-medium">
+                    <span className="w-2 h-2 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
+                    {t('adminSupport.summary.warning')} <strong className="font-mono">{formatNumber(warning)}</strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[var(--semantic-danger)] font-medium">
+                    <span className="w-2 h-2 rounded-full bg-[var(--semantic-danger)]" aria-hidden="true" />
+                    {t('adminSupport.summary.breached')} <strong className="font-mono">{formatNumber(breached)}</strong>
+                  </span>
+                </div>
+              </div>
+              <AdminMiniRing
+                pct={slaHealthPct}
+                size={52}
+                strokeWidth={5}
+                color={breached > 0 ? 'var(--semantic-danger)' : warning > 0 ? 'var(--semantic-warning)' : 'var(--semantic-success)'}
+              />
+            </section>
+          </div>
+        );
+      })()}
 
       {/* Filters Bar */}
       <section
