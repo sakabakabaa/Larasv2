@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useMotionPreference } from '../context/MotionContext';
 
@@ -567,6 +568,17 @@ export const HorizonGlobeBackground: React.FC = () => {
   const countryRef = useRef<HTMLSpanElement | null>(null);
   const capitalRef = useRef<HTMLSpanElement | null>(null);
 
+  const [isPaused, setIsPaused] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+  const isPausedRef = useRef(isPaused);
+  const zoomTargetRef = useRef(zoomScale);
+  isPausedRef.current = isPaused;
+  zoomTargetRef.current = zoomScale;
+
+  const controlActionsRef = useRef<{
+    reset: () => void;
+  }>({ reset: () => {} });
+
   const isDarkRef = useRef(isDark);
   const reducedMotionRef = useRef(reducedMotion);
   isDarkRef.current = isDark;
@@ -593,14 +605,37 @@ export const HorizonGlobeBackground: React.FC = () => {
       centerX: (container.clientWidth || 1280) / 2,
       centerY: 1200,
       topOfGlobe: (container.clientHeight || 720) * CONFIG.topCrownRatio,
+      baseRadius: 600,
       radius: 600,
+      zoom: 1,
       focusLatDeg: CONFIG.initialLatDeg,
       focusLonDeg: CONFIG.initialLonDeg,
       orbitAngleDeg: findNearestOrbitDeg(CONFIG.initialLatDeg, CONFIG.initialLonDeg),
+      isDragging: false,
+      dragPointerId: -1,
+      dragStartX: 0,
+      dragStartY: 0,
+      dragMoved: false,
+      lastPointerX: 0,
+      lastPointerY: 0,
+      velLonDegPerSec: 0,
+      velLatDegPerSec: 0,
+      manualIdleSec: 0,
+      isManualMode: false,
+      flyToLatDeg: null as number | null,
+      flyToLonDeg: null as number | null,
+      lastVisiblePins: [] as Array<{ nation: NationPoint; sx: number; sy: number }>,
       blinkTime: 0,
       pulsePhase: 0,
       activeNation: null as NationPoint | null,
       lastFrameTime: performance.now(),
+    };
+
+    const updateGeometryForZoom = () => {
+      state.radius = state.baseRadius * state.zoom;
+      state.topOfGlobe = state.height * (CONFIG.topCrownRatio - (state.zoom - 1) * 0.14);
+      state.centerX = state.width / 2;
+      state.centerY = state.topOfGlobe + state.radius;
     };
 
     const resize = () => {
@@ -609,13 +644,11 @@ export const HorizonGlobeBackground: React.FC = () => {
       state.width = w;
       state.height = h;
       state.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      state.radius = Math.max(
+      state.baseRadius = Math.max(
         CONFIG.minRadiusPx,
         Math.min(w * 0.34, h * 0.48, CONFIG.maxRadiusPx)
       );
-      state.topOfGlobe = h * CONFIG.topCrownRatio;
-      state.centerX = w / 2;
-      state.centerY = state.topOfGlobe + state.radius;
+      updateGeometryForZoom();
 
       canvas.width = Math.round(w * state.dpr);
       canvas.height = Math.round(h * state.dpr);
@@ -703,14 +736,56 @@ export const HorizonGlobeBackground: React.FC = () => {
       const dark = isDarkRef.current;
       const palette = getPalette(dark);
 
+      const targetZoom = zoomTargetRef.current;
+      if (Math.abs(state.zoom - targetZoom) > 0.001) {
+        state.zoom += (targetZoom - state.zoom) * Math.min(1, dt * 8);
+        updateGeometryForZoom();
+      }
+
       if (!reduced) {
+        state.pulsePhase = (state.pulsePhase + dt * CONFIG.pulseSpeed) % (Math.PI * 2);
+        state.blinkTime += dt;
+      }
+
+      if (state.flyToLatDeg !== null && state.flyToLonDeg !== null) {
+        const ease = Math.min(1, dt * 6);
+        const dLon = ((state.flyToLonDeg - state.focusLonDeg + 540) % 360) - 180;
+        const dLat = state.flyToLatDeg - state.focusLatDeg;
+        if (Math.abs(dLon) < 0.15 && Math.abs(dLat) < 0.15) {
+          state.focusLonDeg = state.flyToLonDeg;
+          state.focusLatDeg = state.flyToLatDeg;
+          state.flyToLatDeg = null;
+          state.flyToLonDeg = null;
+        } else {
+          state.focusLonDeg = ((state.focusLonDeg + dLon * ease + 540) % 360) - 180;
+          state.focusLatDeg = Math.max(-62, Math.min(65, state.focusLatDeg + dLat * ease));
+        }
+      } else if (state.isDragging) {
+        state.manualIdleSec = 0;
+      } else if (state.isManualMode) {
+        if (Math.abs(state.velLonDegPerSec) > 0.05 || Math.abs(state.velLatDegPerSec) > 0.05) {
+          state.focusLonDeg = ((state.focusLonDeg + state.velLonDegPerSec * dt + 540) % 360) - 180;
+          state.focusLatDeg = Math.max(-62, Math.min(65, state.focusLatDeg + state.velLatDegPerSec * dt));
+          const damping = Math.exp(-4.5 * dt);
+          state.velLonDegPerSec *= damping;
+          state.velLatDegPerSec *= damping;
+        } else {
+          state.velLonDegPerSec = 0;
+          state.velLatDegPerSec = 0;
+          if (!isPausedRef.current && !reduced) {
+            state.manualIdleSec += dt;
+            if (state.manualIdleSec >= 4.5) {
+              state.orbitAngleDeg = findNearestOrbitDeg(state.focusLatDeg, state.focusLonDeg);
+              state.isManualMode = false;
+            }
+          }
+        }
+      } else if (!reduced && !isPausedRef.current) {
         state.orbitAngleDeg =
           (state.orbitAngleDeg + CONFIG.angularSpeedDegPerSec * dt) % ORBIT_TRACK.totalDeg;
         const target = sampleOrbitAtDeg(state.orbitAngleDeg);
         state.focusLatDeg = target.lat;
         state.focusLonDeg = target.lon;
-        state.pulsePhase = (state.pulsePhase + dt * CONFIG.pulseSpeed) % (Math.PI * 2);
-        state.blinkTime += dt;
       }
 
       const rotY = -state.focusLonDeg * DEG2RAD;
@@ -881,6 +956,7 @@ export const HorizonGlobeBackground: React.FC = () => {
         }
       }
 
+      state.lastVisiblePins = visibleNations;
       void updatePill(selectedProj ? selectedProj.nation : null);
 
       // Inactive visible capital dots
@@ -946,10 +1022,120 @@ export const HorizonGlobeBackground: React.FC = () => {
       }
     };
 
+    controlActionsRef.current.reset = () => {
+      state.isManualMode = false;
+      state.velLonDegPerSec = 0;
+      state.velLatDegPerSec = 0;
+      state.flyToLatDeg = CONFIG.initialLatDeg;
+      state.flyToLonDeg = CONFIG.initialLonDeg;
+      state.orbitAngleDeg = findNearestOrbitDeg(CONFIG.initialLatDeg, CONFIG.initialLonDeg);
+      setZoomScale(1);
+      setIsPaused(false);
+    };
+
+    const isInteractiveTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      return Boolean(
+        target.closest(
+          'button, a, input, textarea, select, label, [role="button"], [role="dialog"], [role="menu"], .bento-card, nav, header, [data-globe-controls]'
+        )
+      );
+    };
+
+    const toLocalPoint = (clientX: number, clientY: number) => {
+      const rect = container.getBoundingClientRect();
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    };
+
+    const isInsideGlobe = (x: number, y: number) => {
+      if (y < state.topOfGlobe - 10) return false;
+      return Math.hypot(x - state.centerX, y - state.centerY) <= state.radius * 1.04;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || isInteractiveTarget(e.target)) return;
+      const pt = toLocalPoint(e.clientX, e.clientY);
+      if (!isInsideGlobe(pt.x, pt.y)) return;
+
+      state.isDragging = true;
+      state.isManualMode = true;
+      state.flyToLatDeg = null;
+      state.flyToLonDeg = null;
+      state.dragPointerId = e.pointerId;
+      state.dragStartX = pt.x;
+      state.dragStartY = pt.y;
+      state.lastPointerX = pt.x;
+      state.lastPointerY = pt.y;
+      state.dragMoved = false;
+      state.velLonDegPerSec = 0;
+      state.velLatDegPerSec = 0;
+      document.body.style.cursor = 'grabbing';
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const pt = toLocalPoint(e.clientX, e.clientY);
+      if (!state.isDragging) {
+        if (!isInteractiveTarget(e.target) && isInsideGlobe(pt.x, pt.y)) {
+          document.body.style.cursor = 'grab';
+        } else if (document.body.style.cursor === 'grab') {
+          document.body.style.cursor = '';
+        }
+        return;
+      }
+      if (e.pointerId !== state.dragPointerId) return;
+
+      const dx = pt.x - state.lastPointerX;
+      const dy = pt.y - state.lastPointerY;
+      state.lastPointerX = pt.x;
+      state.lastPointerY = pt.y;
+      if (Math.hypot(pt.x - state.dragStartX, pt.y - state.dragStartY) > 4) {
+        state.dragMoved = true;
+      }
+
+      const degPerPx = 110 / Math.max(180, state.radius);
+      const dLon = -dx * degPerPx;
+      const dLat = dy * degPerPx * 0.8;
+      state.focusLonDeg = ((state.focusLonDeg + dLon + 540) % 360) - 180;
+      state.focusLatDeg = Math.max(-62, Math.min(65, state.focusLatDeg + dLat));
+      state.velLonDegPerSec = dLon * 45;
+      state.velLatDegPerSec = dLat * 45;
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!state.isDragging || e.pointerId !== state.dragPointerId) return;
+      const pt = toLocalPoint(e.clientX, e.clientY);
+      state.isDragging = false;
+      state.dragPointerId = -1;
+      document.body.style.cursor = '';
+
+      if (!state.dragMoved) {
+        let hit: NationPoint | null = null;
+        let hitDist = 22;
+        for (const pin of state.lastVisiblePins) {
+          const d = Math.hypot(pin.sx - pt.x, pin.sy - pt.y);
+          if (d < hitDist) {
+            hitDist = d;
+            hit = pin.nation;
+          }
+        }
+        if (hit) {
+          state.flyToLatDeg = hit.lat;
+          state.flyToLonDeg = hit.lon;
+          state.velLonDegPerSec = 0;
+          state.velLatDegPerSec = 0;
+          void updatePill(hit);
+        }
+      }
+    };
+
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
     state.lastFrameTime = performance.now();
     rafId = requestAnimationFrame(tick);
 
@@ -958,54 +1144,108 @@ export const HorizonGlobeBackground: React.FC = () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      if (document.body.style.cursor === 'grab' || document.body.style.cursor === 'grabbing') {
+        document.body.style.cursor = '';
+      }
     };
   }, []);
 
   return (
-    <div aria-hidden="true" className="pointer-events-none sticky top-0 z-0 h-0 w-full">
-      <div
-        ref={containerRef}
-        className="relative h-[100dvh] w-full overflow-hidden select-none opacity-85 dark:opacity-90"
-      >
-        <canvas ref={canvasRef} className="block h-full w-full" />
-
-        {/* Single Active Nation Pill Tooltip */}
+    <>
+      <div aria-hidden="true" className="pointer-events-none sticky top-0 z-0 h-0 w-full">
         <div
-          ref={tooltipRef}
-          style={{
-            opacity: 0,
-            willChange: 'transform, opacity',
-            transition: 'opacity 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-          className="pointer-events-none absolute top-0 left-0 inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-[#14181f]/90 dark:bg-[#20252e]/90 px-3 py-1.5 pl-2 text-white shadow-lg backdrop-blur-xs"
+          ref={containerRef}
+          className="relative h-[100dvh] w-full overflow-hidden select-none opacity-85 dark:opacity-90"
         >
-          <span
-            ref={flagCircleRef}
-            className="relative inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/20 bg-white/10"
+          <canvas ref={canvasRef} className="block h-full w-full" />
+
+          {/* Single Active Nation Pill Tooltip */}
+          <div
+            ref={tooltipRef}
+            style={{
+              opacity: 0,
+              willChange: 'transform, opacity',
+              transition: 'opacity 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            className="pointer-events-none absolute top-0 left-0 inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-[#14181f]/90 dark:bg-[#20252e]/90 px-3 py-1.5 pl-2 text-white shadow-lg backdrop-blur-xs"
           >
-            <img
-              ref={flagImgRef}
-              src="https://flagcdn.com/w40/id.png"
-              alt="Indonesia flag"
-              className="block h-full w-full object-cover"
-            />
             <span
-              ref={flagFallbackRef}
-              style={{ display: 'none' }}
-              className="h-full w-full items-center justify-center text-sm leading-none"
+              ref={flagCircleRef}
+              className="relative inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/20 bg-white/10"
             >
-              🇮🇩
+              <img
+                ref={flagImgRef}
+                src="https://flagcdn.com/w40/id.png"
+                alt="Indonesia flag"
+                className="block h-full w-full object-cover"
+              />
+              <span
+                ref={flagFallbackRef}
+                style={{ display: 'none' }}
+                className="h-full w-full items-center justify-center text-sm leading-none"
+              >
+                🇮🇩
+              </span>
             </span>
-          </span>
-          <span ref={countryRef} className="text-[11.5px] font-semibold tracking-tight text-white">
-            Indonesia
-          </span>
-          <span className="text-[10px] text-white/60">·</span>
-          <span ref={capitalRef} className="text-[11px] font-normal text-white/70">
-            Jakarta
-          </span>
+            <span ref={countryRef} className="text-[11.5px] font-semibold tracking-tight text-white">
+              Indonesia
+            </span>
+            <span className="text-[10px] text-white/60">·</span>
+            <span ref={capitalRef} className="text-[11px] font-normal text-white/70">
+              Jakarta
+            </span>
+          </div>
         </div>
       </div>
-    </div>
+
+      {/* Compact Floating Globe Controls */}
+      <div
+        data-globe-controls
+        className="fixed bottom-5 right-5 z-20 hidden sm:inline-flex items-center gap-0.5 p-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 backdrop-blur-md shadow-md"
+      >
+        <button
+          type="button"
+          onClick={() => setIsPaused((p) => !p)}
+          title={isPaused ? 'Resume globe orbit' : 'Pause globe orbit'}
+          aria-label={isPaused ? 'Resume globe orbit' : 'Pause globe orbit'}
+          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+        >
+          {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setZoomScale((z) => Math.max(0.85, Number((z - 0.15).toFixed(2))))}
+          disabled={zoomScale <= 0.85}
+          title="Zoom out globe"
+          aria-label="Zoom out globe"
+          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40 transition-colors"
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setZoomScale((z) => Math.min(1.45, Number((z + 0.15).toFixed(2))))}
+          disabled={zoomScale >= 1.45}
+          title="Zoom in globe"
+          aria-label="Zoom in globe"
+          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40 transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => controlActionsRef.current.reset()}
+          title="Reset globe view"
+          aria-label="Reset globe view"
+          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </>
   );
 };

@@ -1725,16 +1725,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                   return (
                     <div
                       key={card.id}
-                      className={`relative flex flex-col ${card.zCls} ${card.cardBg} border-t ${
+                      className={`relative flex flex-col overflow-hidden ${card.zCls} bg-[var(--bg-surface)] border-t ${
                         card.borderCls
                       } rounded-t-[20px] transition-shadow duration-300 ${
                         isOpen ? 'lg:flex-1 lg:min-h-0' : 'shrink-0'
                       } ${
                         cardIdx > 0
-                          ? '-mt-3 shadow-[0_-6px_18px_rgba(15,23,42,0.06)]'
+                          ? '-mt-3 shadow-[0_-6px_18px_rgba(15,23,42,0.06)] dark:shadow-[0_-8px_20px_rgba(0,0,0,0.42)]'
                           : ''
                       }`}
                     >
+                      <div className={`flex flex-col flex-1 min-h-0 ${card.cardBg}`}>
                       <button
                         type="button"
                         onClick={() => setActiveFolderTab(card.id)}
@@ -1921,6 +1922,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                               ))}
                           </div>
                         </div>
+                      </div>
                       </div>
                     </div>
                   );
