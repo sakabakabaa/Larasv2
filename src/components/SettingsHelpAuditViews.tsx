@@ -20,7 +20,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
 import { useTheme } from '../context/ThemeContext';
-import { useI18n, useT } from '../i18n';
+import { getIntlTag, useI18n, useT } from '../i18n';
 import { openLegalNotice } from './LegalNoticePage';
 import { SlidingTabIndicator } from './motion';
 import { LanguageCode } from '../types/lms';
@@ -508,7 +508,7 @@ export const UserSettingsView: React.FC<{
                     const title = formatAdminAccessEntryTitle(entry);
                     const formattedTime = Number.isNaN(Date.parse(entry.timestamp))
                       ? entry.timestamp
-                      : new Date(entry.timestamp).toLocaleString('id-ID', {
+                      : new Date(entry.timestamp).toLocaleString(getIntlTag(locale), {
                           day: 'numeric',
                           month: 'short',
                           year: 'numeric',
@@ -629,7 +629,7 @@ export const UserSettingsView: React.FC<{
 // ==========================================
 export const HelpReportView: React.FC = () => {
   const { role, navigate, setTourOpen, pushToast } = useLMS();
-  const t = useT();
+  const { t, locale } = useI18n();
   const availableCategories = REPORT_CATEGORY_OPTIONS.filter(
     (opt) => !opt.lecturerOnly || role === 'dosen'
   );
@@ -922,7 +922,7 @@ export const HelpReportView: React.FC = () => {
                         </p>
                         <p className="text-[11px] text-[var(--text-ink-3)] font-mono">
                           {t('help.tickets.updated')}{' '}
-                          {new Date(ticket.updatedAt).toLocaleString('id-ID', {
+                          {new Date(ticket.updatedAt).toLocaleString(getIntlTag(locale), {
                             day: 'numeric',
                             month: 'short',
                             hour: '2-digit',
@@ -973,7 +973,7 @@ export const HelpReportView: React.FC = () => {
                                 {msg.sender === 'support' ? t('help.tickets.supportSender', { name: msg.senderName }) : msg.senderName}
                               </span>
                               <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
-                                {new Date(msg.createdAt).toLocaleString('id-ID', {
+                                {new Date(msg.createdAt).toLocaleString(getIntlTag(locale), {
                                   day: 'numeric',
                                   month: 'short',
                                   hour: '2-digit',
@@ -1030,7 +1030,7 @@ export const HelpReportView: React.FC = () => {
 // ==========================================
 export const AuditLogsView: React.FC = () => {
   const { role, navigate, pushToast } = useLMS();
-  const t = useT();
+  const { t, locale } = useI18n();
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -1178,7 +1178,7 @@ export const AuditLogsView: React.FC = () => {
                 {visibleLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-[var(--bg-surface-2)]/70">
                     <td className="py-3 px-4 font-mono text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
-                      {new Date(log.timestamp).toLocaleString('id-ID', {
+                      {new Date(log.timestamp).toLocaleString(getIntlTag(locale), {
                         month: 'short',
                         day: 'numeric',
                         hour: '2-digit',

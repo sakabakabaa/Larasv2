@@ -190,12 +190,12 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
   );
 
   // kelas & tugas
-  assert.equal(describeRouteForBack({ view: 'kelas' }, getCourseById, tId), 'Kelas');
-  assert.equal(describeRouteForBack({ view: 'tugas' }, getCourseById, tEn), 'Assignments');
+  assert.equal(describeRouteForBack({ view: 'kelas' }, getCourseById, tId), 'Mata Kuliah');
+  assert.equal(describeRouteForBack({ view: 'tugas' }, getCourseById, tEn), 'Tasks');
   assert.equal(describeRouteForBack({ view: 'tugas' }, getCourseById, tId), 'Tugas');
   assert.equal(
     describeRouteForBack({ view: 'tugas', courseId: 'crs-daf101' }, getCourseById, tEn),
-    'DAF 101 · Assignments'
+    'DAF 101 · Tasks'
   );
 
   // course tab (canonical & legacy)
@@ -205,7 +205,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tEn
     ),
-    'DAF 101 · Assignments'
+    'DAF 101 · Tasks'
   );
   assert.equal(
     describeRouteForBack(
@@ -221,7 +221,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tEn
     ),
-    'DAF 101 · Materials'
+    'DAF 101 · Files'
   );
   assert.equal(
     describeRouteForBack(
@@ -229,7 +229,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tEn
     ),
-    'Materials'
+    'Files'
   );
 
   // assignment with and without title lookup
@@ -249,7 +249,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       tEn,
       getAssignmentById
     ),
-    'Assignment'
+    'Task'
   );
   assert.equal(
     describeRouteForBack(
@@ -283,7 +283,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
   );
 
   // wawasan, settings, admin views
-  assert.equal(describeRouteForBack({ view: 'wawasan' }, getCourseById, tEn), 'Analytics');
+  assert.equal(describeRouteForBack({ view: 'wawasan' }, getCourseById, tEn), 'Stats');
   assert.equal(
     describeRouteForBack({ view: 'wawasan', tab: 'riset' }, getCourseById, tEn),
     'Research'
@@ -295,10 +295,10 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
     describeRouteForBack({ view: 'admin_user', userId: 'u-1' }, getCourseById, tId),
     'Pengguna'
   );
-  assert.equal(describeRouteForBack({ view: 'dukungan' }, getCourseById, tEn), 'Support');
+  assert.equal(describeRouteForBack({ view: 'dukungan' }, getCourseById, tEn), 'Help');
   assert.equal(describeRouteForBack({ view: 'galat' }, getCourseById, tEn), 'Errors');
-  assert.equal(describeRouteForBack({ view: 'ai_providers' }, getCourseById, tEn), 'AI & Providers');
-  assert.equal(describeRouteForBack({ view: 'audit' }, getCourseById, tEn), 'Audit');
+  assert.equal(describeRouteForBack({ view: 'ai_providers' }, getCourseById, tEn), 'AI Settings');
+  assert.equal(describeRouteForBack({ view: 'audit' }, getCourseById, tEn), 'Logs');
 
   // Unknown view falls back safely without throwing
   const unknownRoute = { view: 'nonexistent_view' } as unknown as ActiveRoute;

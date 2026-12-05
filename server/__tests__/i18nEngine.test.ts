@@ -323,11 +323,11 @@ test('registry supports adding a fake lazy locale entry that is resolvable and l
   };
 
   const fakeLocale: LocaleDefinition = {
-    code: 'de',
-    englishName: 'German',
-    nativeName: 'Deutsch',
+    code: 'ja',
+    englishName: 'Japanese',
+    nativeName: '日本語',
     dir: 'ltr',
-    intlTag: 'de-DE',
+    intlTag: 'ja-JP',
     load: async () => {
       loadCalls += 1;
       return { default: fakeCatalog };
@@ -337,22 +337,22 @@ test('registry supports adding a fake lazy locale entry that is resolvable and l
   const extendedRegistry: readonly LocaleDefinition[] = [...LOCALES, fakeLocale];
   const supported = getSupportedLocaleCodes(extendedRegistry);
 
-  assert.equal(supported.includes('de'), true);
+  assert.equal(supported.includes('ja'), true);
   assert.equal(
-    resolveLocale({ stored: null, navigatorLanguages: ['de-AT', 'en-US'], supported }),
-    'de'
+    resolveLocale({ stored: null, navigatorLanguages: ['ja-JP', 'en-US'], supported }),
+    'ja'
   );
 
   // Lazy load populates cache once
   const localCache: Record<string, Catalog> = {};
-  const loadedFirst = await loadLocaleCatalog('de', extendedRegistry, localCache);
-  const loadedSecond = await loadLocaleCatalog('de', extendedRegistry, localCache);
+  const loadedFirst = await loadLocaleCatalog('ja', extendedRegistry, localCache);
+  const loadedSecond = await loadLocaleCatalog('ja', extendedRegistry, localCache);
   assert.equal(loadCalls, 1);
   assert.equal(loadedFirst?.['common.save'], 'Speichern');
   assert.equal(loadedSecond?.['common.save'], 'Speichern');
 
   assert.equal(
-    translate({ en, de: loadedFirst! }, 'de', 'common.save'),
+    translate({ en, ja: loadedFirst! }, 'ja', 'common.save'),
     'Speichern'
   );
 });

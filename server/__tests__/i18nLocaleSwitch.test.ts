@@ -31,12 +31,12 @@ test('switching store locale between en and id updates nav, toast, term, grading
     const enOverride = t(`grading.issue.${overrideMatch.code}` as TKey, overrideMatch.params);
 
     assert.equal(enNav, 'Home');
-    assert.equal(enToast, 'Grade published to student');
-    assert.ok(enTerm.startsWith('Semester Learning Plan (RPS):'));
-    assert.equal(enDue, 'Due Today');
+    assert.equal(enToast, 'Grade shared with student');
+    assert.ok(enTerm.startsWith('RPS:'));
+    assert.equal(enDue, 'Due today');
     assert.equal(enGreeting, 'Good morning');
     assert.ok(/Monday/i.test(enDate), `expected English weekday in "${enDate}"`);
-    assert.equal(enOverride, 'Override score must be between 0 and 100.');
+    assert.equal(enOverride, 'Score must be between 0 and 100.');
 
     setCurrentLocale('id');
     const idNav = t('nav.item.beranda');
@@ -48,13 +48,13 @@ test('switching store locale between en and id updates nav, toast, term, grading
     const idOverride = t(`grading.issue.${overrideMatch.code}` as TKey, overrideMatch.params);
 
     assert.equal(idNav, 'Beranda');
-    assert.equal(idToast, 'Nilai berhasil diterbitkan ke mahasiswa');
-    assert.ok(idTerm.startsWith('Rencana Pembelajaran Semester:'));
-    assert.equal(idDue, 'Tenggat hari ini');
+    assert.equal(idToast, 'Nilai dibagikan ke mahasiswa');
+    assert.ok(idTerm.startsWith('RPS:'));
+    assert.equal(idDue, 'Batas hari ini');
     assert.equal(idGreeting, 'Selamat pagi');
     assert.equal(`${idGreeting}, ${greetingName('Dr. Elena Rostova')}`, 'Selamat pagi, Dr. Elena');
     assert.ok(/Senin/i.test(idDate), `expected Indonesian weekday in "${idDate}"`);
-    assert.equal(idOverride, 'Skor override harus antara 0 dan 100.');
+    assert.equal(idOverride, 'Nilai harus antara 0 sampai 100.');
 
     assert.notEqual(enNav, idNav);
     assert.notEqual(enToast, idToast);

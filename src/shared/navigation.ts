@@ -259,9 +259,9 @@ export const ROUTE_REDIRECT_MAP: Record<string, string> = {
 export type AcademicTermCode = 'RPS' | 'CPL' | 'CPMK';
 
 export const TERM_EXPLANATIONS: Record<AcademicTermCode, string> = {
-  RPS: 'Rencana Pembelajaran Semester: peta topik, aktivitas belajar, dan penilaian tiap minggu.',
-  CPL: 'Capaian Pembelajaran Lulusan: kompetensi utama program studi yang dituju mata kuliah.',
-  CPMK: 'Capaian Pembelajaran Mata Kuliah: target kemampuan spesifik mahasiswa di kelas ini.',
+  RPS: 'RPS: rencana mingguan berisi topik, kegiatan, dan penilaian.',
+  CPL: 'CPL: kemampuan utama yang dipelajari di program studi ini.',
+  CPMK: 'CPMK: target kemampuan yang kamu pelajari di kelas ini.',
 };
 
 export const TERM_EXPLANATION_KEYS: Record<AcademicTermCode, TranslationKey> = {
@@ -282,13 +282,13 @@ export function getSidebarSections(
       },
       {
         id: 'operasional',
-        label: 'Operasional',
+        label: 'Kelola',
         labelKey: 'nav.admin.operations',
         collapsible: true,
         items: [
-          { id: 'dukungan', label: 'Dukungan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
+          { id: 'dukungan', label: 'Bantuan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
           { id: 'pengguna', label: 'Pengguna', labelKey: 'nav.item.pengguna', route: { view: 'pengguna' } },
-          { id: 'admin_courses', label: 'Mata kuliah', labelKey: 'nav.item.adminCourses', route: { view: 'admin_courses' } },
+          { id: 'admin_courses', label: 'Mata Kuliah', labelKey: 'nav.item.adminCourses', route: { view: 'admin_courses' } },
         ],
       },
       {
@@ -297,10 +297,10 @@ export function getSidebarSections(
         labelKey: 'nav.admin.system',
         collapsible: true,
         items: [
-          { id: 'academic_calendar', label: 'Kalender Akademik', labelKey: 'nav.item.academicCalendar', route: { view: 'academic_calendar' } },
-          { id: 'ai_providers', label: 'AI & Penyedia', labelKey: 'nav.item.aiProviders', route: { view: 'ai_providers' } },
-          { id: 'audit', label: 'Audit', labelKey: 'nav.item.audit', route: { view: 'audit' } },
-          { id: 'galat', label: 'Galat', labelKey: 'nav.item.galat', route: { view: 'galat' }, badgeKey: 'galat' },
+          { id: 'academic_calendar', label: 'Kalender Kuliah', labelKey: 'nav.item.academicCalendar', route: { view: 'academic_calendar' } },
+          { id: 'ai_providers', label: 'Pengaturan AI', labelKey: 'nav.item.aiProviders', route: { view: 'ai_providers' } },
+          { id: 'audit', label: 'Catatan', labelKey: 'nav.item.audit', route: { view: 'audit' } },
+          { id: 'galat', label: 'Error', labelKey: 'nav.item.galat', route: { view: 'galat' }, badgeKey: 'galat' },
         ],
       },
     ];
@@ -318,10 +318,10 @@ export function getSidebarSections(
         labelKey: 'nav.lecturer.teaching',
         collapsible: true,
         items: [
-          { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
+          { id: 'kelas', label: 'Mata Kuliah', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
           { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
           { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
-          { id: 'penilaian', label: 'Penilaian', labelKey: 'nav.item.penilaian', route: { view: 'penilaian' } },
+          { id: 'penilaian', label: 'Nilai', labelKey: 'nav.item.penilaian', route: { view: 'penilaian' } },
         ],
       },
       {
@@ -330,17 +330,17 @@ export function getSidebarSections(
         labelKey: 'nav.lecturer.sources',
         collapsible: true,
         items: [
-          { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
+          { id: 'berkas', label: 'File', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
           { id: 'asisten', label: 'Asisten', labelKey: 'nav.item.asisten', route: { view: 'asisten' } },
         ],
       },
       {
         id: 'wawasan',
-        label: 'Wawasan',
+        label: 'Ringkasan',
         labelKey: 'nav.lecturer.insights',
         collapsible: true,
         items: [
-          { id: 'analitik', label: 'Analitik', labelKey: 'nav.item.analitik', route: { view: 'wawasan', tab: 'analitik' } },
+          { id: 'analitik', label: 'Statistik', labelKey: 'nav.item.analitik', route: { view: 'wawasan', tab: 'analitik' } },
         ],
       },
     ];
@@ -357,11 +357,11 @@ export function getSidebarSections(
       labelKey: 'nav.student.learning',
       collapsible: true,
       items: [
-        { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' }, badgeKey: 'kelas' },
+        { id: 'kelas', label: 'Mata Kuliah', labelKey: 'nav.item.kelas', route: { view: 'kelas' }, badgeKey: 'kelas' },
         { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
         { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
         { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
-        { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
+        { id: 'berkas', label: 'File', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
       ],
     },
   ];
@@ -380,22 +380,22 @@ export function getPrimaryNavItems(role: NavUserRole): NavItemSpec[] {
   if (role === 'admin') {
     return [
       { id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } },
-      { id: 'dukungan', label: 'Dukungan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' } },
+      { id: 'dukungan', label: 'Bantuan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' } },
       { id: 'pengguna', label: 'Pengguna', labelKey: 'nav.item.pengguna', route: { view: 'pengguna' } },
-      { id: 'audit', label: 'Audit', labelKey: 'nav.item.audit', route: { view: 'audit' } },
+      { id: 'audit', label: 'Catatan', labelKey: 'nav.item.audit', route: { view: 'audit' } },
     ];
   }
   if (role === 'dosen') {
     return [
       { id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } },
-      { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
+      { id: 'kelas', label: 'Mata Kuliah', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
       { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas' } },
-      { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
+      { id: 'berkas', label: 'File', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
     ];
   }
   return [
     { id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } },
-    { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
+    { id: 'kelas', label: 'Mata Kuliah', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
     { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas' } },
     { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
   ];
@@ -421,7 +421,7 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         id: 'settings',
         label: 'Pengaturan',
         labelKey: 'nav.userMenu.settings',
-        description: 'Profil, bahasa, dan keamanan akun',
+        description: 'Profil, bahasa, dan kata sandi',
         descriptionKey: 'nav.userMenu.settingsDescription',
         route: { view: 'settings' },
       },
@@ -431,9 +431,9 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
     return [
       {
         id: 'notifications',
-        label: 'Pemberitahuan',
+        label: 'Notifikasi',
         labelKey: 'nav.userMenu.notifications',
-        description: 'Nilai dan hasil yang baru dirilis',
+        description: 'Nilai dan hasil terbaru',
         descriptionKey: 'nav.userMenu.notificationsDescription',
         route: { view: 'pemberitahuan' },
       },
@@ -441,7 +441,7 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         id: 'settings',
         label: 'Pengaturan',
         labelKey: 'nav.userMenu.settings',
-        description: 'Profil, bahasa, dan keamanan akun',
+        description: 'Profil, bahasa, dan kata sandi',
         descriptionKey: 'nav.userMenu.settingsDescription',
         route: { view: 'settings' },
       },
@@ -449,7 +449,7 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         id: 'help',
         label: 'Bantuan',
         labelKey: 'nav.userMenu.help',
-        description: 'Panduan singkat dan laporan kendala',
+        description: 'Panduan cepat dan lapor masalah',
         descriptionKey: 'nav.userMenu.helpDescription',
         route: { view: 'help' },
       },
@@ -460,7 +460,7 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
       id: 'settings',
       label: 'Pengaturan',
       labelKey: 'nav.userMenu.settings',
-      description: 'Profil, bahasa, dan keamanan akun',
+      description: 'Profil, bahasa, dan kata sandi',
       descriptionKey: 'nav.userMenu.settingsDescription',
       route: { view: 'settings' },
     },
@@ -468,7 +468,7 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
       id: 'help',
       label: 'Bantuan',
       labelKey: 'nav.userMenu.help',
-      description: 'Panduan singkat dan laporan kendala',
+      description: 'Panduan cepat dan lapor masalah',
       descriptionKey: 'nav.userMenu.helpDescription',
       route: { view: 'help' },
     },
@@ -482,17 +482,17 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
   const tabs: CourseTabSpec[] = [
     { id: 'materi', label: 'Materi', labelKey: 'nav.courseTab.materi' },
     { id: 'tugas', label: 'Tugas', labelKey: 'nav.courseTab.tugas' },
-    { id: 'diskusi', label: 'Diskusi', labelKey: 'nav.courseTab.diskusi' },
+    { id: 'diskusi', label: 'Tanya Jawab', labelKey: 'nav.courseTab.diskusi' },
   ];
   if (role === 'dosen') {
     tabs.push({ id: 'mahasiswa', label: 'Mahasiswa', labelKey: 'nav.courseTab.mahasiswa' });
   }
   tabs.push(
-    { id: 'berkas', label: 'Berkas', labelKey: 'nav.courseTab.berkas' },
+    { id: 'berkas', label: 'File', labelKey: 'nav.courseTab.berkas' },
     { id: 'nilai', label: 'Nilai', labelKey: 'nav.courseTab.nilai' }
   );
   if (role === 'dosen') {
-    tabs.push({ id: 'audit', label: 'Log Aktivitas', labelKey: 'nav.courseTab.audit' });
+    tabs.push({ id: 'audit', label: 'Aktivitas', labelKey: 'nav.courseTab.audit' });
   }
   return tabs;
 }

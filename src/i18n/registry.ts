@@ -48,6 +48,14 @@ export const LOCALES = [
     catalog: en,
     load: async () => ({ default: en }),
   },
+  {
+    code: 'de',
+    englishName: 'German',
+    nativeName: 'Deutsch',
+    dir: 'ltr',
+    intlTag: 'de-DE',
+    load: () => import('./locales/de'),
+  },
 ] as const satisfies readonly LocaleDefinition[];
 
 export type LocaleCode = (typeof LOCALES)[number]['code'];
