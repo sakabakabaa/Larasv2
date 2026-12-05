@@ -22,22 +22,22 @@ test('admin sidebar, mobile nav, user menu, and course tabs match P1.4 spec', ()
     })),
     [
       { label: null, collapsible: false, items: ['Beranda'] },
-      { label: 'Operasional', collapsible: true, items: ['Dukungan', 'Pengguna', 'Mata kuliah'] },
+      { label: 'Kelola', collapsible: true, items: ['Bantuan', 'Pengguna', 'Mata Kuliah'] },
       {
         label: 'Sistem',
         collapsible: true,
-        items: ['Kalender Akademik', 'AI & Penyedia', 'Audit', 'Galat'],
+        items: ['Kalender Kuliah', 'Pengaturan AI', 'Catatan', 'Error'],
       },
     ]
   );
 
   assert.deepEqual(
     getMobileNavItems('admin').map((i) => i.label),
-    ['Beranda', 'Dukungan', 'Pengguna', 'Audit']
+    ['Beranda', 'Bantuan', 'Pengguna', 'Catatan']
   );
   assert.deepEqual(
     getPrimaryNavItems('admin').map((i) => i.label),
-    ['Beranda', 'Dukungan', 'Pengguna', 'Audit']
+    ['Beranda', 'Bantuan', 'Pengguna', 'Catatan']
   );
   assert.deepEqual(
     getUserMenuItems('admin').map((i) => i.label),

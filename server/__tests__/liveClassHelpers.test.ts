@@ -279,7 +279,7 @@ test('sanitized gap_fill without gapAnswers still validates completeness from ga
 test('student submit toast copy does not claim results are unlocked', () => {
   assert.equal(en['lms.toast.liveSubmitted'].toLowerCase().includes('unlocked'), false);
   assert.equal(id['lms.toast.liveSubmitted'].toLowerCase().includes('terbuka'), false);
-  assert.ok(en['lms.toast.liveSubmitted'].toLowerCase().includes('lecturer'));
+  assert.ok(en['lms.toast.liveSubmitted'].toLowerCase().includes('teacher'));
   assert.ok(id['lms.toast.liveSubmitted'].toLowerCase().includes('dosen'));
 });
 

@@ -111,31 +111,31 @@ test('formatDueLabel and getStudentAssignmentStatus follow active locale', () =>
 
   try {
     setCurrentLocale('id');
-    assert.equal(formatDueLabel(today), 'Tenggat hari ini');
+    assert.equal(formatDueLabel(today), 'Batas hari ini');
     assert.equal(formatDueLabel(today, '23:59'), 'Hari ini, 23:59');
-    assert.equal(formatDueLabel(tomorrow), 'Tenggat besok');
+    assert.equal(formatDueLabel(tomorrow), 'Batas besok');
     assert.equal(formatDueLabel(tomorrow, '14:00'), 'Besok, 14:00');
     assert.equal(formatDueLabel(yesterday), 'Kemarin');
     assert.equal(formatDueLabel(threeDaysAgo), '3 hari lalu');
 
     assert.equal(getStudentAssignmentStatus(makeAssignment(today), gradedSub).label, 'Dinilai: 88%');
-    assert.equal(getStudentAssignmentStatus(makeAssignment(today), submittedSub).label, 'Dikumpulkan');
-    assert.equal(getStudentAssignmentStatus(makeAssignment(yesterday)).label, 'Terlewat');
-    assert.equal(getStudentAssignmentStatus(makeAssignment(today)).label, 'Tenggat hari ini');
-    assert.equal(getStudentAssignmentStatus(makeAssignment(inThreeDays)).label, 'Tenggat 3 hari lagi');
+    assert.equal(getStudentAssignmentStatus(makeAssignment(today), submittedSub).label, 'Terkumpul');
+    assert.equal(getStudentAssignmentStatus(makeAssignment(yesterday)).label, 'Belum kirim');
+    assert.equal(getStudentAssignmentStatus(makeAssignment(today)).label, 'Batas hari ini');
+    assert.equal(getStudentAssignmentStatus(makeAssignment(inThreeDays)).label, 'Batas 3 hari lagi');
 
     setCurrentLocale('en');
-    assert.equal(formatDueLabel(today), 'Due Today');
+    assert.equal(formatDueLabel(today), 'Due today');
     assert.equal(formatDueLabel(today, '23:59'), 'Today, 23:59');
-    assert.equal(formatDueLabel(tomorrow), 'Due Tomorrow');
+    assert.equal(formatDueLabel(tomorrow), 'Due tomorrow');
     assert.equal(formatDueLabel(tomorrow, '14:00'), 'Tomorrow, 14:00');
     assert.equal(formatDueLabel(yesterday), 'Yesterday');
     assert.equal(formatDueLabel(threeDaysAgo), '3 days ago');
 
     assert.equal(getStudentAssignmentStatus(makeAssignment(today), gradedSub).label, 'Graded: 88%');
-    assert.equal(getStudentAssignmentStatus(makeAssignment(today), submittedSub).label, 'Submitted');
+    assert.equal(getStudentAssignmentStatus(makeAssignment(today), submittedSub).label, 'Sent');
     assert.equal(getStudentAssignmentStatus(makeAssignment(yesterday)).label, 'Missing');
-    assert.equal(getStudentAssignmentStatus(makeAssignment(today)).label, 'Due Today');
+    assert.equal(getStudentAssignmentStatus(makeAssignment(today)).label, 'Due today');
     assert.equal(getStudentAssignmentStatus(makeAssignment(inThreeDays)).label, 'Due in 3 days');
   } finally {
     resetI18nStore();

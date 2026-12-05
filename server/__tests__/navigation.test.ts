@@ -24,20 +24,20 @@ test('dosen sidebar sections, mobile nav, header utilities, and user menu match 
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Mengajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Penilaian'] },
-      { label: 'Sumber', items: ['Berkas', 'Asisten'] },
-      { label: 'Wawasan', items: ['Analitik'] },
+      { label: 'Mengajar', items: ['Mata Kuliah', 'Jadwal', 'Tugas', 'Nilai'] },
+      { label: 'Sumber', items: ['File', 'Asisten'] },
+      { label: 'Ringkasan', items: ['Statistik'] },
     ]
   );
 
   const mobile = getMobileNavItems('dosen');
   assert.deepEqual(
     mobile.map((item) => item.label),
-    ['Beranda', 'Kelas', 'Tugas', 'Berkas']
+    ['Beranda', 'Mata Kuliah', 'Tugas', 'File']
   );
   assert.deepEqual(
     getPrimaryNavItems('dosen').map((item) => item.label),
-    ['Beranda', 'Kelas', 'Tugas', 'Berkas']
+    ['Beranda', 'Mata Kuliah', 'Tugas', 'File']
   );
   assert.deepEqual(getHeaderUtilities('dosen'), {
     showInbox: false,
@@ -60,7 +60,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Belajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Latihan', 'Berkas'] },
+      { label: 'Belajar', items: ['Mata Kuliah', 'Jadwal', 'Tugas', 'Latihan', 'File'] },
       { label: null, items: ['Asisten'] },
     ]
   );
@@ -73,7 +73,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Belajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Latihan', 'Berkas'] },
+      { label: 'Belajar', items: ['Mata Kuliah', 'Jadwal', 'Tugas', 'Latihan', 'File'] },
     ]
   );
 
@@ -85,7 +85,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
   const mobile = getMobileNavItems('mahasiswa');
   assert.deepEqual(
     mobile.map((item) => item.label),
-    ['Beranda', 'Kelas', 'Tugas', 'Latihan']
+    ['Beranda', 'Mata Kuliah', 'Tugas', 'Latihan']
   );
   assert.deepEqual(getHeaderUtilities('mahasiswa'), {
     showInbox: false,
@@ -95,7 +95,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
   });
   assert.deepEqual(
     getUserMenuItems('mahasiswa').map((item) => item.label),
-    ['Pemberitahuan', 'Pengaturan', 'Bantuan']
+    ['Notifikasi', 'Pengaturan', 'Bantuan']
   );
 });
 
@@ -106,11 +106,11 @@ test('course tabs reflect role permissions and flattened single-row tab set', ()
   assert.equal(studentTabs.length, 5);
   assert.deepEqual(
     dosenTabs.map((t) => t.label),
-    ['Materi', 'Tugas', 'Diskusi', 'Mahasiswa', 'Berkas', 'Nilai', 'Log Aktivitas']
+    ['Materi', 'Tugas', 'Tanya Jawab', 'Mahasiswa', 'File', 'Nilai', 'Aktivitas']
   );
   assert.deepEqual(
     studentTabs.map((t) => t.label),
-    ['Materi', 'Tugas', 'Diskusi', 'Berkas', 'Nilai']
+    ['Materi', 'Tugas', 'Tanya Jawab', 'File', 'Nilai']
   );
   assert.equal(resolveCourseTab('ringkasan', 'dosen'), 'materi');
   assert.equal(resolveCourseTab('overview', 'dosen'), 'materi');

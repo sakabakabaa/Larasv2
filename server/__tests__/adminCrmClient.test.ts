@@ -37,30 +37,30 @@ test('adminCrm pure helpers format ages, SLA labels, queries, reducer state, and
   try {
     setCurrentLocale('id');
     assert.equal(formatAgeMinutesIndonesian(0), 'Baru saja');
-    assert.equal(formatAgeMinutesIndonesian(42), '42 mnt');
-    assert.equal(formatAgeMinutesIndonesian(125), '2 jam 5 mnt');
-    assert.equal(formatAgeMinutesIndonesian(1500), '1 hr 1 jam');
+    assert.equal(formatAgeMinutesIndonesian(42), '42m');
+    assert.equal(formatAgeMinutesIndonesian(125), '2j 5m');
+    assert.equal(formatAgeMinutesIndonesian(1500), '1h 1j');
 
-    assert.equal(getSlaBadgeMeta('ok').label, 'Dalam SLA');
-    assert.equal(getSlaBadgeMeta('warning').label, 'Dekat batas SLA');
-    assert.equal(getSlaBadgeMeta('breached').label, 'Lewat SLA');
+    assert.equal(getSlaBadgeMeta('ok').label, 'Tepat waktu');
+    assert.equal(getSlaBadgeMeta('warning').label, 'Mendekati batas waktu');
+    assert.equal(getSlaBadgeMeta('breached').label, 'Lewat batas waktu');
     assert.equal(PIPELINE_LABEL_MAP.baru, 'Baru');
     assert.equal(PRIORITY_LABEL_MAP.urgent, 'Mendesak');
-    assert.equal(SOURCE_LABEL_MAP.in_app, 'Dalam aplikasi');
-    assert.equal(REPORT_CATEGORY_OPTIONS[0].label, 'Akun & Akses');
+    assert.equal(SOURCE_LABEL_MAP.in_app, 'Di aplikasi');
+    assert.equal(REPORT_CATEGORY_OPTIONS[0].label, 'Akun & login');
 
     const now = Date.UTC(2026, 10, 26, 12, 0, 0);
     assert.equal(
       formatSlaRemainingIndonesian(new Date(now + 90 * 60_000).toISOString(), 'baru', now),
-      'Sisa 1 jam 30 mnt'
+      'Sisa 1j 30m'
     );
     assert.equal(
       formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'ditangani', now),
-      'Terlambat 35 mnt'
+      'Telat 35m'
     );
     assert.equal(
       formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'selesai', now),
-      'Tuntas'
+      'Selesai'
     );
 
     // Switching locale updates dynamic label maps and duration/SLA formatters
@@ -69,24 +69,24 @@ test('adminCrm pure helpers format ages, SLA labels, queries, reducer state, and
     assert.equal(formatAgeMinutesIndonesian(42), '42m');
     assert.equal(formatAgeMinutesIndonesian(125), '2h 5m');
     assert.equal(formatAgeMinutesIndonesian(1500), '1d 1h');
-    assert.equal(getSlaBadgeMeta('ok').label, 'Within SLA');
-    assert.equal(getSlaBadgeMeta('warning').label, 'Near SLA limit');
-    assert.equal(getSlaBadgeMeta('breached').label, 'SLA breached');
+    assert.equal(getSlaBadgeMeta('ok').label, 'On time');
+    assert.equal(getSlaBadgeMeta('warning').label, 'Near time limit');
+    assert.equal(getSlaBadgeMeta('breached').label, 'Past time limit');
     assert.equal(PIPELINE_LABEL_MAP.baru, 'New');
     assert.equal(PRIORITY_LABEL_MAP.urgent, 'Urgent');
-    assert.equal(SOURCE_LABEL_MAP.in_app, 'In-app');
-    assert.equal(REPORT_CATEGORY_OPTIONS[0].label, 'Account & Access');
+    assert.equal(SOURCE_LABEL_MAP.in_app, 'In app');
+    assert.equal(REPORT_CATEGORY_OPTIONS[0].label, 'Account & login');
     assert.equal(
       formatSlaRemainingIndonesian(new Date(now + 90 * 60_000).toISOString(), 'baru', now),
       '1h 30m left'
     );
     assert.equal(
       formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'ditangani', now),
-      'Overdue 35m'
+      'Late by 35m'
     );
     assert.equal(
       formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'selesai', now),
-      'Resolved'
+      'Done'
     );
   } finally {
     resetI18nStore();

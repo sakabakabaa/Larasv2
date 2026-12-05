@@ -22,7 +22,7 @@ test('computeRetryDelayMs applies exponential backoff and honors retryAfterMs', 
 });
 
 test('formatRetryAfterIndonesian formats seconds and minutes cleanly', () => {
-  assert.equal(formatRetryAfterIndonesian(0), 'beberapa saat');
+  assert.equal(formatRetryAfterIndonesian(0), 'sebentar');
   assert.equal(formatRetryAfterIndonesian(4200), '5 detik');
   assert.equal(formatRetryAfterIndonesian(90000), '2 menit');
 });
@@ -62,9 +62,9 @@ test('getSaveStatusCopy returns consistent Indonesian labels and retry flags', (
   assert.equal(getSaveStatusCopy('saved').label, 'Tersimpan');
   assert.equal(getSaveStatusCopy('saved').showRetry, false);
   assert.equal(getSaveStatusCopy('saving').label, 'Menyimpan...');
-  assert.equal(getSaveStatusCopy('unsaved').label, 'Belum tersimpan');
+  assert.equal(getSaveStatusCopy('unsaved').label, 'Belum disimpan');
   assert.equal(getSaveStatusCopy('unsaved').showRetry, true);
-  assert.equal(getSaveStatusCopy('offline', 3).label, 'Menunggu koneksi (3)');
+  assert.equal(getSaveStatusCopy('offline', 3).label, 'Menunggu internet (3)');
   assert.equal(getSaveStatusCopy('error').tone, 'danger');
 });
 

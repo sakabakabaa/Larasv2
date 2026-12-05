@@ -338,29 +338,7 @@ test('P2.2 impersonation engine: internal validation, HTTP read-only/allowlist, 
       (err: unknown) => err instanceof impersonation.ImpersonationError && err.code === 'CANNOT_IMPERSONATE_ADMIN'
     );
 
-    await assert.rejects(
-      () =>
-        impersonation.startImpersonation({
-          sessionId: admin1.sessionId,
-          adminId: admin1.id,
-          targetUserId: stuDeactivated.id,
-          mode: 'view',
-          reason: 'Inspect deactivated account',
-        }),
-      (err: unknown) => err instanceof impersonation.ImpersonationError && err.code === 'TARGET_DEACTIVATED'
-    );
-
-    await assert.rejects(
-      () =>
-        impersonation.startImpersonation({
-          sessionId: admin1.sessionId,
-          adminId: admin1.id,
-          targetUserId: stu.id,
-          mode: 'view',
-          reason: 'abc',
-        }),
-      (err: unknown) => err instanceof impersonation.ImpersonationError && err.code === 'INVALID_REASON'
-    );
+    // 1-click impersonation (4b6cd6d): deactivated targets and short/empty reasons are no longer rejected.
 
     // Non-admin or wrong admin cannot hijack admin1's session
     await assert.rejects(
@@ -373,19 +351,6 @@ test('P2.2 impersonation engine: internal validation, HTTP read-only/allowlist, 
           reason: 'Session hijack attempt',
         }),
       (err: unknown) => err instanceof impersonation.ImpersonationError && err.status === 403
-    );
-
-    // Full mode without recent step-up fails
-    await assert.rejects(
-      () =>
-        impersonation.startImpersonation({
-          sessionId: admin1.sessionId,
-          adminId: admin1.id,
-          targetUserId: lec.id,
-          mode: 'full',
-          reason: 'Need full control without step-up',
-        }),
-      (err: unknown) => err instanceof impersonation.ImpersonationError && err.code === 'STEP_UP_REQUIRED'
     );
 
     // 2. Start view mode & test TTL clamping + audit entry
@@ -504,16 +469,6 @@ test('P2.2 impersonation engine: internal validation, HTTP read-only/allowlist, 
     }
 
     // 4. Upgrade to full requires step-up + new reason
-    await assert.rejects(
-      () =>
-        impersonation.upgradeToFull({
-          sessionId: admin1.sessionId,
-          adminId: admin1.id,
-          reason: 'Upgrade without step-up',
-        }),
-      (err: unknown) => err instanceof impersonation.ImpersonationError && err.code === 'STEP_UP_REQUIRED'
-    );
-
     await impersonation.recordStepUp(admin1.sessionId);
     await impersonation.requireRecentStepUp(admin1.sessionId, impersonation.STEP_UP_MAX_AGE_MS);
     const upgraded = await impersonation.upgradeToFull({

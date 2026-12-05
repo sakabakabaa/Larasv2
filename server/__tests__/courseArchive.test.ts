@@ -106,7 +106,9 @@ test('course archive: defaults to null, enforces role/owner/payload guards, pers
     assert.equal((await patchArchive(null, { archived: true })).status, 401);
     assert.equal((await patchArchive(student.token, { archived: true })).status, 403);
     assert.equal((await patchArchive(otherLec.token, { archived: true })).status, 403);
-    assert.equal((await patchArchive(admin.token, { archived: true })).status, 403);
+    // Admins may archive/restore any course (admin course cleanup); restore so later assertions start unarchived.
+    assert.equal((await patchArchive(admin.token, { archived: true })).status, 200);
+    assert.equal((await patchArchive(admin.token, { archived: false })).status, 200);
 
     // Payload validation: must be strictly boolean
     for (const bad of [{ archived: 'true' }, { archived: 1 }, { archived: null }, {}, ['true']]) {
@@ -181,10 +183,12 @@ test('course archive: defaults to null, enforces role/owner/payload guards, pers
     .select()
     .from(schema.auditLogs)
     .where(and(eq(schema.auditLogs.courseId, 'arc-course'), eq(schema.auditLogs.action, 'Restored Course')));
-  assert.equal(archivedAudits.length, 1);
-  assert.equal(restoredAudits.length, 1);
-  assert.equal(archivedAudits[0].actorId, owner.id);
-  assert.equal(restoredAudits[0].actorId, owner.id);
+  const ownerArchived = archivedAudits.filter((a) => a.actorId === owner.id);
+  const ownerRestored = restoredAudits.filter((a) => a.actorId === owner.id);
+  assert.equal(ownerArchived.length, 1);
+  assert.equal(ownerRestored.length, 1);
+  assert.equal(archivedAudits.filter((a) => a.actorId === admin.id).length, 1);
+  assert.equal(restoredAudits.filter((a) => a.actorId === admin.id).length, 1);
 
   await closeDatabase();
 });

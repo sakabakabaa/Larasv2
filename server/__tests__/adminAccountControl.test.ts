@@ -325,14 +325,15 @@ test('P2.3 admin account control endpoints, HTTP impersonation endpoints, role i
     assert.ok(sentEmails.some((e) => e.to === 'ac-stu1-updated@example.test'));
 
     // 7. HTTP Impersonation endpoints: start (view), read-only enforcement, upgrade (full), stop, expiry
-    // Deactivated target without confirmDeactivated fails
+    // Deactivated target without confirmDeactivated is allowed
     const deactImpBlocked = await req(admin.token, 'POST', '/api/admin/impersonation/start', {
       userId: stuDeact.id,
       mode: 'view',
       reason: 'Checking deactivated without confirm',
     });
-    assert.equal(deactImpBlocked.status, 403);
-    assert.equal(((await deactImpBlocked.json()) as { code?: string }).code, 'TARGET_DEACTIVATED');
+    // 1-click impersonation (4b6cd6d) no longer requires confirmDeactivated
+    assert.equal(deactImpBlocked.status, 200);
+    assert.equal((await req(admin.token, 'POST', '/api/admin/impersonation/stop', {})).status, 200);
 
     // Start 'view' impersonation targeting stu
     const startViewRes = await req(admin.token, 'POST', '/api/admin/impersonation/start', {

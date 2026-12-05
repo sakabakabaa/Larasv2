@@ -72,7 +72,7 @@ test('errorScrubbing removes emails, URL secrets/queries, tokens, long digits, a
   assert.equal(formatErrorReferenceCode('req_abcd1234efgh'), 'req_abcd');
   assert.equal(
     appendServerErrorReference('Gagal menyimpan.', 500, 'req_abcd1234efgh'),
-    'Gagal menyimpan. · Kode referensi: req_abcd'
+    'Gagal menyimpan. · Kode: req_abcd'
   );
   assert.equal(
     appendServerErrorReference('Input tidak valid.', 400, 'req_abcd1234efgh'),
@@ -88,7 +88,7 @@ test('errorScrubbing removes emails, URL secrets/queries, tokens, long digits, a
       }),
       'Fallback'
     ),
-    'Layanan bermasalah. · Kode referensi: req_xyz9'
+    'Layanan bermasalah. · Kode: req_xyz9'
   );
   assert.equal(
     formatApiErrorForToast(
