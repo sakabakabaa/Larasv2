@@ -1579,5 +1579,21 @@ export function createMockAdminApi(store: MockStore): AdminApi {
         },
       };
     },
+    async runAdminCommand(query, locale = 'id') {
+      return {
+        ok: true as const,
+        data: {
+          query,
+          generatedAt: new Date().toISOString(),
+          source: 'rules' as const,
+          answer:
+            locale === 'en'
+              ? `Mock command result for "${query}".`
+              : `Hasil perintah mock untuk "${query}".`,
+          items: [],
+          proposedMutation: null,
+        },
+      };
+    },
   };
 }

@@ -3,6 +3,7 @@ import type {
   AdminOpsDigestDTO,
 } from '../../shared/adminAi';
 import type { TicketCopilotProposalDTO } from '../../shared/adminTicketCopilot';
+import type { AdminCommandResultDTO } from '../../shared/adminCommand';
 import {
   AcademicCalendarEvent,
   AcademicCalendarEventCategory,
@@ -1250,6 +1251,10 @@ export interface AdminApi {
       maskedTargetEmail: string | null;
     }>
   >;
+  runAdminCommand(
+    query: string,
+    locale?: 'en' | 'id'
+  ): Promise<Result<AdminCommandResultDTO>>;
   listTickets(params?: AdminTicketsListParams): Promise<Result<AdminTicketsListResponse>>;
   getTicketDetail(ref: string): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
   updateTicket(

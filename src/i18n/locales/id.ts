@@ -6725,6 +6725,20 @@ export const id: Record<TranslationKey, string> = {
   'adminSupport.copilot.resetSentToast': 'Tautan reset kata sandi dikirim ke {email} dan balasan terkirim.',
   'adminSupport.copilot.repliedToast': 'Balasan terkirim dan status tiket diperbarui.',
   'adminSupport.copilot.failedToast': 'Gagal menjalankan Copilot Tiket AI.',
+  'adminAi.cmd.askLabel': 'Tanya AI Admin: "{query}"',
+  'adminAi.cmd.askHint': 'Cari mata kuliah, pengguna, tiket, galat, atau usulkan aksi massal',
+  'adminAi.cmd.askShortcut': 'Shift+Enter',
+  'adminAi.cmd.running': 'Menjalankan AI Admin...',
+  'adminAi.cmd.tryExamples': 'Coba tanyakan:',
+  'adminAi.cmd.exUnlinked': 'Mata kuliah belum terhubung',
+  'adminAi.cmd.exTickets': 'Tiket dukungan terbuka',
+  'adminAi.cmd.exErrors': 'Galat 24 jam terakhir',
+  'adminAi.cmd.confirmApply': 'Konfirmasi & Terapkan',
+  'adminAi.cmd.applying': 'Menerapkan...',
+  'adminAi.cmd.appliedToast': 'Diterapkan: {label}',
+  'adminAi.cmd.failedToast': 'Gagal menjalankan perintah AI Admin.',
+  'adminAi.cmd.clearResult': 'Kembali ke pencarian',
+  'palette.meta.academicCalendar': 'Semester akademik, libur, dan jadwal ujian',
 };
 
 export default id;

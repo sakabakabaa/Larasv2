@@ -311,5 +311,13 @@ export function createRealAdminApi(): AdminApi {
         return res;
       });
     },
+    runAdminCommand(query, locale) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/admin/ai/command', {
+          method: 'POST',
+          body: { query, locale: locale ?? 'id' },
+        })
+      );
+    },
   };
 }

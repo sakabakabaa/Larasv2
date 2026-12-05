@@ -6722,6 +6722,20 @@ export const en = {
   'adminSupport.copilot.resetSentToast': 'Password reset link sent to {email} and reply posted.',
   'adminSupport.copilot.repliedToast': 'Reply sent and ticket status updated.',
   'adminSupport.copilot.failedToast': 'Could not run AI Ticket Copilot.',
+  'adminAi.cmd.askLabel': 'Ask Admin AI: "{query}"',
+  'adminAi.cmd.askHint': 'Query live courses, users, tickets, errors, or propose bulk actions',
+  'adminAi.cmd.askShortcut': 'Shift+Enter',
+  'adminAi.cmd.running': 'Running Admin AI...',
+  'adminAi.cmd.tryExamples': 'Try asking:',
+  'adminAi.cmd.exUnlinked': 'Unlinked courses',
+  'adminAi.cmd.exTickets': 'Open support tickets',
+  'adminAi.cmd.exErrors': 'Errors in last 24h',
+  'adminAi.cmd.confirmApply': 'Confirm & Apply',
+  'adminAi.cmd.applying': 'Applying...',
+  'adminAi.cmd.appliedToast': 'Applied: {label}',
+  'adminAi.cmd.failedToast': 'Could not run Admin AI command.',
+  'adminAi.cmd.clearResult': 'Back to search',
+  'palette.meta.academicCalendar': 'Academic terms, holidays, and exam periods',
 } as const;
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';

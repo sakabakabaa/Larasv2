@@ -1,9 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ClipboardList, Radio, Search, Users, X } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  ClipboardList,
+  Loader2,
+  Radio,
+  Search,
+  Sparkles,
+  Users,
+  X,
+} from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { useT, type TKey } from '../i18n';
+import { useI18n, type TKey } from '../i18n';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 import { AnimatedModal } from './motion';
 import { formatCourseTerm } from '../shared/courseOverview';
+import type { AdminCommandAction, AdminCommandResultDTO } from '../shared/adminCommand';
 
 type SearchKind = 'navigation' | 'course' | 'liveClass' | 'assignment' | 'lesson' | 'student';
 
@@ -37,11 +50,15 @@ export const CommandPalette: React.FC = () => {
     liveSessions,
     students,
     navigate,
+    pushToast,
   } = useLMS();
-  const t = useT();
+  const { t, locale } = useI18n();
 
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [adminAiResult, setAdminAiResult] = useState<AdminCommandResultDTO | null>(null);
+  const [adminAiLoading, setAdminAiLoading] = useState(false);
+  const [adminAiApplying, setAdminAiApplying] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -61,9 +78,76 @@ export const CommandPalette: React.FC = () => {
     if (searchOpen) {
       setQuery('');
       setSelectedIdx(0);
+      setAdminAiResult(null);
+      setAdminAiLoading(false);
+      setAdminAiApplying(false);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [searchOpen]);
+
+  const executeAdminAction = (action: AdminCommandAction) => {
+    if (action.kind !== 'navigate') return;
+    if (action.view === 'dukungan' && action.ticketRef) {
+      navigate({ view: 'dukungan', ticketRef: action.ticketRef });
+    } else if (action.view === 'admin_user' && action.userId) {
+      navigate({ view: 'admin_user', userId: action.userId });
+    } else if (action.view === 'galat' && action.preset) {
+      navigate({ view: 'galat', preset: action.preset });
+    } else if (action.view !== 'admin_user') {
+      navigate({ view: action.view });
+    }
+    setSearchOpen(false);
+  };
+
+  const handleRunAdminAi = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? query).trim();
+    if (role !== 'admin' || !q) return;
+    if (overrideQuery) setQuery(overrideQuery);
+    setAdminAiLoading(true);
+    try {
+      const res = unwrapResult(
+        await api.admin.runAdminCommand(q, locale === 'en' ? 'en' : 'id')
+      );
+      setAdminAiResult(res);
+    } catch {
+      pushToast(t('adminAi.cmd.failedToast'), 'error');
+    } finally {
+      setAdminAiLoading(false);
+    }
+  };
+
+  const handleApplyAdminMutation = async () => {
+    if (!adminAiResult?.proposedMutation) return;
+    const mutation = adminAiResult.proposedMutation;
+    setAdminAiApplying(true);
+    try {
+      if (mutation.action.kind === 'assign_courses_term') {
+        unwrapResult(
+          await api.admin.assignCoursesTerm(
+            {
+              courseIds: mutation.action.courseIds,
+              termId: mutation.action.termId,
+              ...(mutation.action.curriculumSemester !== undefined
+                ? { curriculumSemester: mutation.action.curriculumSemester }
+                : {}),
+            },
+            generateRequestId()
+          )
+        );
+      } else if (mutation.action.kind === 'archive_courses') {
+        for (const courseId of mutation.action.courseIds) {
+          unwrapResult(await api.courses.setCourseArchived(courseId, true, generateRequestId()));
+        }
+      }
+      pushToast(t('adminAi.cmd.appliedToast', { label: mutation.label }), 'success');
+      setSearchOpen(false);
+      navigate({ view: 'admin_courses' });
+    } catch {
+      pushToast(t('adminAi.cmd.failedToast'), 'error');
+    } finally {
+      setAdminAiApplying(false);
+    }
+  };
 
   const results = useMemo<SearchResult[]>(() => {
     const q = query.trim().toLowerCase();
@@ -76,6 +160,7 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-dukungan', label: t('nav.item.dukungan'), meta: t('palette.meta.support'), onSelect: () => navigate({ view: 'dukungan' }) },
             { id: 'nav-pengguna', label: t('nav.item.pengguna'), meta: t('palette.meta.users'), onSelect: () => navigate({ view: 'pengguna' }) },
             { id: 'nav-admin-courses', label: t('nav.item.adminCourses'), meta: t('palette.meta.adminCourses'), onSelect: () => navigate({ view: 'admin_courses' }) },
+            { id: 'nav-academic-calendar', label: t('nav.item.academicCalendar'), meta: t('palette.meta.academicCalendar'), onSelect: () => navigate({ view: 'academic_calendar' }) },
             { id: 'nav-ai-providers', label: t('nav.item.aiProviders'), meta: t('palette.meta.aiProviders'), onSelect: () => navigate({ view: 'ai_providers' }) },
             { id: 'nav-audit', label: t('nav.item.audit'), meta: t('palette.meta.audit'), onSelect: () => navigate({ view: 'audit' }) },
             { id: 'nav-galat', label: t('nav.item.galat'), meta: t('palette.meta.errors'), onSelect: () => navigate({ view: 'galat' }) },
@@ -201,7 +286,7 @@ export const CommandPalette: React.FC = () => {
     }
 
     return out.slice(0, 12);
-  }, [query, courses, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen, t]);
+  }, [query, courses, academicTerms, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen, t]);
 
   const iconFor = (kind: SearchKind) => {
     if (kind === 'course' || kind === 'navigation') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
@@ -219,43 +304,186 @@ export const CommandPalette: React.FC = () => {
       containerClassName="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-start justify-center pt-[12vh] px-4"
       panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden"
     >
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-3">
+      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-3">
+        {adminAiLoading ? (
+          <Loader2 className="w-4 h-4 text-[var(--brand-text)] animate-spin shrink-0" />
+        ) : (
           <Search className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedIdx(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSelectedIdx((i) => Math.min(results.length - 1, i + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSelectedIdx((i) => Math.max(0, i - 1));
-              } else if (e.key === 'Enter' && results[selectedIdx]) {
-                e.preventDefault();
-                results[selectedIdx].onSelect();
-                setSearchOpen(false);
-              }
-            }}
-            placeholder={role === 'admin' ? t('palette.placeholderAdmin') : t('palette.placeholder')}
-            className="flex-1 text-sm bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => setSearchOpen(false)}
-            className="p-1 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        )}
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setSelectedIdx(0);
+            if (adminAiResult) setAdminAiResult(null);
+          }}
+          onKeyDown={(e) => {
+            if (role === 'admin' && e.key === 'Enter' && (e.shiftKey || results.length === 0) && query.trim()) {
+              e.preventDefault();
+              void handleRunAdminAi();
+              return;
+            }
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSelectedIdx((i) => Math.min(results.length - 1, i + 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSelectedIdx((i) => Math.max(0, i - 1));
+            } else if (e.key === 'Enter' && results[selectedIdx]) {
+              e.preventDefault();
+              results[selectedIdx].onSelect();
+              setSearchOpen(false);
+            }
+          }}
+          placeholder={role === 'admin' ? t('palette.placeholderAdmin') : t('palette.placeholder')}
+          className="flex-1 text-sm bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => setSearchOpen(false)}
+          className="p-1 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
+      {/* Admin AI quick prompt chips when query is empty */}
+      {role === 'admin' && !query.trim() && !adminAiResult && (
+        <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-ink-3)] mr-0.5">
+            <Sparkles className="w-3 h-3 text-[var(--brand-text)]" aria-hidden="true" />
+            {t('adminAi.cmd.tryExamples')}
+          </span>
+          {[
+            t('adminAi.cmd.exUnlinked'),
+            t('adminAi.cmd.exTickets'),
+            t('adminAi.cmd.exErrors'),
+          ].map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              onClick={() => void handleRunAdminAi(ex)}
+              className="px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Admin AI Command Result View */}
+      {role === 'admin' && adminAiResult ? (
+        <div className="max-h-96 overflow-y-auto p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                <span className="text-[10px] font-mono text-[var(--text-ink-3)]">
+                  {adminAiResult.source === 'ai' && adminAiResult.modelUsed
+                    ? t('adminAi.digest.sourceAi', { model: adminAiResult.modelUsed })
+                    : t('adminAi.digest.sourceRules')}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-[var(--text-ink)] leading-relaxed">
+                {adminAiResult.answer}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAdminAiResult(null)}
+              className="text-[11px] font-medium text-[var(--brand-text)] hover:underline shrink-0"
+            >
+              {t('adminAi.cmd.clearResult')}
+            </button>
+          </div>
+
+          {adminAiResult.proposedMutation && (
+            <div className="rounded-xl border border-[var(--brand-action)]/35 bg-[var(--brand-tint)]/50 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--text-ink)]">
+                    {adminAiResult.proposedMutation.label}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-ink-2)] mt-0.5">
+                    {adminAiResult.proposedMutation.summary}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={adminAiApplying}
+                  onClick={() => void handleApplyAdminMutation()}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--brand-action)] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-50 shrink-0"
+                >
+                  {adminAiApplying ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {adminAiApplying ? t('adminAi.cmd.applying') : t('adminAi.cmd.confirmApply')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {adminAiResult.items.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden">
+              {adminAiResult.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => executeAdminAction(item.action)}
+                  className="w-full px-3 py-2 text-left bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2.5 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--text-ink)] truncate">{item.title}</p>
+                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">{item.subtitle}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {item.badge && (
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[10px] font-semibold text-[var(--text-ink-2)]">
+                        {item.badge}
+                      </span>
+                    )}
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
         <div className="max-h-80 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+          {role === 'admin' && query.trim().length >= 2 && (
+            <button
+              type="button"
+              disabled={adminAiLoading}
+              onClick={() => void handleRunAdminAi()}
+              className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 bg-[var(--brand-tint)]/40 hover:bg-[var(--brand-tint)]/70 transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Sparkles className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--brand-text)] truncate">
+                    {adminAiLoading
+                      ? t('adminAi.cmd.running')
+                      : t('adminAi.cmd.askLabel', { query: query.trim() })}
+                  </p>
+                  <p className="text-xs text-[var(--text-ink-2)] truncate">
+                    {t('adminAi.cmd.askHint')}
+                  </p>
+                </div>
+              </div>
+              <kbd className="font-mono text-[10px] text-[var(--text-ink-3)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 shrink-0">
+                {t('adminAi.cmd.askShortcut')}
+              </kbd>
+            </button>
+          )}
+
           {results.length === 0 ? (
-            <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">{t('palette.empty')}</p>
+            role !== 'admin' ? (
+              <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">{t('palette.empty')}</p>
+            ) : null
           ) : (
             results.map((r, idx) => (
               <button
@@ -281,6 +509,7 @@ export const CommandPalette: React.FC = () => {
             ))
           )}
         </div>
+      )}
     </AnimatedModal>
   );
 };

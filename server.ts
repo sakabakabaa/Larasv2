@@ -261,6 +261,10 @@ import {
   maskEmailAddress,
   mergeAiTicketCopilotResponse,
 } from './src/shared/adminTicketCopilot.ts';
+import {
+  interpretAdminCommandDeterministic,
+  mergeAiAdminCommandResponse,
+} from './src/shared/adminCommand.ts';
 import type {
   AcademicCalendarEventCategory,
   AcademicExamKind,
@@ -13013,6 +13017,91 @@ app.post('/api/admin/ai/course-proposals', requireAuth, requireAdmin, async (req
         modelUsed: aiRes.modelUsed,
         providerName: aiRes.providerName,
       });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(merged);
+    } catch {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/ai/command', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawQuery = typeof body.query === 'string' ? body.query.trim() : '';
+    if (!rawQuery || [...rawQuery].length > 300) {
+      return res.status(400).json({ error: 'Query harus diisi (maks 300 karakter).' });
+    }
+    const locale: 'en' | 'id' = body.locale === 'en' ? 'en' : 'id';
+
+    const [overview, courses, terms, ticketsRes, usersRes] = await Promise.all([
+      adminCrmRepo.getAdminOverview(admin.id),
+      adminCrmRepo.listAdminCourses(),
+      academicCalendarRepo.listAcademicTerms(),
+      guestSupportRepo.listAdminTickets({ page: 1, pageSize: 20, adminId: admin.id }),
+      adminCrmRepo.listAdminUsersDirectory({ query: rawQuery, page: 1, pageSize: 10 }),
+    ]);
+
+    const fallback = interpretAdminCommandDeterministic({
+      query: rawQuery,
+      locale,
+      overview,
+      courses,
+      terms,
+      tickets: ticketsRes.tickets,
+      users: usersRes.users,
+    });
+
+    if (!overview.aiStatus.configured) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(fallback);
+    }
+
+    const validCourseIds = new Set(courses.map((c) => c.id));
+    const validTermIds = new Set(terms.map((t) => t.id));
+
+    const promptPayload = {
+      locale,
+      query: rawQuery,
+      baselineAnswer: fallback.answer,
+      matchedItemsCount: fallback.items.length,
+      hasBaselineMutation: Boolean(fallback.proposedMutation),
+      kpis: {
+        openTickets: overview.openTickets,
+        unreadMessages: overview.unreadMessages,
+        errors24h: overview.errors24h,
+        failedAiCalls24h: overview.failedAiCalls24h,
+        notActivated: overview.notActivated,
+      },
+      terms: terms.map((t) => ({ id: t.id, name: t.name, isCurrent: Boolean(t.isCurrent) })),
+      sampleUnlinkedCourses: courses
+        .filter((c) => !c.archivedAt && c.termId === null)
+        .slice(0, 20)
+        .map((c) => ({ id: c.id, code: c.code, title: c.title })),
+    };
+
+    try {
+      const aiRes = await generateTextWithAI({
+        feature: 'lecturerAssistant',
+        lecturerId: admin.id,
+        maxOutputTokens: 500,
+        systemInstruction:
+          locale === 'id'
+            ? 'Anda adalah asisten bilah perintah (Cmd+K) admin LMS. Kembalikan HANYA JSON valid: { answer (1-2 kalimat singkat & akurat berdasarkan data), proposedMutation (opsional atau null; hanya untuk kind="assign_courses_term" dengan termId dan courseIds PERSIS dari data) }. Jangan mengarang angka atau ID.'
+            : 'You are an LMS admin command bar (Cmd+K) assistant. Return ONLY valid JSON: { answer (1-2 concise accurate sentences grounded in the data), proposedMutation (optional or null; only for kind="assign_courses_term" using EXACT termId and courseIds from the data) }. Never invent numbers or IDs.',
+        prompt: `Admin command: ${JSON.stringify(promptPayload)}`,
+      });
+      const merged = mergeAiAdminCommandResponse(
+        aiRes.text,
+        fallback,
+        validCourseIds,
+        validTermIds,
+        { modelUsed: aiRes.modelUsed, providerName: aiRes.providerName }
+      );
       res.setHeader('Cache-Control', 'private, no-store');
       return res.json(merged);
     } catch {
