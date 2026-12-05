@@ -135,7 +135,9 @@ const AppShell: React.FC = () => {
     openChat,
     pushToast,
     isOffline,
+    courses,
     workspaceLoading,
+    workspaceError,
     sessionExpired,
     setSessionExpired,
     login,
@@ -262,7 +264,10 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (authLoading) {
+  if (
+    authLoading ||
+    (authUser && !authUser.mustChangePassword && workspaceLoading && courses.length === 0 && !workspaceError)
+  ) {
     return <LogoLoader fullScreen label={t('states.loading.appShell')} />;
   }
 

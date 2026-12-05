@@ -10,6 +10,7 @@ import {
   Copy,
   FilePlus2,
   FileText,
+  FileUp,
   Layers,
   MessageSquare,
   Paperclip,
@@ -28,6 +29,7 @@ import type { ActiveRoute } from '../../shared/navigation';
 import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
+  LecturerAssistantAttachmentInput,
   LecturerAssistantToolAction,
 } from '../../shared/lecturerAssistant';
 import {
@@ -211,9 +213,20 @@ interface StudioChatCanvasProps {
   onUnpinFile: (fileId: string) => void;
   onUnpinWeek: (week: number) => void;
   onOpenContextPicker: () => void;
+  attachedPdf?: LecturerAssistantAttachmentInput | null;
+  onAttachPdf?: (att: LecturerAssistantAttachmentInput | null) => void;
+  onAttachmentError?: (msg: string) => void;
   ungradedCount: number;
   upcomingLiveTitle?: string | null;
 }
+
+const ALLOWED_PDF_MIMES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 const MODE_OPTIONS: Array<{
   id: LecturerAssistantToolAction;
@@ -265,7 +278,16 @@ const MODE_OPTIONS: Array<{
   },
 ];
 
-function getLoadingCopy(mode: LecturerAssistantToolAction, isEn: boolean): string {
+function getLoadingCopy(
+  mode: LecturerAssistantToolAction,
+  isEn: boolean,
+  hasAttachedPdf: boolean
+): string {
+  if (hasAttachedPdf) {
+    return isEn
+      ? 'Reading RPS PDF & mapping course outcomes, 16 weeks, and assessments…'
+      : 'Membaca PDF RPS & memetakan CPL, CPMK, minggu kuliah, dan penilaian…';
+  }
   switch (mode) {
     case 'build_visual':
       return isEn
@@ -315,6 +337,9 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   onUnpinFile,
   onUnpinWeek,
   onOpenContextPicker,
+  attachedPdf = null,
+  onAttachPdf,
+  onAttachmentError,
   ungradedCount,
   upcomingLiveTitle,
 }) => {
@@ -323,11 +348,57 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   const { reducedMotion } = useMotionPreference();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const prevTurnCountRef = useRef<number>(turns.length);
   const [unseenCount, setUnseenCount] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+
+  const handleFilePicked = (file: File | null | undefined) => {
+    if (!file || !onAttachPdf) return;
+    const mime =
+      (file.type || '').toLowerCase() ||
+      (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : '');
+    if (!ALLOWED_PDF_MIMES.has(mime)) {
+      onAttachmentError?.(
+        isEn
+          ? 'Please upload a PDF or image (PNG, JPG, WebP) of your RPS.'
+          : 'Unggah file PDF atau gambar (PNG, JPG, WebP) dokumen RPS.'
+      );
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      onAttachmentError?.(
+        isEn ? 'File exceeds the 10 MB limit.' : 'Ukuran file melebihi batas 10 MB.'
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = raw.includes(',') ? raw.split(',')[1] : raw;
+      if (!base64) {
+        onAttachmentError?.(
+          isEn ? 'Could not read the selected file.' : 'Gagal membaca file yang dipilih.'
+        );
+        return;
+      }
+      onAttachPdf({
+        fileName: file.name,
+        mimeType: mime,
+        contentBase64: base64,
+      });
+      textareaRef.current?.focus();
+    };
+    reader.onerror = () => {
+      onAttachmentError?.(
+        isEn ? 'Could not read the selected file.' : 'Gagal membaca file yang dipilih.'
+      );
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Inline Edit & Resend state for user bubbles
   const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
@@ -602,7 +673,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!loading && input.trim()) {
+      if (!loading && (input.trim() || attachedPdf)) {
         onSend();
       }
     }
@@ -635,8 +706,8 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                 <p className="text-xs sm:text-sm text-[var(--text-ink-3)] max-w-lg mx-auto">
                   {termLabel ? `${termLabel} · ` : ''}
                   {isEn
-                    ? 'Build interactive Lessons, Assignments, and Live Class blocks with live preview, draft RPS weeks, or query class data.'
-                    : 'Bangun Materi, Tugas, dan Kelas Live interaktif di Visual Builder dengan pratinjau langsung, rancang RPS, atau tinjau data kelas.'}
+                    ? 'Build interactive Lessons, Assignments, and Live Class blocks with live preview, create a new course from an RPS PDF, or query class data.'
+                    : 'Bangun Materi, Tugas, dan Kelas Live interaktif, buat mata kuliah baru dari PDF RPS, atau tinjau data kelas.'}
                 </p>
               </div>
 
@@ -663,6 +734,36 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   );
                 })}
               </div>
+
+              {onAttachPdf && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full p-4 rounded-2xl border border-dashed border-[var(--brand-action)]/40 bg-[var(--brand-tint)]/40 hover:bg-[var(--brand-tint)]/70 transition-colors flex items-center justify-between gap-3 text-left disabled:opacity-50"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-[var(--brand-action)] text-white inline-flex items-center justify-center shrink-0">
+                      <FileUp className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold text-[var(--text-ink)]">
+                        {isEn
+                          ? 'Create a new course & map full RPS from PDF'
+                          : 'Buat mata kuliah baru & petakan RPS lengkap dari PDF'}
+                      </p>
+                      <p className="text-xs text-[var(--text-ink-3)] truncate">
+                        {isEn
+                          ? 'Upload your university RPS PDF — extracts CPL, CPMK, Sub-CPMK, all 16 weeks, and assessments'
+                          : 'Unggah dokumen PDF RPS — otomatis memetakan CPL, CPMK, Sub-CPMK, 16 minggu, dan penilaian'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] text-xs font-semibold text-[var(--brand-text)] shrink-0 shadow-xs">
+                    {isEn ? 'Upload PDF' : 'Unggah PDF'}
+                  </span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-5 pb-4">
@@ -726,8 +827,14 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          <div className="rounded-2xl rounded-br-md px-4 py-3 bg-[var(--brand-action)] text-white text-xs sm:text-sm leading-relaxed whitespace-pre-wrap shadow-xs">
-                            {turn.text}
+                          <div className="rounded-2xl rounded-br-md px-4 py-3 bg-[var(--brand-action)] text-white text-xs sm:text-sm leading-relaxed whitespace-pre-wrap shadow-xs space-y-1.5">
+                            {turn.attachmentName && (
+                              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/15 text-[11px] font-medium max-w-full">
+                                <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{turn.attachmentName}</span>
+                              </div>
+                            )}
+                            <div>{turn.text}</div>
                           </div>
                         </div>
                       )
@@ -914,7 +1021,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   </span>
                   <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-surface)] shadow-xs inline-flex items-center gap-2.5 text-xs text-[var(--text-ink-3)]">
                     <ChatTypingWave open={loading} />
-                    <span>{getLoadingCopy(toolAction, isEn)}</span>
+                    <span>{getLoadingCopy(toolAction, isEn, Boolean(attachedPdf))}</span>
                   </div>
                 </div>
               )}
@@ -1041,24 +1148,83 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
           </AnimatePresence>
 
           {/* Unified Floating Composer Card */}
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm px-3.5 pt-2.5 pb-2 focus-within:border-[var(--brand-action)] focus-within:ring-2 focus-within:ring-[var(--brand-action)]/15 transition-all">
+          <div
+            onDragOver={(e) => {
+              if (!onAttachPdf) return;
+              e.preventDefault();
+              if (!dragActive) setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              if (!onAttachPdf) return;
+              e.preventDefault();
+              setDragActive(false);
+              const file = e.dataTransfer?.files?.[0];
+              if (file) handleFilePicked(file);
+            }}
+            className={`rounded-2xl border bg-[var(--bg-surface)] shadow-sm px-3.5 pt-2.5 pb-2 focus-within:border-[var(--brand-action)] focus-within:ring-2 focus-within:ring-[var(--brand-action)]/15 transition-all ${
+              dragActive
+                ? 'border-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/25 bg-[var(--brand-tint)]/20'
+                : 'border-[var(--border-subtle)]'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleFilePicked(file);
+                e.target.value = '';
+              }}
+            />
+
+            {attachedPdf && (
+              <div className="mb-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--brand-tint)]/70 border border-[var(--brand-action)]/25 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileUp className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                  <span className="font-semibold text-[var(--text-ink)] truncate">
+                    {attachedPdf.fileName}
+                  </span>
+                  <span className="text-[10.5px] text-[var(--text-ink-3)] shrink-0">
+                    {isEn ? 'RPS PDF ready to map' : 'PDF RPS siap dipetakan'}
+                  </span>
+                </div>
+                {onAttachPdf && !loading && (
+                  <button
+                    type="button"
+                    onClick={() => onAttachPdf(null)}
+                    aria-label={isEn ? 'Remove attached PDF' : 'Hapus lampiran PDF'}
+                    className="p-0.5 rounded-md text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-black/10"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
             <textarea
               ref={textareaRef}
               rows={1}
               value={input}
               onChange={(e) => onChangeInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={loading || !course}
+              disabled={loading || (!course && !attachedPdf && !onAttachPdf)}
               placeholder={
-                !course
+                attachedPdf
                   ? isEn
-                    ? 'Select a course first…'
-                    : 'Pilih kelas terlebih dahulu…'
-                  : toolAction === 'build_visual'
-                    ? t('aiStudio.visualBuilder.composerPlaceholder')
-                    : isEn
-                      ? `Ask or type / for workflows in ${course.code}…`
-                      : `Tanya atau ketik / untuk alur cepat di ${course.code}…`
+                    ? 'Add optional instructions or press Enter to create course & map RPS…'
+                    : 'Tambah instruksi opsional atau tekan Enter untuk buat mata kuliah & petakan RPS…'
+                  : !course
+                    ? isEn
+                      ? 'Upload an RPS PDF to create your first course…'
+                      : 'Unggah PDF RPS untuk membuat mata kuliah pertama…'
+                    : toolAction === 'build_visual'
+                      ? t('aiStudio.visualBuilder.composerPlaceholder')
+                      : isEn
+                        ? `Ask, drop an RPS PDF, or type / for workflows in ${course.code}…`
+                        : `Tanya, seret PDF RPS, atau ketik / untuk alur cepat di ${course.code}…`
               }
               className="w-full resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
             />
@@ -1129,6 +1295,28 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   </AnimatedPopover>
                 </div>
 
+                {/* Upload RPS PDF button */}
+                {onAttachPdf && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => fileInputRef.current?.click()}
+                    title={
+                      isEn
+                        ? 'Upload RPS PDF to create a new course & map full RPS'
+                        : 'Unggah PDF RPS untuk membuat mata kuliah baru & petakan RPS'
+                    }
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-colors disabled:opacity-45 ${
+                      attachedPdf
+                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                        : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                    }`}
+                  >
+                    <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">RPS PDF</span>
+                  </button>
+                )}
+
                 {/* Pin context button */}
                 <button
                   type="button"
@@ -1178,7 +1366,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     type="button"
                     whileTap={reducedMotion ? undefined : { scale: 0.94 }}
                     transition={IMESSAGE_MICRO_SPRING}
-                    disabled={loading || !input.trim() || !course}
+                    disabled={loading || (!input.trim() && !attachedPdf) || (!course && !attachedPdf)}
                     onClick={() => onSend()}
                     aria-label={isEn ? 'Send message' : 'Kirim pesan'}
                     className="btn-brand w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0 disabled:opacity-45"

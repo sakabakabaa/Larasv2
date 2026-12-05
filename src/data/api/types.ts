@@ -107,6 +107,7 @@ import type {
   LecturerActionProposal,
   LecturerActionType,
   LecturerActivePageContext,
+  LecturerAssistantAttachmentInput,
   LecturerChatHistoryItem,
 } from '../../shared/lecturerAssistant';
 import type {
@@ -2559,12 +2560,13 @@ export interface AiApi {
     payload: {
       message: string;
       toolAction: string;
-      courseId: string;
+      courseId?: string;
       history?: LecturerChatHistoryItem[];
       agentMode?: boolean;
       activeContext?: LecturerActivePageContext;
       pinnedFileIds?: string[];
       pinnedRpsWeeks?: number[];
+      attachment?: LecturerAssistantAttachmentInput | null;
     },
     requestId: string,
     signal?: AbortSignal

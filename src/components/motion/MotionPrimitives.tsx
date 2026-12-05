@@ -125,7 +125,7 @@ export const AnimatedModal: React.FC<{
 }) => {
   const { reducedMotion } = useMotionPreference();
 
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -157,6 +157,7 @@ export const AnimatedModal: React.FC<{
       )}
     </AnimatePresence>
   );
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
 /**
@@ -186,7 +187,7 @@ export const AnimatedDrawer: React.FC<{
   const { reducedMotion } = useMotionPreference();
   const offset = side === 'left' ? '-100%' : '100%';
 
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -217,6 +218,7 @@ export const AnimatedDrawer: React.FC<{
       )}
     </AnimatePresence>
   );
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
 /**
@@ -632,7 +634,7 @@ export const AnimatedSheet: React.FC<{
 }) => {
   const { reducedMotion } = useMotionPreference();
 
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -663,5 +665,6 @@ export const AnimatedSheet: React.FC<{
       )}
     </AnimatePresence>
   );
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 

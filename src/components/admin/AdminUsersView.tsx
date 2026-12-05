@@ -431,7 +431,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
           {/* Content */}
           {loading && users.length === 0 ? (
             <div className="p-4">
-              <LogoLoader embedded label={t('adminUsers.loading')} />
+              <LogoLoader embedded={hasActiveFilter} label={t('adminUsers.loading')} />
             </div>
           ) : error && users.length === 0 ? (
             <div className="p-4">

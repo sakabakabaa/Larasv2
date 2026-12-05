@@ -157,9 +157,7 @@ export const NotificationsPage: React.FC = () => {
 
       {/* Main content */}
       {notificationsLoading && notifications.length === 0 ? (
-        <div className="bento-card overflow-hidden">
-          <LogoLoader embedded label={t('states.loading.notifications')} />
-        </div>
+        <LogoLoader label={t('states.loading.notifications')} />
       ) : notificationsError ? (
         <div className="bento-card p-8 text-center space-y-3">
           <p className="text-sm font-semibold text-[var(--text-ink)]">

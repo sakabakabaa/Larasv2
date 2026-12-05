@@ -191,7 +191,7 @@ export const AdminOverviewView: React.FC = () => {
       </header>
 
       {loading && !overview ? (
-        <LogoLoader embedded label={t('adminOverview.loading')} />
+        <LogoLoader label={t('adminOverview.loading')} />
       ) : error && !overview ? (
         <ErrorState error={error} contextLabel={t('adminOverview.contextLabel')} onRetry={() => void loadSummary()} />
       ) : !overview ? (

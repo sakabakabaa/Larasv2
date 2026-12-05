@@ -4,6 +4,7 @@ import type {
   AssignmentCategory,
   AttendanceStatus,
   LessonType,
+  RpsPlan,
 } from '../types/lms';
 
 export type LecturerAssistantToolAction =
@@ -12,6 +13,12 @@ export type LecturerAssistantToolAction =
   | 'draft_rps'
   | 'draft_assignment'
   | 'summarize_results';
+
+export interface LecturerAssistantAttachmentInput {
+  fileName: string;
+  mimeType: string;
+  contentBase64: string;
+}
 
 export interface LecturerChatHistoryItem {
   role: 'user' | 'assistant';
@@ -31,6 +38,7 @@ export type VisualBuilderTargetType = 'lesson' | 'assignment' | 'live_class';
 export type VisualBlocksEditMode = 'append' | 'replace';
 
 export type LecturerActionType =
+  | 'create_course_with_rps'
   | 'create_lesson'
   | 'create_assignment'
   | 'create_live_session'
@@ -40,6 +48,21 @@ export type LecturerActionType =
   | 'create_attendance_session'
   | 'update_attendance_cells'
   | 'update_rps_week';
+
+export interface CreateCourseWithRpsActionPayload {
+  code: string;
+  title: string;
+  semester?: string;
+  termId?: string | null;
+  termLabel?: string;
+  curriculumSemester?: number | null;
+  credits?: number | null;
+  scheduleLabel?: string;
+  room?: string;
+  sourceFileName?: string;
+  warnings?: string[];
+  plan: RpsPlan;
+}
 
 export interface CreateLessonActionPayload {
   title: string;
@@ -158,6 +181,7 @@ export interface UpdateRpsWeekActionPayload {
 }
 
 export type LecturerActionPayload =
+  | CreateCourseWithRpsActionPayload
   | CreateLessonActionPayload
   | CreateAssignmentActionPayload
   | CreateLiveSessionActionPayload
@@ -182,7 +206,15 @@ export interface ExecutedLecturerActionResult {
   courseId: string;
   createdId: string;
   title: string;
-  entityKind: 'lesson' | 'assignment' | 'live_session' | 'announcement' | 'exam' | 'attendance' | 'rps';
+  entityKind:
+    | 'course'
+    | 'lesson'
+    | 'assignment'
+    | 'live_session'
+    | 'announcement'
+    | 'exam'
+    | 'attendance'
+    | 'rps';
   draft?: boolean;
   elementCount?: number;
   builderTarget?: {

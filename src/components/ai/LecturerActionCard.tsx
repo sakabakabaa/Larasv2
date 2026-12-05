@@ -26,6 +26,7 @@ import type {
   CreateAnnouncementActionPayload,
   CreateAssignmentActionPayload,
   CreateAttendanceSessionActionPayload,
+  CreateCourseWithRpsActionPayload,
   CreateExamActionPayload,
   CreateLessonActionPayload,
   CreateLiveSessionActionPayload,
@@ -69,6 +70,13 @@ const ACTION_META: Record<
   LecturerActionType,
   { labelId: string; labelEn: string; confirmId: string; confirmEn: string; icon: React.ComponentType<{ className?: string }> }
 > = {
+  create_course_with_rps: {
+    labelId: 'Mata Kuliah Baru + RPS',
+    labelEn: 'New Course + Mapped RPS',
+    confirmId: 'Buat Mata Kuliah & RPS',
+    confirmEn: 'Create Course & Save RPS',
+    icon: BookOpen,
+  },
   create_lesson: {
     labelId: 'Draf Materi Visual',
     labelEn: 'Interactive Lesson Draft',
@@ -332,6 +340,211 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
   };
 
   const renderDetails = () => {
+    if (proposal.actionType === 'create_course_with_rps') {
+      const p = draftPayload as unknown as CreateCourseWithRpsActionPayload;
+      const plan = p.plan;
+      const sections = plan?.sections ?? [];
+      const cplCount = plan?.cplOutcomes?.length ?? 0;
+      const cpmkCount = plan?.cpmkOutcomes?.length ?? 0;
+      const subCount = plan?.subCpmkOutcomes?.length ?? 0;
+      const assessments = plan?.assessmentComponents ?? [];
+      const taskCount = assessments.filter((a) => a.kind === 'task').length;
+      const compCount = assessments.filter((a) => a.kind === 'component').length;
+      const workloadTotal = plan?.courseDetails?.workload?.total;
+
+      return (
+        <div className="space-y-2.5 text-xs">
+          {editing ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="block">
+                <span className="text-[11px] text-[var(--text-ink-3)]">
+                  {isEn ? 'Course Code' : 'Kode Mata Kuliah'}
+                </span>
+                <input
+                  value={p.code ?? ''}
+                  onChange={(e) => handleField('code', e.target.value.toUpperCase())}
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-mono text-[var(--text-ink)]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-[var(--text-ink-3)]">
+                  {isEn ? 'Course Title' : 'Nama Mata Kuliah'}
+                </span>
+                <input
+                  value={p.title ?? ''}
+                  onChange={(e) => handleField('title', e.target.value)}
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-[var(--text-ink-3)]">SKS</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={40}
+                  value={p.credits ?? ''}
+                  onChange={(e) =>
+                    handleField('credits', e.target.value === '' ? null : Number(e.target.value))
+                  }
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-[var(--text-ink-3)]">
+                  {isEn ? 'Curriculum Semester (1-8)' : 'Semester Kurikulum (1-8)'}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={p.curriculumSemester ?? ''}
+                  onChange={(e) =>
+                    handleField(
+                      'curriculumSemester',
+                      e.target.value === '' ? null : Number(e.target.value)
+                    )
+                  }
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-[var(--text-ink-3)]">
+                  {isEn ? 'Term / Semester Label' : 'Periode Semester'}
+                </span>
+                <input
+                  value={p.semester ?? p.termLabel ?? ''}
+                  onChange={(e) => handleField('semester', e.target.value)}
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-[var(--text-ink-3)]">
+                  {isEn ? 'Room (optional)' : 'Ruang (opsional)'}
+                </span>
+                <input
+                  value={p.room ?? ''}
+                  onChange={(e) => handleField('room', e.target.value)}
+                  placeholder="Hall 101"
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono-tabular font-semibold text-[11px]">
+                  {p.code}
+                </span>
+                <p className="font-semibold text-sm text-[var(--text-ink)]">{p.title}</p>
+              </div>
+              <p className="text-[11px] text-[var(--text-ink-3)] font-mono-tabular">
+                {[
+                  p.credits ? `${p.credits} SKS` : null,
+                  p.curriculumSemester ? `Semester ${p.curriculumSemester}` : null,
+                  p.semester || p.termLabel || null,
+                  workloadTotal ? `${workloadTotal} ${isEn ? 'hrs workload' : 'jam workload'}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] font-medium">
+                  {cplCount} CPL
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] font-medium">
+                  {cpmkCount} CPMK
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] font-medium">
+                  {subCount} Sub-CPMK
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-medium">
+                  {sections.length} {isEn ? 'weeks' : 'minggu'}
+                </span>
+                {compCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] font-medium">
+                    {compCount} {isEn ? 'assessments' : 'penilaian'}
+                  </span>
+                )}
+                {taskCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] font-medium">
+                    {taskCount} {isEn ? 'project/task design' : 'rancangan tugas'}
+                  </span>
+                )}
+              </div>
+
+              {sections.length > 0 && (
+                <div className="space-y-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
+                  >
+                    {previewOpen ? (
+                      <EyeOff className="w-3 h-3" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    <span>
+                      {previewOpen
+                        ? isEn
+                          ? 'Hide weekly RPS preview'
+                          : 'Sembunyikan rincian minggu RPS'
+                        : isEn
+                          ? `Preview ${sections.length} mapped RPS weeks`
+                          : `Lihat ${sections.length} minggu RPS yang dipetakan`}
+                    </span>
+                  </button>
+                  {previewOpen && (
+                    <div className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] bg-[var(--bg-canvas)] max-h-56 overflow-y-auto">
+                      {sections.map((sec) => (
+                        <div
+                          key={sec.id}
+                          className="px-2.5 py-1.5 flex items-start justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium text-[var(--text-ink)]">
+                              <span className="font-mono-tabular text-[var(--text-ink-3)] mr-1.5">
+                                W{sec.week}
+                              </span>
+                              {sec.title}
+                              {sec.specialWeek === 'uts' && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-semibold">
+                                  UTS
+                                </span>
+                              )}
+                              {sec.specialWeek === 'uas' && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] text-[10px] font-semibold">
+                                  UAS
+                                </span>
+                              )}
+                            </p>
+                            {sec.topic && sec.topic !== sec.title && (
+                              <p className="text-[10.5px] text-[var(--text-ink-3)] line-clamp-1">
+                                {sec.topic}
+                              </p>
+                            )}
+                          </div>
+                          <div className="text-right shrink-0 font-mono-tabular text-[10px] text-[var(--text-ink-3)]">
+                            {sec.date && <p>{sec.date}</p>}
+                            {sec.details?.assessmentWeight !== undefined && (
+                              <p className="text-[var(--brand-text)] font-semibold">
+                                {sec.details.assessmentWeight}%
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     if (proposal.actionType === 'create_lesson') {
       const p = draftPayload as unknown as CreateLessonActionPayload;
       return (
@@ -999,6 +1212,11 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
 
   const canConfirm =
     !isLocked &&
+    (proposal.actionType !== 'create_course_with_rps' ||
+      (typeof (draftPayload as { code?: unknown }).code === 'string' &&
+        String((draftPayload as { code?: unknown }).code).trim().length > 0 &&
+        typeof (draftPayload as { title?: unknown }).title === 'string' &&
+        String((draftPayload as { title?: unknown }).title).trim().length > 0)) &&
     (proposal.actionType !== 'update_attendance_cells' ||
       (Array.isArray((draftPayload as { changes?: unknown }).changes) &&
         ((draftPayload as { changes?: unknown[] }).changes?.length ?? 0) > 0)) &&

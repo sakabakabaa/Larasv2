@@ -369,6 +369,63 @@ export function createMockAiApi(store: MockStore): AiApi {
     lecturerAssistant(payload, requestId) {
       return store.runMutation('ai.lecturerAssistant', requestId, () => {
         store.assertDosen();
+        if (payload.attachment?.contentBase64) {
+          const mockProposal = {
+            id: `prop-mock-rps-${Date.now().toString(36)}`,
+            actionType: 'create_course_with_rps' as const,
+            courseId: payload.courseId ?? '',
+            summary: `Create course "JR246 · SCHREIBEN A2" with full RPS (16 weeks, 8 CPMKs)`,
+            payload: {
+              code: 'JR246',
+              title: 'SCHREIBEN A2',
+              semester: '2025/2026 Genap',
+              curriculumSemester: 2,
+              credits: 4,
+              sourceFileName: payload.attachment.fileName,
+              plan: {
+                cplOutcomes: [{ code: 'CPL-1', description: 'Mock CPL from RPS PDF' }],
+                cpmkOutcomes: [
+                  {
+                    code: 'CPMK-1',
+                    cplCode: 'CPL-1',
+                    description: 'Mock CPMK from RPS PDF',
+                    linkedSectionIds: ['sec-rps-w1'],
+                    taxonomy: 3,
+                    weight: 10,
+                  },
+                ],
+                subCpmkOutcomes: [
+                  { code: '1.1', cpmkCode: 'CPMK-1', description: 'Mock Sub-CPMK 1.1' },
+                ],
+                sections: [
+                  {
+                    id: 'sec-rps-w1',
+                    week: 1,
+                    title: 'Pertemuan 1',
+                    topic: 'Pengantar Schreiben A2',
+                    cpmkCodes: ['CPMK-1'],
+                    subCpmkCodes: ['1.1'],
+                    learningActivity: 'Diskusi & latihan menulis',
+                    assessmentNote: 'Portofolio (5%)',
+                  },
+                ],
+                assessmentComponents: [
+                  { code: 'UTS', title: 'Ujian Tengah Semester', weight: 15, kind: 'component' as const },
+                  { code: 'UAS', title: 'Ujian Akhir Semester', weight: 15, kind: 'component' as const },
+                ],
+                courseDetails: { credits: 4 },
+              },
+            },
+          };
+          return {
+            output: `Parsed **${payload.attachment.fileName}** into a new course proposal (**JR246 · SCHREIBEN A2**). Review and click Confirm to create it.`,
+            modelUsed: 'mock-ai-studio',
+            toolAction: payload.toolAction,
+            sources: [],
+            toolsUsed: ['extract_course_and_rps_from_pdf'],
+            proposedActions: [mockProposal],
+          };
+        }
         const courseFiles = store.workspace.files.filter(
           (f) => f.courseId === payload.courseId && f.attachedToAI && !f.trashed
         );
@@ -416,17 +473,21 @@ export function createMockAiApi(store: MockStore): AiApi {
         store.assertDosen();
         const raw = (payload.payload ?? {}) as Record<string, unknown>;
         const title =
-          typeof raw.title === 'string' && raw.title.trim()
-            ? raw.title.trim()
-            : typeof raw.targetTitle === 'string' && raw.targetTitle.trim()
-              ? raw.targetTitle.trim()
-              : 'AI Created Item';
+          payload.actionType === 'create_course_with_rps'
+            ? `${String(raw.code ?? 'NEW101')} · ${String(raw.title ?? 'New Course')}`
+            : typeof raw.title === 'string' && raw.title.trim()
+              ? raw.title.trim()
+              : typeof raw.targetTitle === 'string' && raw.targetTitle.trim()
+                ? raw.targetTitle.trim()
+                : 'AI Created Item';
         const targetType =
           raw.targetType === 'lesson' || raw.targetType === 'assignment' || raw.targetType === 'live_class'
             ? raw.targetType
             : undefined;
         const entityKind =
-          payload.actionType === 'create_lesson'
+          payload.actionType === 'create_course_with_rps'
+            ? 'course'
+            : payload.actionType === 'create_lesson'
             ? 'lesson'
             : payload.actionType === 'create_assignment'
             ? 'assignment'
@@ -458,7 +519,7 @@ export function createMockAiApi(store: MockStore): AiApi {
         return {
           ok: true as const,
           actionType: payload.actionType,
-          courseId: payload.courseId,
+          courseId: payload.actionType === 'create_course_with_rps' ? createdId : payload.courseId,
           createdId,
           title,
           entityKind,

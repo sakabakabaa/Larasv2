@@ -176,7 +176,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
       </div>
 
       {loading && !data ? (
-        <LogoLoader embedded label={t('adminUser360.loading')} />
+        <LogoLoader label={t('adminUser360.loading')} />
       ) : error && !data ? (
         <ErrorState
           error={error}

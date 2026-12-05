@@ -1202,49 +1202,53 @@ export const HorizonGlobeBackground: React.FC = () => {
         </div>
       </div>
 
-      {/* Compact Floating Globe Controls */}
-      <div
-        data-globe-controls
-        className="fixed bottom-5 right-5 z-20 hidden sm:inline-flex items-center gap-0.5 p-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 backdrop-blur-md shadow-md"
-      >
-        <button
-          type="button"
-          onClick={() => setIsPaused((p) => !p)}
-          title={isPaused ? 'Resume globe orbit' : 'Pause globe orbit'}
-          aria-label={isPaused ? 'Resume globe orbit' : 'Pause globe orbit'}
-          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
-        >
-          {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => setZoomScale((z) => Math.max(0.85, Number((z - 0.15).toFixed(2))))}
-          disabled={zoomScale <= 0.85}
-          title="Zoom out globe"
-          aria-label="Zoom out globe"
-          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40 transition-colors"
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setZoomScale((z) => Math.min(1.45, Number((z + 0.15).toFixed(2))))}
-          disabled={zoomScale >= 1.45}
-          title="Zoom in globe"
-          aria-label="Zoom in globe"
-          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40 transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => controlActionsRef.current.reset()}
-          title="Reset globe view"
-          aria-label="Reset globe view"
-          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
+      {/* Compact Floating Globe Controls — anchored bottom-left of content column so it never collides with the bottom-right chat dock */}
+      <div className="pointer-events-none sticky top-0 z-20 h-0 w-full">
+        <div className="relative h-[100dvh] w-full">
+          <div
+            data-globe-controls
+            className="pointer-events-auto absolute bottom-5 left-5 hidden sm:inline-flex items-center gap-0.5 p-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 backdrop-blur-md shadow-md"
+          >
+            <button
+              type="button"
+              onClick={() => setIsPaused((p) => !p)}
+              title={isPaused ? 'Resume globe orbit' : 'Pause globe orbit'}
+              aria-label={isPaused ? 'Resume globe orbit' : 'Pause globe orbit'}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomScale((z) => Math.max(0.85, Number((z - 0.15).toFixed(2))))}
+              disabled={zoomScale <= 0.85}
+              title="Zoom out globe"
+              aria-label="Zoom out globe"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40 transition-colors"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomScale((z) => Math.min(1.45, Number((z + 0.15).toFixed(2))))}
+              disabled={zoomScale >= 1.45}
+              title="Zoom in globe"
+              aria-label="Zoom in globe"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => controlActionsRef.current.reset()}
+              title="Reset globe view"
+              aria-label="Reset globe view"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
     </>
   );

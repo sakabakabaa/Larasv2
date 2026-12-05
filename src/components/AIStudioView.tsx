@@ -24,6 +24,7 @@ import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
   LecturerActivePageContext,
+  LecturerAssistantAttachmentInput,
   LecturerAssistantToolAction,
   LecturerChatHistoryItem,
 } from '../shared/lecturerAssistant';
@@ -79,6 +80,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [toolAction, setToolAction] = useState<LecturerAssistantToolAction>('chat');
   const [input, setInput] = useState('');
+  const [attachedPdf, setAttachedPdf] = useState<LecturerAssistantAttachmentInput | null>(null);
   const [loading, setLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<RedactedAiStatus | null>(null);
   const [monthlyUsage, setMonthlyUsage] = useState<LecturerMonthlyUsageSummary | null>(null);
@@ -155,25 +157,26 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     };
   }, [role, refreshLecturerUsage]);
 
+  const threadScopeId = selectedCourseId || '__global__';
+
   // Load multi-thread history when course or user changes
   useEffect(() => {
-    if (!selectedCourseId) return;
-    const loaded = loadStudioThreads(authUser?.id, selectedCourseId);
+    const loaded = loadStudioThreads(authUser?.id, threadScopeId);
     if (loaded.length > 0) {
       setThreads(loaded);
       setActiveThreadId(loaded[0].id);
     } else {
-      const fresh = createEmptyStudioThread(selectedCourseId);
+      const fresh = createEmptyStudioThread(threadScopeId);
       setThreads([fresh]);
       setActiveThreadId(fresh.id);
     }
-  }, [authUser?.id, selectedCourseId]);
+  }, [authUser?.id, threadScopeId]);
 
   // Persist threads on change
   useEffect(() => {
-    if (!selectedCourseId || threads.length === 0) return;
-    saveStudioThreads(authUser?.id, selectedCourseId, threads);
-  }, [authUser?.id, selectedCourseId, threads]);
+    if (threads.length === 0) return;
+    saveStudioThreads(authUser?.id, threadScopeId, threads);
+  }, [authUser?.id, threadScopeId, threads]);
 
   const selectedCourse = useMemo(
     () => courses.find((c) => c.id === selectedCourseId) ?? null,
@@ -383,9 +386,17 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       overrideMode?: LecturerAssistantToolAction,
       baseTurnsOverride?: StudioChatTurn[]
     ) => {
-      const prompt = (overrideText ?? input).trim();
+      const currentAttachment = overrideText ? null : attachedPdf;
+      const rawPrompt = (overrideText ?? input).trim();
+      const prompt =
+        rawPrompt ||
+        (currentAttachment
+          ? isEn
+            ? 'Create a new course and map the full RPS from this PDF.'
+            : 'Buat mata kuliah baru dan petakan seluruh RPS dari dokumen PDF ini.'
+          : '');
       const mode = overrideMode ?? toolAction;
-      if (!prompt || loading || !selectedCourseId || !activeThread) return;
+      if (!prompt || loading || (!selectedCourseId && !currentAttachment) || !activeThread) return;
 
       const baseTurns = baseTurnsOverride ?? activeThread.turns;
       const now = new Date().toISOString();
@@ -394,6 +405,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         role: 'dosen',
         toolAction: mode,
         text: prompt,
+        ...(currentAttachment ? { attachmentName: currentAttachment.fileName } : {}),
         createdAt: now,
       };
 
@@ -407,7 +419,11 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
       const targetThreadId = activeThread.id;
       const shouldAutoTitle = baseTurns.length === 0;
-      const nextTitle = shouldAutoTitle ? deriveThreadTitleFromPrompt(prompt) : activeThread.title;
+      const nextTitle = shouldAutoTitle
+        ? deriveThreadTitleFromPrompt(
+            currentAttachment ? `RPS PDF: ${currentAttachment.fileName}` : prompt
+          )
+        : activeThread.title;
 
       setThreads((prev) =>
         prev
@@ -425,6 +441,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       );
 
       if (!overrideText) setInput('');
+      if (currentAttachment) setAttachedPdf(null);
       if (overrideMode) setToolAction(overrideMode);
       setLoading(true);
       setMobileLeftOpen(false);
@@ -438,10 +455,11 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
             {
               message: prompt,
               toolAction: mode,
-              courseId: selectedCourseId,
+              ...(selectedCourseId ? { courseId: selectedCourseId } : {}),
               history: historyPayload,
               agentMode: true,
               activeContext: activePageContext,
+              ...(currentAttachment ? { attachment: currentAttachment } : {}),
               ...(activeThread.pinnedFileIds.length > 0
                 ? { pinnedFileIds: activeThread.pinnedFileIds }
                 : {}),
@@ -531,6 +549,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     },
     [
       input,
+      attachedPdf,
       toolAction,
       loading,
       selectedCourseId,
@@ -631,6 +650,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         }));
         pushToast(`${isEn ? 'Created' : 'Berhasil'}: ${result.title}`, 'success');
         await refreshWorkspace();
+        if (result.actionType === 'create_course_with_rps' && result.courseId) {
+          setSelectedCourseId(result.courseId);
+        }
         void refreshLecturerUsage(true);
       } catch (err) {
         const msg =
@@ -662,7 +684,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
   const handleOpenExecutedEntity = useCallback(
     (result: ExecutedLecturerActionResult) => {
-      if (result.entityKind === 'lesson') {
+      if (result.entityKind === 'course') {
+        navigate({ view: 'rps', courseId: result.courseId });
+      } else if (result.entityKind === 'lesson') {
         navigate({
           view: 'lesson',
           courseId: result.courseId,
@@ -1016,6 +1040,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
               setMobileRightOpen(true);
             }
           }}
+          attachedPdf={attachedPdf}
+          onAttachPdf={setAttachedPdf}
+          onAttachmentError={(msg) => pushToast(msg, 'error')}
           ungradedCount={ungradedCount}
           upcomingLiveTitle={upcomingLiveTitle}
         />

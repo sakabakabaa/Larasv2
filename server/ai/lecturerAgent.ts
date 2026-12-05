@@ -1,3 +1,4 @@
+import * as academicCalendarRepo from '../repositories/academicCalendarRepo.ts';
 import * as aiSettingsRepo from '../repositories/aiSettingsRepo.ts';
 import * as assignmentsRepo from '../repositories/assignmentsRepo.ts';
 import * as auditRepo from '../repositories/auditRepo.ts';
@@ -7,6 +8,10 @@ import * as enrollmentsRepo from '../repositories/enrollmentsRepo.ts';
 import * as filesRepo from '../repositories/filesRepo.ts';
 import * as liveSessionsRepo from '../repositories/liveSessionsRepo.ts';
 import * as submissionsRepo from '../repositories/submissionsRepo.ts';
+import * as supportRepo from '../repositories/supportRepo.ts';
+import { normalizeRpsPlanPayload } from '../rpsPlanPayload.ts';
+import { validateRpsSections } from '../rpsDiff.ts';
+import { sanitizeExtractedCourseRpsPayload } from '../rpsPdfExtract.ts';
 import { runAgenticChatWithAI, type AgentChatMessage, type AgentToolDeclaration } from '../aiService.ts';
 import { createDefaultElement, makeElementId } from '../../src/data/builderCatalog.ts';
 import { buildDocFromGroups } from '../../src/shared/activityBuilder.ts';
@@ -1860,6 +1865,7 @@ function assertValidVisualPayload(elements: ActivityElement[], activities?: Acti
 }
 
 const ACTIVITY_GENERATION_ACTIONS = new Set<LecturerActionType>([
+  'create_course_with_rps',
   'create_lesson',
   'create_assignment',
   'create_live_session',
@@ -1894,6 +1900,117 @@ async function executeLecturerActionInner(params: {
   const raw = (params.payload ?? {}) as Record<string, unknown>;
 
   switch (actionType) {
+    case 'create_course_with_rps': {
+      const code = normalizeString(raw.code, '', 24).toUpperCase().replace(/\s+/g, '');
+      const title = normalizeString(raw.title, '', 180);
+      if (!code) throw new Error('Course code is required.');
+      if (!title) throw new Error('Course title is required.');
+
+      const requestedTermId = normalizeString(raw.termId, '', 120) || null;
+      let resolvedTerm = requestedTermId
+        ? await academicCalendarRepo.findAcademicTermById(requestedTermId)
+        : await academicCalendarRepo.findCurrentAcademicTerm();
+      if (!resolvedTerm) {
+        const allTerms = await academicCalendarRepo.listAcademicTerms();
+        resolvedTerm = allTerms[0] ?? null;
+      }
+
+      const semesterLabel =
+        normalizeString(raw.semester, '', 80) ||
+        resolvedTerm?.name ||
+        '2025/2026 Genap';
+      const rawCurrSem = Number(raw.curriculumSemester);
+      const curriculumSemester =
+        Number.isInteger(rawCurrSem) && rawCurrSem >= 1 && rawCurrSem <= 8 ? rawCurrSem : null;
+      const rawCredits = Number(raw.credits);
+      const credits =
+        Number.isFinite(rawCredits) && rawCredits >= 0 && rawCredits <= 40 ? rawCredits : null;
+      const scheduleLabel = normalizeString(raw.scheduleLabel, '', 120) || undefined;
+      const room = normalizeString(raw.room, '', 120) || undefined;
+      const sourceFileName = normalizeString(raw.sourceFileName, '', 200) || undefined;
+
+      let validatedPlan;
+      if (raw.plan && typeof raw.plan === 'object' && !Array.isArray(raw.plan)) {
+        const direct = normalizeRpsPlanPayload(raw.plan, (sections) =>
+          validateRpsSections(sections, { allowEmptyTitle: true })
+        );
+        if (direct.ok) {
+          validatedPlan = direct.value;
+        } else {
+          const sanitized = sanitizeExtractedCourseRpsPayload(
+            { ...(raw.plan as Record<string, unknown>), code, title, curriculumSemester, credits },
+            sourceFileName
+          );
+          validatedPlan = sanitized.payload.plan;
+        }
+      } else {
+        const sanitized = sanitizeExtractedCourseRpsPayload(
+          { ...raw, code, title, curriculumSemester, credits },
+          sourceFileName
+        );
+        validatedPlan = sanitized.payload.plan;
+      }
+
+      if (credits !== null) {
+        validatedPlan.courseDetails = {
+          ...validatedPlan.courseDetails,
+          credits,
+        };
+      }
+      if (resolvedTerm?.academicYear && !validatedPlan.courseDetails.academicYear) {
+        validatedPlan.courseDetails = {
+          ...validatedPlan.courseDetails,
+          academicYear: resolvedTerm.academicYear,
+        };
+      }
+
+      const created = await coursesRepo.createCourseRecord({
+        lecturerId: lecturer.id,
+        instructorName: lecturer.name,
+        code,
+        title,
+        semester: semesterLabel,
+        termId: resolvedTerm?.id ?? null,
+        academicYear: resolvedTerm?.academicYear ?? validatedPlan.courseDetails.academicYear,
+        curriculumSemester,
+        scheduleLabel,
+        room,
+      });
+
+      await coursesRepo.updateCoursePlan(created.id, validatedPlan);
+      await supportRepo.createCourseChatThread({
+        courseId: created.id,
+        courseCode: created.code,
+        courseTitle: created.title,
+        participantIds: [lecturer.id],
+      });
+
+      await auditRepo.appendAudit({
+        category: 'ai',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        action: 'AI Action: Created Course with Mapped RPS',
+        target: `${created.code} · ${created.title}`,
+        targetId: created.id,
+        courseId: created.id,
+        details: `Confirmed AI RPS PDF import${sourceFileName ? ` (${sourceFileName})` : ''}: ${validatedPlan.cplOutcomes.length} CPL, ${validatedPlan.cpmkOutcomes.length} CPMK, ${validatedPlan.subCpmkOutcomes.length} Sub-CPMK, ${validatedPlan.sections.length} weeks, ${validatedPlan.assessmentComponents.length} assessments.`,
+      });
+      await recordExecutedAgentTask(
+        created.id,
+        `Mata Kuliah + RPS: ${created.code} ${created.title}`,
+        `Dibuat dari PDF RPS (${validatedPlan.sections.length} minggu, ${validatedPlan.cpmkOutcomes.length} CPMK, ${validatedPlan.assessmentComponents.length} komponen penilaian) atas konfirmasi ${lecturer.name}.`
+      );
+
+      return {
+        ok: true,
+        actionType,
+        courseId: created.id,
+        createdId: created.id,
+        title: `${created.code} · ${created.title}`,
+        entityKind: 'course',
+      };
+    }
     case 'create_lesson': {
       const data = normalizeLessonPayload(raw);
       if (!data.title.trim()) throw new Error('Lesson title is required.');

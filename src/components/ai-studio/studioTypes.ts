@@ -18,6 +18,7 @@ export interface StudioChatTurn {
   role: 'dosen' | 'ai';
   toolAction?: LecturerAssistantToolAction | string;
   text: string;
+  attachmentName?: string;
   createdAt?: string;
   modelUsed?: string;
   sources?: AISourceRef[];
@@ -38,6 +39,7 @@ export interface StudioThread {
 }
 
 export const TOOL_LABEL_MAP: Record<string, string> = {
+  extract_course_and_rps_from_pdf: 'Ekstrak PDF RPS',
   get_course_overview: 'Ringkasan kelas & RPS',
   list_lessons: 'Daftar materi',
   list_assignments: 'Daftar tugas',

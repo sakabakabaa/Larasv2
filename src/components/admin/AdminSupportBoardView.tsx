@@ -675,7 +675,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
 
       {/* Board Area */}
       {loading && tickets.length === 0 ? (
-        <LogoLoader embedded label={t('adminSupport.loading')} />
+        <LogoLoader
+          embedded={Boolean(searchInput || sourceFilter !== 'all' || assigneeFilter !== 'all')}
+          label={t('adminSupport.loading')}
+        />
       ) : error && tickets.length === 0 ? (
         <ErrorState error={error} contextLabel={t('adminSupport.contextLabel')} onRetry={() => void loadBoard()} />
       ) : (

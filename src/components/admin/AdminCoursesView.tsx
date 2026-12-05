@@ -698,7 +698,7 @@ export const AdminCoursesView: React.FC = () => {
       {error ? (
         <ErrorState error={error} onRetry={() => void load()} />
       ) : rows === null ? (
-        <LogoLoader embedded label={t('states.loading.adminCourses')} />
+        <LogoLoader label={t('states.loading.adminCourses')} />
       ) : visible.length === 0 ? (
         <EmptyState
           title={t('adminCourses.empty.title')}

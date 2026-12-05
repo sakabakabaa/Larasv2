@@ -156,6 +156,10 @@ import {
   MAX_CALENDAR_PDF_BASE64_CHARS,
 } from './server/academicCalendarExtract.ts';
 import {
+  extractCourseAndRpsFromPdf,
+  formatExtractedRpsSummaryMarkdown,
+} from './server/rpsPdfExtract.ts';
+import {
   isValidIsoDate,
   parseTimeToMinutes,
   validateCourseMeetingInput,
@@ -223,8 +227,10 @@ import {
   runLecturerAssistantAgent,
 } from './server/ai/lecturerAgent.ts';
 import type {
+  LecturerActionProposal,
   LecturerActionType,
   LecturerActivePageContext,
+  LecturerAssistantAttachmentInput,
   LecturerChatHistoryItem,
 } from './src/shared/lecturerAssistant.ts';
 import {
@@ -11381,6 +11387,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
     activeContext,
     pinnedFileIds,
     pinnedRpsWeeks,
+    attachment,
   } = req.body as {
     message?: string;
     toolAction?: 'chat' | 'build_visual' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
@@ -11390,8 +11397,14 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
     activeContext?: LecturerActivePageContext;
     pinnedFileIds?: string[];
     pinnedRpsWeeks?: number[];
+    attachment?: LecturerAssistantAttachmentInput | null;
   };
-  if (!message?.trim()) return res.status(400).json({ error: 'Message is required.' });
+
+  const hasAttachment = Boolean(attachment && typeof attachment.contentBase64 === 'string' && attachment.contentBase64.trim());
+  const trimmedMessage = (message ?? '').trim();
+  if (!trimmedMessage && !hasAttachment) {
+    return res.status(400).json({ error: 'Message or RPS PDF attachment is required.' });
+  }
 
   const actionType = toolAction ?? 'chat';
   try {
@@ -11400,12 +11413,70 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
       if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
     }
 
+    // Multimodal RPS PDF/image upload -> extract full course + RPS plan and propose create_course_with_rps
+    if (hasAttachment && attachment) {
+      const extracted = await extractCourseAndRpsFromPdf({
+        fileName: (attachment.fileName || 'RPS.pdf').trim().slice(0, 200),
+        mimeType: (attachment.mimeType || 'application/pdf').trim(),
+        contentBase64: attachment.contentBase64,
+        lecturerPrompt: trimmedMessage || undefined,
+        lecturerId: lecturer.id,
+        signal: disconnectSignal(res),
+      });
+
+      let defaultTerm = await academicCalendarRepo.findCurrentAcademicTerm();
+      if (!defaultTerm) {
+        const terms = await academicCalendarRepo.listAcademicTerms();
+        defaultTerm = terms[0] ?? null;
+      }
+
+      const enrichedPayload = {
+        ...extracted.payload,
+        termId: defaultTerm?.id ?? null,
+        termLabel: defaultTerm?.name,
+        semester: extracted.payload.semester || defaultTerm?.name || '2025/2026 Genap',
+      };
+
+      const proposal: LecturerActionProposal = {
+        id: `prop-${Date.now().toString(36)}-rps-pdf`,
+        actionType: 'create_course_with_rps',
+        courseId: courseId || '',
+        summary: `Create course "${enrichedPayload.code} · ${enrichedPayload.title}" with full RPS (${enrichedPayload.plan.sections.length} weeks, ${enrichedPayload.plan.cpmkOutcomes.length} CPMKs)`,
+        payload: enrichedPayload,
+      };
+
+      const output = formatExtractedRpsSummaryMarkdown(enrichedPayload, extracted.warnings);
+
+      const audit = await auditRepo.appendAudit({
+        category: 'ai',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        action: 'AI Assistant: Parsed RPS PDF for New Course',
+        target: `${enrichedPayload.code} · ${enrichedPayload.title}`,
+        targetId: 'create_course_with_rps',
+        courseId: courseId || null,
+        details: `Extracted ${enrichedPayload.plan.sections.length} weeks, ${enrichedPayload.plan.cplOutcomes.length} CPL, ${enrichedPayload.plan.cpmkOutcomes.length} CPMK, ${enrichedPayload.plan.subCpmkOutcomes.length} Sub-CPMK from ${attachment.fileName} via ${extracted.providerName}.`,
+      });
+
+      return res.json({
+        draft: true,
+        toolAction: actionType,
+        output,
+        modelUsed: extracted.modelUsed,
+        auditEntry: audit,
+        sources: [],
+        toolsUsed: ['extract_course_and_rps_from_pdf'],
+        proposedActions: [proposal],
+      });
+    }
+
     // Agentic multi-turn mode with course read tools and confirm-first write proposals
     if (agentMode && courseId) {
       const agentResult = await runLecturerAssistantAgent({
         lecturer: { id: lecturer.id, name: lecturer.name },
         courseId,
-        message: message.trim(),
+        message: trimmedMessage,
         toolAction: actionType,
         history,
         activeContext,
@@ -11454,7 +11525,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
         feature: 'lecturerAssistant',
         systemInstruction:
           'You are an experienced university teaching assistant helping a lecturer draft an assignment and rubric. Keep language clear, structured, and concise. Output valid JSON matching the schema.',
-        prompt: `Course context: ${courseContext || 'University course'}\nRequest: ${message}`,
+        prompt: `Course context: ${courseContext || 'University course'}\nRequest: ${trimmedMessage}`,
         jsonSchema: DRAFT_ASSIGNMENT_SCHEMA,
       });
     } else {
@@ -11470,7 +11541,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
         signal: disconnectSignal(res),
         feature: 'lecturerAssistant',
         systemInstruction: `You are LARAS's Lecturer Assistant (laraslernen.com). ${toolHint}`,
-        prompt: `Course context:\n${courseContext || 'General university context'}\n\nLecturer prompt: ${message}`,
+        prompt: `Course context:\n${courseContext || 'General university context'}\n\nLecturer prompt: ${trimmedMessage}`,
       });
     }
 
@@ -11509,16 +11580,19 @@ app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen,
     actionType?: LecturerActionType;
     payload?: Record<string, unknown>;
   };
-  if (!courseId?.trim()) return res.status(400).json({ error: 'courseId is required.' });
   if (!actionType) return res.status(400).json({ error: 'actionType is required.' });
 
-  const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
-  if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+  const isCourseCreation = actionType === 'create_course_with_rps';
+  if (!isCourseCreation) {
+    if (!courseId?.trim()) return res.status(400).json({ error: 'courseId is required.' });
+    const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+  }
 
   try {
     const result = await executeLecturerAction({
       lecturer: { id: lecturer.id, name: lecturer.name },
-      courseId,
+      courseId: courseId?.trim() ?? '',
       actionType,
       payload: payload ?? {},
     });

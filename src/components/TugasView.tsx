@@ -32,7 +32,6 @@ import { GlobalGradesView } from './GlobalGradesView';
 import {
   ErrorState,
   ForbiddenState,
-  LoadingSkeleton,
   LogoLoader,
 } from './states';
 import { AnimatedModal, CountBadgePop, SlidingTabIndicator } from './motion';
@@ -554,7 +553,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
       {isGradingStudio ? (
         workspaceLoading && assignments.length === 0 ? (
-          <LogoLoader embedded label={t('tugas.loadingQueue')} minHeightClass="min-h-[360px]" />
+          <LogoLoader label={t('tugas.loadingQueue')} />
         ) : workspaceError && assignments.length === 0 ? (
           workspaceError.code === 'FORBIDDEN' ? (
             <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
@@ -616,7 +615,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />
       ) : workspaceLoading && assignments.length === 0 ? (
-        <LoadingSkeleton variant="table" count={6} label={t('tugas.loadingList')} />
+        <LogoLoader label={t('tugas.loadingList')} />
       ) : workspaceError && assignments.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

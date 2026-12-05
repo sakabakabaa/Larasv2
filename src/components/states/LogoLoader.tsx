@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { createPortal } from 'react-dom';
 import { useT } from '../../i18n';
 import { DEFAULT_LOADING_DELAY_MS } from '../../shared/loadingDelay';
 import { useDelayedLoading } from './useDelayedLoading';
@@ -11,11 +12,11 @@ export interface LogoLoaderProps {
   label?: string;
   /** Animation style from the LARAS logo loader spec. Default: 'bloom'. */
   mode?: LogoLoaderMode;
-  /** Icon sizing: 'sm' (44px inline/drawer), 'md' (76px page), 'lg' (104px full-screen boot). */
+  /** Icon sizing: 'sm' (44px inline/drawer), 'md' (76px), 'lg' (104px full-screen). */
   size?: LogoLoaderSize;
-  /** Full-viewport centered splash for cold boot (`authLoading`). */
+  /** Force full-viewport overlay covering the entire app shell. Default: true unless `embedded` is true. */
   fullScreen?: boolean;
-  /** Compact container height for embedded tabs, cards, drawers, or popovers. */
+  /** Inline container mode for embedded tabs, cards, drawers, or popovers. */
   embedded?: boolean;
   /** Render the subtle pulsing label below the SVG mark. Default: true. */
   showLabel?: boolean;
@@ -25,7 +26,7 @@ export interface LogoLoaderProps {
    * and 150ms for embedded/inline fetches.
    */
   delayMs?: number;
-  /** Override container min-height class when needed. */
+  /** Override container min-height class when needed (embedded mode). */
   minHeightClass?: string;
   className?: string;
 }
@@ -38,8 +39,9 @@ const SIZE_PX: Record<LogoLoaderSize, number> = {
 
 /**
  * Branded 4-petal animated LARAS logo loader.
- * Replaces fragile route-specific skeletons with a single theme-aware,
- * reduced-motion-safe loading indicator.
+ * Full-page loads portal a fixed full-viewport overlay above the entire shell
+ * (sidebar, header, mobile nav, impersonation bar). Embedded mode stays inline
+ * inside drawers, popovers, cards, and tabs.
  */
 export const LogoLoader: React.FC<LogoLoaderProps> = ({
   label,
@@ -54,19 +56,27 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
 }) => {
   const t = useT();
   const uid = useId().replace(/:/g, '');
-  const resolvedSize: LogoLoaderSize = size ?? (fullScreen ? 'lg' : embedded ? 'sm' : 'md');
-  const resolvedDelay = delayMs ?? (embedded ? DEFAULT_LOADING_DELAY_MS : 0);
+  const isFullScreen = fullScreen || !embedded;
+  const resolvedSize: LogoLoaderSize = size ?? (isFullScreen ? 'lg' : 'sm');
+  const resolvedDelay = delayMs ?? (isFullScreen ? 0 : DEFAULT_LOADING_DELAY_MS);
   const visible = useDelayedLoading(true, resolvedDelay);
   const statusLabel = label ?? t('states.loading.default');
 
-  const containerClass = fullScreen
-    ? `min-h-screen w-full bg-[var(--bg-canvas)] text-[var(--text-ink)] flex items-center justify-center p-6 ${className}`
+  const containerClass = isFullScreen
+    ? `fixed inset-0 z-[100] w-screen h-dvh bg-[var(--bg-canvas)] text-[var(--text-ink)] flex items-center justify-center p-6 ${className}`
     : `w-full flex items-center justify-center ${
-        minHeightClass ?? (embedded ? 'min-h-[180px] py-8' : 'min-h-[48vh] py-12')
+        minHeightClass ?? 'min-h-[180px] py-8'
       } px-4 ${className}`;
 
+  const renderNode = (node: React.ReactElement) => {
+    if (isFullScreen && typeof document !== 'undefined' && document.body) {
+      return createPortal(node, document.body);
+    }
+    return node;
+  };
+
   if (!visible) {
-    return (
+    return renderNode(
       <div
         role="status"
         aria-live="polite"
@@ -86,7 +96,7 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
   const gradP4 = `${uid}-grad-p4`;
   const gradGloss = `${uid}-gloss`;
 
-  return (
+  return renderNode(
     <div
       role="status"
       aria-live="polite"
