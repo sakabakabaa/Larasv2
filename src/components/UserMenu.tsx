@@ -46,6 +46,25 @@ const LocaleFlag: React.FC<{ code: string }> = ({ code }) => {
     );
   }
 
+  if (code === 'de') {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="w-5 h-5 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/15"
+        aria-hidden="true"
+      >
+        <clipPath id="laras-flag-de">
+          <circle cx="12" cy="12" r="12" />
+        </clipPath>
+        <g clipPath="url(#laras-flag-de)">
+          <rect x="0" y="0" width="24" height="8" fill="#111827" />
+          <rect x="0" y="8" width="24" height="8" fill="#DD0000" />
+          <rect x="0" y="16" width="24" height="8" fill="#FFCE00" />
+        </g>
+      </svg>
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 24 24"
