@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
@@ -27,6 +28,10 @@ import {
   ResolvedGradebookColumn,
   UNMAPPED_COMPONENT_CODE,
 } from '../../shared/gradebook';
+import {
+  computeStudentPreUasReadiness,
+  isUasGradebookColumn,
+} from '../../shared/penilaianWorkspace';
 import {
   computeOpenEndedElementScores,
   evaluateSingleElement,
@@ -101,6 +106,26 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
       columns: g.columns.filter((col) => !row?.cellsByColumnId[col.id]?.notApplicable),
     }))
     .filter((g) => g.columns.length > 0);
+
+  const preUasInfo = useMemo(() => {
+    if (!row) return null;
+    const hasPublishedNonUas = ledger.columns.some(
+      (col) => col.includeInTotal && !isUasGradebookColumn(col)
+    );
+    const hasPublishedUas = ledger.columns.some(isUasGradebookColumn);
+    const courseHasUasComponent = (course.assessmentComponents ?? []).some((comp) =>
+      isUasGradebookColumn({ title: comp.title, componentCode: comp.code, kind: 'exam' })
+    );
+    const isPreUasPhase =
+      hasPublishedNonUas &&
+      !hasPublishedUas &&
+      (courseHasUasComponent ||
+        (ledger.configuredWeightPct > 0 && row.coveredWeightPct < ledger.configuredWeightPct));
+    if (!isPreUasPhase) return null;
+    const readiness = computeStudentPreUasReadiness(row, ledger.columns, { publishedOnly: true });
+    if (readiness.status === 'no_requirements') return null;
+    return readiness;
+  }, [row, ledger.columns, ledger.configuredWeightPct, course.assessmentComponents]);
 
   const assignmentById = useMemo(
     () => new Map(assignments.map((a) => [a.id, a])),
@@ -203,9 +228,16 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3">
             <div>
-              <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-                {t('courseGrades.published')}
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+                  {t('courseGrades.published')}
+                </p>
+                {preUasInfo && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border border-[var(--semantic-info)]/30">
+                    {t('penilaian.preUas.studentInterimBadge')}
+                  </span>
+                )}
+              </div>
               {row && row.finalPercentage !== null ? (
                 <div className="flex items-baseline gap-3 mt-1 font-mono tabular-nums">
                   <span className="text-3xl font-semibold text-[var(--text-ink)]">
@@ -321,6 +353,95 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Pre-UAS Readiness Banner */}
+      {preUasInfo && (
+        <section
+          role="status"
+          className={`rounded-xl border px-4 py-3.5 space-y-2.5 text-xs ${
+            preUasInfo.status === 'eligible'
+              ? 'border-[var(--semantic-success)]/30 bg-[var(--semantic-success-tint)]'
+              : 'border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)]'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {preUasInfo.status === 'eligible' ? (
+              <CheckCircle2
+                className="w-4 h-4 text-[var(--semantic-success)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+            ) : (
+              <AlertTriangle
+                className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-[var(--text-ink)]">
+                {preUasInfo.status === 'eligible'
+                  ? t('penilaian.preUas.studentEligibleTitle')
+                  : t('penilaian.preUas.studentMissingTitle')}
+              </p>
+              <p className="text-[var(--text-ink-2)] mt-0.5">
+                {preUasInfo.status === 'eligible'
+                  ? t('penilaian.preUas.studentEligibleDesc', {
+                      completed: preUasInfo.completedCount,
+                      total: preUasInfo.totalRequired,
+                    })
+                  : t('penilaian.preUas.studentMissingDesc', {
+                      missing: preUasInfo.missingColumns.length,
+                      total: preUasInfo.totalRequired,
+                    })}
+              </p>
+              {preUasInfo.missingColumns.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {preUasInfo.missingColumns.map((col) => {
+                    const canOpenAsg = col.sourceType === 'assignment' && Boolean(col.sourceId);
+                    const canOpenLive =
+                      col.sourceType === 'live_session' &&
+                      Boolean(col.sourceId) &&
+                      Boolean(onOpenLiveSession);
+                    if (canOpenAsg && col.sourceId) {
+                      return (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => onOpenAssignment(col.sourceId!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[11px] font-semibold text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
+                        >
+                          <span>{col.title}</span>
+                          <ArrowUpRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        </button>
+                      );
+                    }
+                    if (canOpenLive && col.sourceId && onOpenLiveSession) {
+                      return (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => onOpenLiveSession(col.sourceId!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[11px] font-semibold text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
+                        >
+                          <span>{col.title}</span>
+                          <ArrowUpRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        </button>
+                      );
+                    }
+                    return (
+                      <span
+                        key={col.id}
+                        className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-2)]"
+                      >
+                        {col.title}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Published Items Ledger */}
       {publishedGroups.length === 0 ? (

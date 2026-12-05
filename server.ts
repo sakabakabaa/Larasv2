@@ -2507,10 +2507,10 @@ app.put('/api/courses/:courseId/rps/plan', requireAuth, requireDosen, async (req
   }
 });
 
-app.patch('/api/courses/:courseId/term', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+app.patch('/api/courses/:courseId/term', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
-    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    const check = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     if (!isPlainObject(req.body)) {
@@ -2566,6 +2566,19 @@ app.patch('/api/courses/:courseId/term', requireAuth, requireDosen, async (req: 
       ...(curriculumSemester !== undefined ? { curriculumSemester } : {}),
     });
     if (!updated) return res.status(404).json({ error: 'Course not found.' });
+    if (req.authUser!.role === 'admin') {
+      await auditRepo.appendAudit({
+        category: 'admin',
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+        actorRole: 'admin',
+        action: 'Assigned Course Term',
+        target: `${updated.code} · ${updated.title}`,
+        targetId: updated.id,
+        courseId: updated.id,
+        details: `Set termId=${nextTermId ?? 'unlinked'}${curriculumSemester !== undefined ? `, curriculumSemester=${curriculumSemester ?? 'none'}` : ''}.`,
+      });
+    }
     res.json({ course: updated });
   } catch (err) {
     next(err);
@@ -2836,10 +2849,10 @@ app.patch('/api/courses/:courseId/empty-cell-mode', requireAuth, requireDosen, a
   }
 });
 
-app.patch('/api/courses/:courseId/archive', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+app.patch('/api/courses/:courseId/archive', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
-    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    const check = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const archived = isPlainObject(req.body) ? (req.body as { archived?: unknown }).archived : undefined;
@@ -2849,7 +2862,7 @@ app.patch('/api/courses/:courseId/archive', requireAuth, requireDosen, async (re
     const updated = await coursesRepo.setCourseArchived(courseId, archived, {
       id: req.authUser!.id,
       name: req.authUser!.name,
-      role: 'dosen',
+      role: req.authUser!.role === 'admin' ? 'admin' : 'dosen',
     });
     if (!updated) return res.status(404).json({ error: 'Course not found.' });
     return res.json({ course: updated });
@@ -12753,6 +12766,100 @@ app.get('/api/admin/courses', requireAuth, requireAdmin, async (_req: AuthedRequ
   try {
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ courses: await adminCrmRepo.listAdminCourses() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/courses/assign-term', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as {
+      courseIds?: unknown;
+      termId?: unknown;
+      curriculumSemester?: unknown;
+    };
+    if (
+      !Array.isArray(body.courseIds) ||
+      body.courseIds.length === 0 ||
+      body.courseIds.length > 200 ||
+      body.courseIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > 128)
+    ) {
+      return res.status(400).json({ error: 'courseIds must be an array of 1 to 200 course IDs.' });
+    }
+    const uniqueIds = Array.from(new Set((body.courseIds as string[]).map((id) => id.trim())));
+
+    let nextTermId: string | null | undefined;
+    let termAcademicYear: string | undefined;
+    let semesterLabel: string | undefined;
+    if ('termId' in body) {
+      if (body.termId === null || body.termId === undefined || body.termId === '') {
+        nextTermId = null;
+      } else if (typeof body.termId === 'string' && body.termId.trim().length <= 100) {
+        nextTermId = body.termId.trim();
+        const term = await academicCalendarRepo.findAcademicTermById(nextTermId);
+        if (!term) {
+          return res.status(404).json({ error: 'Academic term not found.' });
+        }
+        termAcademicYear = term.academicYear;
+        semesterLabel =
+          term.name.trim() ||
+          `${term.semester === 'genap' ? 'Genap' : 'Ganjil'} ${term.academicYear}`;
+      } else {
+        return res.status(400).json({ error: 'termId must be a valid string or null.' });
+      }
+    }
+
+    let curriculumSemester: number | null | undefined;
+    if ('curriculumSemester' in body) {
+      const rawCs = body.curriculumSemester;
+      if (rawCs === null || rawCs === undefined || rawCs === '') {
+        curriculumSemester = null;
+      } else {
+        const parsed = typeof rawCs === 'number' ? rawCs : Number(rawCs);
+        if (!isValidCurriculumSemester(parsed)) {
+          return res.status(400).json({ error: 'curriculumSemester must be an integer between 1 and 8.' });
+        }
+        curriculumSemester = parsed;
+      }
+    }
+
+    if (nextTermId === undefined && curriculumSemester === undefined) {
+      return res.status(400).json({ error: 'Provide termId or curriculumSemester to update.' });
+    }
+
+    let updatedCount = 0;
+    for (const courseId of uniqueIds) {
+      const existing = await coursesRepo.findCourseRowById(courseId);
+      if (!existing) continue;
+      const effectiveTermId = nextTermId !== undefined ? nextTermId : (existing.termId ?? null);
+      const updated = await coursesRepo.updateCourseTerm(courseId, effectiveTermId, {
+        ...(termAcademicYear !== undefined ? { academicYear: termAcademicYear } : {}),
+        ...(semesterLabel !== undefined ? { semesterLabel } : {}),
+        ...(curriculumSemester !== undefined ? { curriculumSemester } : {}),
+      });
+      if (updated) updatedCount += 1;
+    }
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: 'admin',
+      action: 'Bulk Assigned Course Term',
+      target: `${updatedCount} course(s)`,
+      targetId: nextTermId ?? null,
+      details: `Updated ${updatedCount} course(s): term=${semesterLabel ?? (nextTermId === null ? 'unlinked' : 'unchanged')}${curriculumSemester !== undefined ? `, curriculumSemester=${curriculumSemester ?? 'none'}` : ''}.`,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+      updatedCount,
+      termId: nextTermId ?? null,
+      courses: await adminCrmRepo.listAdminCourses(),
+    });
   } catch (err) {
     next(err);
   }

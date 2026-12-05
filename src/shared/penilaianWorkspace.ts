@@ -207,22 +207,28 @@ export function resolveEffectivePinnedWidths(
     viewportWidth: number;
     rightPinned: boolean;
     minMiddleWidth?: number;
+    includeStatus?: boolean;
   }
 ): PinnedColumnWidths {
   const minMiddle = params.minMiddleWidth ?? MIDDLE_MIN_VIEWPORT_WIDTH;
+  const includeStatus = params.includeStatus ?? true;
   const result: PinnedColumnWidths = {
     student: clampPinnedColumnWidth('student', desired.student),
     kelas: clampPinnedColumnWidth('kelas', desired.kelas),
     final: clampPinnedColumnWidth('final', desired.final),
     grade: clampPinnedColumnWidth('grade', desired.grade),
-    status: clampPinnedColumnWidth('status', desired.status),
+    status: includeStatus ? clampPinnedColumnWidth('status', desired.status) : 0,
   };
 
   if (!Number.isFinite(params.viewportWidth) || params.viewportWidth <= 0) {
     return result;
   }
 
-  const activeKeys = params.rightPinned ? ALL_PINNED_KEYS : LEFT_PINNED_KEYS;
+  const activeKeys = params.rightPinned
+    ? includeStatus
+      ? ALL_PINNED_KEYS
+      : (['student', 'kelas', 'final', 'grade'] as const)
+    : LEFT_PINNED_KEYS;
   const budget = Math.max(0, Math.floor(params.viewportWidth - minMiddle));
   const activeTotal = activeKeys.reduce((sum, key) => sum + result[key], 0);
   if (activeTotal <= budget) {
@@ -275,9 +281,11 @@ export function clampPinnedColumnWidthForViewport(params: {
   viewportWidth: number;
   rightPinned: boolean;
   minMiddleWidth?: number;
+  includeStatus?: boolean;
 }): number {
   const { key, desiredWidth, currentWidths, viewportWidth, rightPinned } = params;
   const minMiddle = params.minMiddleWidth ?? MIDDLE_MIN_VIEWPORT_WIDTH;
+  const includeStatus = params.includeStatus ?? true;
   const bounds = PINNED_COLUMN_BOUNDS[key];
   const baseClamped = clampPinnedColumnWidth(key, desiredWidth);
 
@@ -287,7 +295,11 @@ export function clampPinnedColumnWidthForViewport(params: {
     return baseClamped;
   }
 
-  const activeKeys = rightPinned ? ALL_PINNED_KEYS : LEFT_PINNED_KEYS;
+  const activeKeys = rightPinned
+    ? includeStatus
+      ? ALL_PINNED_KEYS
+      : (['student', 'kelas', 'final', 'grade'] as const)
+    : LEFT_PINNED_KEYS;
   const otherPinnedTotal = activeKeys.reduce(
     (sum, k) => (k === key ? sum : sum + clampPinnedColumnWidth(k, currentWidths[k])),
     0
@@ -485,6 +497,95 @@ export function classifyStudentGradeStatus(
     return 'complete';
   }
   return 'incomplete';
+}
+
+const UAS_COLUMN_RE = /\buas\b|ujian\s+akhir\s+semester|\bfinal\s+exam\b/i;
+
+/** Returns true when a gradebook column represents the UAS / Final Exam component. */
+export function isUasGradebookColumn(
+  col: Pick<ResolvedGradebookColumn, 'title' | 'componentCode' | 'kind'>
+): boolean {
+  const combined = `${col.componentCode ?? ''} ${col.title ?? ''}`.trim();
+  if (!combined) return false;
+  if (UAS_COLUMN_RE.test(combined)) return true;
+  if (col.kind === 'exam' && /\bfinal\b/i.test(combined)) return true;
+  return false;
+}
+
+export type CoursePublishState = 'unpublished' | 'pre_uas' | 'published';
+
+/**
+ * Classifies course-level grade publication:
+ * - 'unpublished': no columns are published yet
+ * - 'published': every column (including UAS, if present) is published
+ * - 'pre_uas': some columns are published while others (e.g. UAS) remain unpublished
+ */
+export function getCoursePublishState(
+  columns: readonly ResolvedGradebookColumn[]
+): CoursePublishState {
+  if (columns.length === 0) return 'unpublished';
+  const publishedCount = columns.filter((c) => c.published).length;
+  if (publishedCount === 0) return 'unpublished';
+  if (publishedCount === columns.length) return 'published';
+  return 'pre_uas';
+}
+
+export type PreUasReadinessStatus = 'eligible' | 'missing' | 'no_requirements';
+
+export interface PreUasReadiness {
+  status: PreUasReadinessStatus;
+  totalRequired: number;
+  completedCount: number;
+  missingColumns: ResolvedGradebookColumn[];
+}
+
+/**
+ * Checks whether a student has completed all counted non-UAS components
+ * (assignments, quizzes, UTS, attendance, etc.) required before UAS.
+ */
+export function computeStudentPreUasReadiness(
+  row: ResolvedStudentRow,
+  columns: readonly ResolvedGradebookColumn[],
+  options?: { publishedOnly?: boolean }
+): PreUasReadiness {
+  const publishedOnly = options?.publishedOnly ?? false;
+  const requiredCols = columns.filter((col) => {
+    if (!col.includeInTotal) return false;
+    if (isUasGradebookColumn(col)) return false;
+    if (publishedOnly && !col.published) return false;
+    if (row.cellsByColumnId[col.id]?.notApplicable) return false;
+    return true;
+  });
+
+  if (requiredCols.length === 0) {
+    return {
+      status: 'no_requirements',
+      totalRequired: 0,
+      completedCount: 0,
+      missingColumns: [],
+    };
+  }
+
+  let completedCount = 0;
+  const missingColumns: ResolvedGradebookColumn[] = [];
+  for (const col of requiredCols) {
+    const cell = row.cellsByColumnId[col.id];
+    const isCompleted =
+      Boolean(cell) &&
+      (cell.status === 'excused' || (cell.score !== null && cell.score !== undefined));
+    if (isCompleted) {
+      completedCount += 1;
+    } else {
+      missingColumns.push(col);
+    }
+  }
+
+  return {
+    status: missingColumns.length === 0 ? 'eligible' : 'missing',
+    totalRequired: requiredCols.length,
+    completedCount,
+    missingColumns,
+  };
 }
 
 export function computePenilaianKpis(

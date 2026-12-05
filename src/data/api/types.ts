@@ -1215,6 +1215,14 @@ export interface AdminApi {
   ): Promise<Result<AdminUsersDirectoryResponse>>;
   getUser360(userId: string): Promise<Result<User360DTO>>;
   listCourses(): Promise<Result<{ courses: AdminCourseRowDTO[] }>>;
+  assignCoursesTerm(
+    input: {
+      courseIds: string[];
+      termId?: string | null;
+      curriculumSemester?: number | null;
+    },
+    requestId: string
+  ): Promise<Result<{ updatedCount: number; termId: string | null; courses: AdminCourseRowDTO[] }>>;
   listTickets(params?: AdminTicketsListParams): Promise<Result<AdminTicketsListResponse>>;
   getTicketDetail(ref: string): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
   updateTicket(

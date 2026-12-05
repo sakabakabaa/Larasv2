@@ -53,6 +53,8 @@ import {
 import {
   computePenilaianKpis,
   countStudentsAffectedByEmptyMode,
+  getCoursePublishState,
+  isUasGradebookColumn,
   loadLastPenilaianCourseId,
   resolveInitialExpandedState,
   saveExpandedPref,
@@ -459,11 +461,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return buildKomponenModel(activeCourse, fullLedger);
   }, [activeCourse, fullLedger]);
 
-  // Published status & post-release edit lock
-  const isCoursePublished = useMemo(() => {
-    if (!fullLedger || fullLedger.columns.length === 0) return false;
-    return fullLedger.columns.some((c) => c.published);
-  }, [fullLedger]);
+  // Published status & post-release edit lock (Pre-UAS interim release stays unlocked)
+  const publishState = useMemo(
+    () => (fullLedger ? getCoursePublishState(fullLedger.columns) : 'unpublished'),
+    [fullLedger]
+  );
+  const isCoursePublished = publishState === 'published';
+  const isPreUasPublished = publishState === 'pre_uas';
+  const hasAnyPublishedColumns = publishState !== 'unpublished';
 
   const [unlockedPublishedEdits, setUnlockedPublishedEdits] = useState(false);
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
@@ -501,6 +506,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [editingColumn, setEditingColumn] = useState<ResolvedGradebookColumn | null>(null);
   const [changeSetsOpen, setChangeSetsOpen] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [publishMode, setPublishMode] = useState<'pre_uas' | 'final'>('pre_uas');
+  const [selectedPublishColIds, setSelectedPublishColIds] = useState<Set<string>>(() => new Set());
   // Empty-cell rule: the target mode waits in the confirm dialog until Apply.
   const [emptyModeTarget, setEmptyModeTarget] = useState<'skip' | 'zero' | null>(null);
   const [emptyModeSaving, setEmptyModeSaving] = useState(false);
@@ -1162,31 +1169,68 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     await persistKomponenMutation(remainingMain, komponenModel.bonusItems);
   };
 
-  // Publish all course columns
+  const openPublishModal = () => {
+    if (!fullLedger) return;
+    const cols = fullLedger.columns;
+    const hasUas = cols.some(isUasGradebookColumn);
+    const nonUasIds = cols.filter((c) => !isUasGradebookColumn(c)).map((c) => c.id);
+    const currentlyPublishedIds = cols.filter((c) => c.published).map((c) => c.id);
+
+    if (publishState === 'published') {
+      setPublishMode('final');
+      setSelectedPublishColIds(new Set(cols.map((c) => c.id)));
+    } else if (hasUas && nonUasIds.length > 0) {
+      setPublishMode('pre_uas');
+      setSelectedPublishColIds(
+        new Set(currentlyPublishedIds.length > 0 ? currentlyPublishedIds : nonUasIds)
+      );
+    } else {
+      setPublishMode('final');
+      setSelectedPublishColIds(new Set(cols.map((c) => c.id)));
+    }
+    setPublishConfirmOpen(true);
+  };
+
+  // Publish course columns (either Pre-UAS selective release or Final all-column release)
   const handleConfirmPublish = async () => {
     if (!activeCourse || !fullLedger || !scopedLedger) return;
     const wasPublishedBefore = fullLedger.columns.some((c) => c.published);
+    const targetIds =
+      publishMode === 'final'
+        ? new Set(fullLedger.columns.map((c) => c.id))
+        : selectedPublishColIds;
+
     setPublishing(true);
+    let publishedColsCount = 0;
     for (const col of fullLedger.columns) {
+      const desiredPublished = targetIds.has(col.id);
+      if (desiredPublished) publishedColsCount += 1;
+      if (col.persistedId && col.published === desiredPublished) continue;
+      if (!col.persistedId && !desiredPublished) continue;
       let colId = col.persistedId ?? col.id;
       if (!col.persistedId) {
         const ensured = await ensurePersistedGradebookColumn(activeCourse.id, col);
         if (!ensured.ok) continue;
         colId = ensured.data.column.id;
       }
-      await updateGradebookColumn(activeCourse.id, colId, { published: true });
+      await updateGradebookColumn(activeCourse.id, colId, { published: desiredPublished });
     }
     setPublishing(false);
     setPublishConfirmOpen(false);
     setUnlockedPublishedEdits(false);
     const studentCount = scopedLedger.rows.length;
     pushToast(
-      wasPublishedBefore
-        ? t('notifications.lecturerToast.releasedWithAlready', {
+      publishMode === 'pre_uas'
+        ? t('penilaian.release.preUasToast', {
             count: studentCount,
-            already: studentCount,
+            cols: publishedColsCount,
           })
-        : t('notifications.lecturerToast.released', { count: studentCount }),
+        : wasPublishedBefore
+          ? t('notifications.lecturerToast.releasedWithAlready', {
+              count: studentCount,
+              already: studentCount,
+            })
+          : t('notifications.lecturerToast.released', { count: studentCount }),
       'success'
     );
     stampSaved();
@@ -1963,6 +2007,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {t('penilaian.release.publishedBadge')}
               </span>
+            ) : isPreUasPublished ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/30 text-xs font-semibold text-[var(--semantic-info)]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {t('penilaian.release.preUasBadge')}
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-ink-3)]">
                 {t('penilaian.release.unpublishedBadge')}
@@ -1984,11 +2033,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           <button
             type="button"
             disabled={!scopedLedger || scopedLedger.rows.length === 0 || publishing}
-            onClick={() => setPublishConfirmOpen(true)}
+            onClick={openPublishModal}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
-            {isCoursePublished
+            {hasAnyPublishedColumns
               ? t('penilaian.release.republishBtn')
               : t('penilaian.release.publishBtn')}
           </button>
@@ -2077,12 +2126,17 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                     ready={sectionsReady}
                   />
 
-                  {isCoursePublished && (
+                  {isCoursePublished ? (
                     <span className="shrink-0 hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 text-[11px] font-semibold text-[var(--semantic-success)]">
                       <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                       {t('penilaian.release.publishedBadge')}
                     </span>
-                  )}
+                  ) : isPreUasPublished ? (
+                    <span className="shrink-0 hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/30 text-[11px] font-semibold text-[var(--semantic-info)]">
+                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                      {t('penilaian.release.preUasBadge')}
+                    </span>
+                  ) : null}
 
                   {isGradesLocked && (
                     <button
@@ -2145,13 +2199,13 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                           disabled={!scopedLedger || scopedLedger.rows.length === 0 || publishing}
                           onClick={() => {
                             setFocusMoreMenuOpen(false);
-                            setPublishConfirmOpen(true);
+                            openPublishModal();
                           }}
                           className="w-full px-3 py-2 text-left text-[var(--brand-text)] font-semibold hover:bg-[var(--bg-surface-2)] flex items-center gap-2 disabled:opacity-50"
                         >
                           <Send className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>
-                            {isCoursePublished
+                            {hasAnyPublishedColumns
                               ? t('penilaian.release.republishBtn')
                               : t('penilaian.release.publishBtn')}
                           </span>
@@ -2453,13 +2507,13 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         }}
       />
 
-      {/* Publish Grades Confirmation */}
+      {/* Publish Grades Modal (Pre-UAS Interim or Final Release) */}
       <AnimatedModal
         open={publishConfirmOpen}
         onBackdropClick={() => setPublishConfirmOpen(false)}
         ariaLabelledBy="penilaian-publish-title"
         scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
-        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full p-5 space-y-4"
       >
         <div className="space-y-1.5">
           <h3 id="penilaian-publish-title" className="text-sm font-bold text-[var(--text-ink)]">
@@ -2474,6 +2528,132 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             })}
           </p>
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPublishMode('pre_uas');
+              if (fullLedger && selectedPublishColIds.size === 0) {
+                setSelectedPublishColIds(
+                  new Set(fullLedger.columns.filter((c) => !isUasGradebookColumn(c)).map((c) => c.id))
+                );
+              }
+            }}
+            className={`text-left p-3 rounded-xl border transition-colors ${
+              publishMode === 'pre_uas'
+                ? 'border-[var(--brand-action)] bg-[var(--brand-tint)]/60'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 hover:border-[var(--border-strong)]'
+            }`}
+          >
+            <div className="text-xs font-semibold text-[var(--text-ink)]">
+              {t('penilaian.release.modePreUasTitle')}
+            </div>
+            <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
+              {t('penilaian.release.modePreUasDesc')}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPublishMode('final')}
+            className={`text-left p-3 rounded-xl border transition-colors ${
+              publishMode === 'final'
+                ? 'border-[var(--brand-action)] bg-[var(--brand-tint)]/60'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 hover:border-[var(--border-strong)]'
+            }`}
+          >
+            <div className="text-xs font-semibold text-[var(--text-ink)]">
+              {t('penilaian.release.modeFinalTitle')}
+            </div>
+            <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
+              {t('penilaian.release.modeFinalDesc')}
+            </p>
+          </button>
+        </div>
+
+        {publishMode === 'pre_uas' && fullLedger && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
+                {t('penilaian.release.selectColumnsLabel', {
+                  selected: selectedPublishColIds.size,
+                  total: fullLedger.columns.length,
+                })}
+              </span>
+              <div className="flex items-center gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedPublishColIds(
+                      new Set(
+                        fullLedger.columns
+                          .filter((c) => !isUasGradebookColumn(c))
+                          .map((c) => c.id)
+                      )
+                    )
+                  }
+                  className="font-medium text-[var(--brand-text)] hover:underline"
+                >
+                  {t('penilaian.release.selectNonUasBtn')}
+                </button>
+                <span className="text-[var(--text-ink-3)]">·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedPublishColIds(new Set(fullLedger.columns.map((c) => c.id)))
+                  }
+                  className="font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:underline"
+                >
+                  {t('penilaian.release.selectAllBtn')}
+                </button>
+              </div>
+            </div>
+            <div className="max-h-48 overflow-y-auto rounded-xl border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] bg-[var(--bg-canvas)]/40">
+              {fullLedger.columns.map((col) => {
+                const checked = selectedPublishColIds.has(col.id);
+                const isUas = isUasGradebookColumn(col);
+                return (
+                  <label
+                    key={col.id}
+                    className="flex items-center justify-between gap-2.5 px-3 py-2 text-xs cursor-pointer hover:bg-[var(--bg-surface-2)]/60"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedPublishColIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(col.id)) next.delete(col.id);
+                            else next.add(col.id);
+                            return next;
+                          })
+                        }
+                        className="h-3.5 w-3.5 rounded border-[var(--border-subtle)] accent-[var(--brand-action)]"
+                      />
+                      <span className="truncate text-[var(--text-ink)] font-medium">
+                        {col.title}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {isUas && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
+                          {t('penilaian.release.uasTag')}
+                        </span>
+                      )}
+                      {col.componentCode && !isUas && (
+                        <span className="text-[10px] font-mono text-[var(--text-ink-3)]">
+                          {col.componentCode}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
           <button
             type="button"
@@ -2485,14 +2665,16 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </button>
           <button
             type="button"
-            disabled={publishing}
+            disabled={publishing || (publishMode === 'pre_uas' && selectedPublishColIds.size === 0)}
             onClick={() => void handleConfirmPublish()}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
             {publishing
               ? t('penilaian.release.publishing')
-              : t('penilaian.release.confirmBtn')}
+              : publishMode === 'pre_uas'
+                ? t('penilaian.release.confirmPreUasBtn')
+                : t('penilaian.release.confirmBtn')}
           </button>
         </div>
       </AnimatedModal>

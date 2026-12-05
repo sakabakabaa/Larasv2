@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Plus } from 'lucide-react';
+import { CalendarRange, Check, ChevronDown, ChevronUp, Eye, EyeOff, Plus } from 'lucide-react';
 import {
+  type AllDayEventSpan,
   type CalendarDisplayEvent,
   getMonthGridIso,
   isSameMonthIso,
+  layoutAllDayEventSpans,
 } from '../../shared/calendarLayout';
 import {
   type CalendarNavDirection,
@@ -18,6 +20,45 @@ import {
   getStaggerDelay,
 } from '../motion';
 import { formatFullDateLabel, getWeekdayHeaders } from './calendarFormatting';
+
+const MAX_MONTH_WEEK_LANES = 3;
+const LONG_PERIOD_DAY_THRESHOLD = 14;
+
+function isLongBackgroundPeriod(ev: CalendarDisplayEvent): boolean {
+  return (
+    ev.allDay &&
+    ev.kind === 'academic' &&
+    !ev.blocksTeaching &&
+    ev.category !== 'exam_period' &&
+    (ev.daySpanTotal ?? 1) > LONG_PERIOD_DAY_THRESHOLD
+  );
+}
+
+interface MonthTimedPlacement {
+  col: number;
+  lane: number;
+  event: CalendarDisplayEvent;
+}
+
+interface MonthWeekLayout {
+  weekDates: string[];
+  visibleAllDaySpans: AllDayEventSpan[];
+  visibleTimedItems: MonthTimedPlacement[];
+  overflowByCol: number[];
+}
+
+function isMonthEventSelected(
+  ev: CalendarDisplayEvent,
+  selectedEventId: string | null
+): boolean {
+  if (!selectedEventId) return false;
+  if (ev.id === selectedEventId) return true;
+  if (ev.isMultiDay && ev.sourceId) {
+    const prefix = ev.kind === 'holiday' ? `academic:${ev.sourceId}:` : `${ev.kind}:${ev.sourceId}:`;
+    return selectedEventId.startsWith(prefix);
+  }
+  return false;
+}
 
 interface CalendarMonthViewProps {
   anchorIso: string;
@@ -59,6 +100,9 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   onCreateOnDate,
 }) => {
   const { reducedMotion } = useMotionPreference();
+  const [hoveredIso, setHoveredIso] = useState<string | null>(null);
+  const [showLongPeriodsInGrid, setShowLongPeriodsInGrid] = useState(false);
+  const [longPeriodsExpanded, setLongPeriodsExpanded] = useState(false);
   const prevMobileDateRef = useRef(selectedDateIso);
   const mobileDayDirRef = useRef<CalendarNavDirection>(0);
 
@@ -76,6 +120,25 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   const headersShort = useMemo(() => getWeekdayHeaders(lang, 'short'), [lang]);
   const headersNarrow = useMemo(() => getWeekdayHeaders(lang, 'narrow'), [lang]);
 
+  // Unique >14-day non-blocking administrative periods active in this month grid
+  const longPeriodItems = useMemo(() => {
+    const daySet = new Set(days);
+    const bySource = new Map<string, CalendarDisplayEvent>();
+    for (const ev of events) {
+      if (!daySet.has(ev.date)) continue;
+      if (!isLongBackgroundPeriod(ev)) continue;
+      if (!bySource.has(ev.sourceId)) {
+        bySource.set(ev.sourceId, ev);
+      }
+    }
+    return Array.from(bySource.values()).sort((a, b) => {
+      const aStart = a.academicEvent?.startDate ?? a.date;
+      const bStart = b.academicEvent?.startDate ?? b.date;
+      if (aStart !== bStart) return aStart.localeCompare(bStart);
+      return a.title.localeCompare(b.title);
+    });
+  }, [days, events]);
+
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarDisplayEvent[]>();
     for (const ev of events) {
@@ -86,12 +149,147 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
     return map;
   }, [events]);
 
+  const weekLayouts = useMemo<MonthWeekLayout[]>(() => {
+    const rows: MonthWeekLayout[] = [];
+    for (let w = 0; w < days.length; w += 7) {
+      const weekDates = days.slice(w, w + 7);
+      const weekAllDay: CalendarDisplayEvent[] = [];
+      const timedByCol: CalendarDisplayEvent[][] = Array.from({ length: 7 }, () => []);
+
+      for (let col = 0; col < weekDates.length; col += 1) {
+        const dayEvs = eventsByDate.get(weekDates[col]) ?? [];
+        for (const ev of dayEvs) {
+          if (!showLongPeriodsInGrid && isLongBackgroundPeriod(ev)) continue;
+          if (ev.allDay) weekAllDay.push(ev);
+          else timedByCol[col].push(ev);
+        }
+      }
+
+      const { spans } = layoutAllDayEventSpans(weekDates, weekAllDay);
+      const visibleAllDaySpans = spans.filter((s) => s.lane < MAX_MONTH_WEEK_LANES);
+      const occupiedLanesByCol: Array<Set<number>> = Array.from({ length: 7 }, () => new Set());
+      const overflowByCol = [0, 0, 0, 0, 0, 0, 0];
+
+      for (const span of spans) {
+        const endCol = span.startCol + span.spanCols - 1;
+        if (span.lane < MAX_MONTH_WEEK_LANES) {
+          for (let c = span.startCol; c <= endCol; c += 1) {
+            occupiedLanesByCol[c].add(span.lane);
+          }
+        } else {
+          for (let c = span.startCol; c <= endCol; c += 1) {
+            overflowByCol[c] += 1;
+          }
+        }
+      }
+
+      const visibleTimedItems: MonthTimedPlacement[] = [];
+      for (let col = 0; col < 7; col += 1) {
+        const timed = timedByCol[col];
+        if (timed.length === 0) continue;
+        const occupied = occupiedLanesByCol[col];
+        const freeLanes: number[] = [];
+        for (let lane = 0; lane < MAX_MONTH_WEEK_LANES; lane += 1) {
+          if (!occupied.has(lane)) freeLanes.push(lane);
+        }
+        let placed = 0;
+        for (const ev of timed) {
+          if (placed < freeLanes.length) {
+            visibleTimedItems.push({ col, lane: freeLanes[placed], event: ev });
+            placed += 1;
+          } else {
+            overflowByCol[col] += 1;
+          }
+        }
+      }
+
+      rows.push({ weekDates, visibleAllDaySpans, visibleTimedItems, overflowByCol });
+    }
+    return rows;
+  }, [days, eventsByDate, showLongPeriodsInGrid]);
+
   const selectedDayEvents = eventsByDate.get(selectedDateIso) ?? [];
 
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[var(--bg-surface)]">
-      {/* DESKTOP (md+): Full-bleed Apple Calendar 7-column month matrix */}
+      {/* DESKTOP (md+): Full-bleed 7-column month matrix with horizontal week-spanning bars */}
       <div className="hidden md:flex flex-col flex-1 min-h-0">
+        {longPeriodItems.length > 0 && (
+          <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/45 px-3 py-1.5 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setLongPeriodsExpanded((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors"
+              >
+                <CalendarRange className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                <span>
+                  {lang === 'en'
+                    ? `Ongoing long periods (${longPeriodItems.length})`
+                    : `Periode panjang berlangsung (${longPeriodItems.length})`}
+                </span>
+                {longPeriodsExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLongPeriodsInGrid((v) => !v)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint)]/50 transition-colors"
+              >
+                {showLongPeriodsInGrid ? (
+                  <>
+                    <EyeOff className="w-3 h-3" aria-hidden="true" />
+                    <span>{lang === 'en' ? 'Hide from grid' : 'Sembunyikan di kalender'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3 h-3" aria-hidden="true" />
+                    <span>{lang === 'en' ? 'Show in grid' : 'Tampilkan di kalender'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {longPeriodsExpanded && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5 pb-0.5">
+                {longPeriodItems.map((ev) => {
+                  const selected = isMonthEventSelected(ev, selectedEventId);
+                  const startDate = ev.academicEvent?.startDate ?? ev.date;
+                  const endDate = ev.academicEvent?.endDate;
+                  return (
+                    <button
+                      key={`long-${ev.sourceId}`}
+                      type="button"
+                      onClick={() => onSelectEvent(ev)}
+                      title={ev.title}
+                      style={{
+                        backgroundColor: `color-mix(in srgb, ${ev.accentColor} 12%, var(--bg-surface))`,
+                        borderColor: `color-mix(in srgb, ${ev.accentColor} 28%, transparent)`,
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] text-[var(--text-ink)] max-w-[320px] hover:brightness-97 transition-[filter] ${
+                        selected ? 'ring-1 ring-[var(--brand-action)]' : ''
+                      }`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: ev.accentColor }}
+                      />
+                      <span className="font-medium truncate">{ev.title}</span>
+                      <span className="text-[10px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                        {endDate ? `${startDate.slice(5)}–${endDate.slice(5)}` : startDate.slice(5)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-7 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
           {headersShort.map((h, i) => (
             <div
@@ -109,84 +307,124 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
             direction={navDirection}
             distance={28}
             mode="popLayout"
-            className="flex-1 grid grid-cols-7 grid-rows-6 min-h-[540px]"
+            className="flex-1 grid grid-rows-6 min-h-[540px]"
           >
-            {days.map((iso) => {
-              const inMonth = isSameMonthIso(iso, anchorIso);
-              const isToday = iso === todayIso;
-              const isSelected = iso === selectedDateIso;
-              const blockingTitles = blockedTitlesByDate?.get(iso) ?? [];
-              const isBlocked = blockingTitles.length > 0;
-              const dayEvents = eventsByDate.get(iso) ?? [];
-              const visible = dayEvents.slice(0, 3);
-              const overflowCount = Math.max(0, dayEvents.length - visible.length);
-              const dayNum = Number(iso.slice(8, 10));
+            {weekLayouts.map((week, weekIdx) => (
+              <div
+                key={`week-${week.weekDates[0] ?? weekIdx}`}
+                onMouseLeave={() => setHoveredIso(null)}
+                className="relative flex flex-col border-b last:border-b-0 border-[var(--border-subtle)]/65 min-h-[104px]"
+              >
+                {/* Background 7-column day cells */}
+                <div className="absolute inset-0 grid grid-cols-7">
+                  {week.weekDates.map((iso) => {
+                    const inMonth = isSameMonthIso(iso, anchorIso);
+                    const isSelected = iso === selectedDateIso;
+                    const blockingTitles = blockedTitlesByDate?.get(iso) ?? [];
+                    const isBlocked = blockingTitles.length > 0;
 
-              return (
-                <div
-                  key={iso}
-                  title={isBlocked ? blockingTitles.join(' · ') : undefined}
-                  onClick={() => onSelectDate(iso)}
-                  onDoubleClick={() => onCreateOnDate(iso)}
-                  className={`group relative flex flex-col border-r border-b border-[var(--border-subtle)]/65 p-1.5 min-h-[96px] transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[var(--brand-tint)]/25'
-                      : isBlocked
-                      ? 'bg-[var(--semantic-danger-tint)]/55 hover:bg-[var(--semantic-danger-tint)]/75'
-                      : inMonth
-                      ? 'bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)]/40'
-                      : 'bg-[var(--bg-surface-2)]/35 hover:bg-[var(--bg-surface-2)]/55'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <motion.button
-                      type="button"
-                      whileTap={reducedMotion ? undefined : { scale: 0.88 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCreateOnDate(iso);
-                      }}
-                      aria-label={`+ ${iso}`}
-                      className="w-5 h-5 rounded-md inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </motion.button>
-                    <span
-                      className={`w-6 h-6 rounded-full inline-flex items-center justify-center text-[12px] font-mono-tabular transition-colors ${
-                        isToday
-                          ? 'bg-[var(--brand-action)] text-[var(--on-brand)] font-bold shadow-xs'
-                          : isSelected
-                          ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-bold'
-                          : inMonth
-                          ? 'text-[var(--text-ink)] font-semibold'
-                          : 'text-[var(--text-ink-3)]/65 font-medium'
-                      }`}
-                    >
-                      {dayNum}
-                    </span>
+                    return (
+                      <div
+                        key={`bg-${iso}`}
+                        title={isBlocked ? blockingTitles.join(' · ') : undefined}
+                        onMouseEnter={() => setHoveredIso(iso)}
+                        onClick={() => onSelectDate(iso)}
+                        onDoubleClick={() => onCreateOnDate(iso)}
+                        className={`border-r last:border-r-0 border-[var(--border-subtle)]/65 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[var(--brand-tint)]/25'
+                            : isBlocked
+                            ? 'bg-[var(--semantic-danger-tint)]/55 hover:bg-[var(--semantic-danger-tint)]/75'
+                            : inMonth
+                            ? 'bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)]/40'
+                            : 'bg-[var(--bg-surface-2)]/35 hover:bg-[var(--bg-surface-2)]/55'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Foreground day numbers + spanning event bars + overflow links */}
+                <div className="relative z-10 flex flex-col flex-1 min-h-0 pointer-events-none pb-1">
+                  {/* Day number header row */}
+                  <div className="grid grid-cols-7 shrink-0">
+                    {week.weekDates.map((iso) => {
+                      const inMonth = isSameMonthIso(iso, anchorIso);
+                      const isToday = iso === todayIso;
+                      const isSelected = iso === selectedDateIso;
+                      const isHovered = hoveredIso === iso;
+                      const dayNum = Number(iso.slice(8, 10));
+
+                      return (
+                        <div
+                          key={`hdr-${iso}`}
+                          className="flex items-center justify-between px-1.5 pt-1 pb-0.5"
+                        >
+                          <motion.button
+                            type="button"
+                            whileTap={reducedMotion ? undefined : { scale: 0.88 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onCreateOnDate(iso);
+                            }}
+                            aria-label={`+ ${iso}`}
+                            className={`pointer-events-auto w-5 h-5 rounded-md inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-opacity ${
+                              isHovered
+                                ? 'opacity-100'
+                                : 'opacity-0 focus-visible:opacity-100'
+                            }`}
+                          >
+                            <Plus className="w-3 h-3" />
+                          </motion.button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectDate(iso);
+                            }}
+                            className={`pointer-events-auto w-6 h-6 rounded-full inline-flex items-center justify-center text-[12px] font-mono-tabular transition-colors ${
+                              isToday
+                                ? 'bg-[var(--brand-action)] text-[var(--on-brand)] font-bold shadow-xs'
+                                : isSelected
+                                ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-bold'
+                                : inMonth
+                                ? 'text-[var(--text-ink)] font-semibold hover:bg-[var(--bg-surface-2)]'
+                                : 'text-[var(--text-ink-3)]/65 font-medium hover:bg-[var(--bg-surface-2)]'
+                            }`}
+                          >
+                            {dayNum}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  <div className="space-y-0.5 flex-1 min-h-0">
+                  {/* Continuous spanning all-day bars + single-day timed items */}
+                  <div
+                    className="grid grid-cols-7 gap-y-[3px] flex-1 min-h-0 content-start"
+                    style={{
+                      gridTemplateRows: `repeat(${MAX_MONTH_WEEK_LANES}, 21px)`,
+                    }}
+                  >
                     <AnimatePresence initial={false}>
-                      {visible.map((ev) => {
-                        const selected = ev.id === selectedEventId;
-                        const spanContinuesLeft = Boolean(ev.isMultiDay && (ev.daySpanIndex ?? 0) > 0);
-                        const spanContinuesRight = Boolean(
-                          ev.isMultiDay &&
-                            ev.daySpanTotal &&
-                            (ev.daySpanIndex ?? 0) < ev.daySpanTotal - 1
-                        );
-                        const radiusClass = `${spanContinuesLeft ? 'rounded-l-none' : 'rounded-l-[5px]'} ${
-                          spanContinuesRight ? 'rounded-r-none' : 'rounded-r-[5px]'
-                        }`;
+                      {week.visibleAllDaySpans.map((span) => {
+                        const ev = span.event;
+                        const selected = isMonthEventSelected(ev, selectedEventId);
+                        const leftEdgeClass = span.continuesLeft
+                          ? 'rounded-l-none ml-0 border-l-0'
+                          : 'rounded-l-[5px] ml-1';
+                        const rightEdgeClass = span.continuesRight
+                          ? 'rounded-r-none mr-0 border-r-0'
+                          : 'rounded-r-[5px] mr-1';
+
                         return (
                           <motion.button
-                            key={ev.id}
+                            key={span.id}
                             type="button"
-                            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 3 }}
+                            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 2 }}
                             animate={{ opacity: 1, y: 0 }}
-                            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-                            whileTap={reducedMotion ? undefined : { scale: 0.98 }}
+                            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
+                            whileTap={reducedMotion ? undefined : { scale: 0.99 }}
                             transition={
                               reducedMotion
                                 ? { duration: 0.08 }
@@ -196,12 +434,64 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                               e.stopPropagation();
                               onSelectEvent(ev);
                             }}
+                            title={ev.title}
                             style={{
-                              backgroundColor: ev.allDay
-                                ? `color-mix(in srgb, ${ev.accentColor} 15%, var(--bg-surface))`
-                                : undefined,
+                              gridColumn: `${span.startCol + 1} / span ${span.spanCols}`,
+                              gridRow: span.lane + 1,
+                              backgroundColor: `color-mix(in srgb, ${ev.accentColor} 14%, var(--bg-surface))`,
+                              borderColor: `color-mix(in srgb, ${ev.accentColor} 30%, transparent)`,
                             }}
-                            className={`w-full text-left px-1.5 py-0.5 ${radiusClass} flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-2)] ${
+                            className={`pointer-events-auto h-[21px] text-left px-1.5 ${leftEdgeClass} ${rightEdgeClass} border flex items-center gap-1.5 min-w-0 transition-[filter,box-shadow] hover:brightness-97 ${
+                              selected
+                                ? 'ring-1 ring-[var(--brand-action)] brightness-97'
+                                : ''
+                            }`}
+                          >
+                            {!span.continuesLeft && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: ev.accentColor }}
+                              />
+                            )}
+                            <span
+                              className={`text-[11px] font-medium text-[var(--text-ink)] truncate leading-none ${
+                                ev.completed ||
+                                (ev.kind === 'live_class' && ev.status === 'cancelled')
+                                  ? 'line-through opacity-60'
+                                  : ''
+                              }`}
+                            >
+                              {ev.title}
+                            </span>
+                          </motion.button>
+                        );
+                      })}
+
+                      {week.visibleTimedItems.map(({ col, lane, event: ev }) => {
+                        const selected = isMonthEventSelected(ev, selectedEventId);
+                        return (
+                          <motion.button
+                            key={ev.id}
+                            type="button"
+                            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 2 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
+                            whileTap={reducedMotion ? undefined : { scale: 0.99 }}
+                            transition={
+                              reducedMotion
+                                ? { duration: 0.08 }
+                                : { duration: 0.14, ease: CALM_EASE }
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectEvent(ev);
+                            }}
+                            title={`${ev.startTimeLabel} ${ev.title}`}
+                            style={{
+                              gridColumn: `${col + 1} / span 1`,
+                              gridRow: lane + 1,
+                            }}
+                            className={`pointer-events-auto h-[21px] mx-1 text-left px-1.5 rounded-[5px] flex items-center gap-1.5 min-w-0 transition-colors hover:bg-[var(--bg-surface-2)] ${
                               selected
                                 ? 'ring-1 ring-[var(--brand-action)] bg-[var(--brand-tint)]/45'
                                 : ''
@@ -211,13 +501,11 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                               className="w-1.5 h-1.5 rounded-full shrink-0"
                               style={{ backgroundColor: ev.accentColor }}
                             />
-                            {!ev.allDay && (
-                              <span className="text-[10.5px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
-                                {ev.startTimeLabel}
-                              </span>
-                            )}
+                            <span className="text-[10.5px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                              {ev.startTimeLabel}
+                            </span>
                             <span
-                              className={`text-[11px] font-medium text-[var(--text-ink)] truncate ${
+                              className={`text-[11px] font-medium text-[var(--text-ink)] truncate leading-none ${
                                 ev.completed ||
                                 (ev.kind === 'live_class' && ev.status === 'cancelled')
                                   ? 'line-through opacity-60'
@@ -230,23 +518,34 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                         );
                       })}
                     </AnimatePresence>
+                  </div>
 
-                    {overflowCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenDayView(iso);
-                        }}
-                        className="w-full text-left px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--brand-text)] hover:underline"
-                      >
-                        {moreCountLabel(overflowCount)}
-                      </button>
-                    )}
+                  {/* Per-day overflow row (+N lainnya) */}
+                  <div className="grid grid-cols-7 shrink-0 min-h-[16px] mt-0.5">
+                    {week.weekDates.map((iso, col) => {
+                      const overflowCount = week.overflowByCol[col];
+                      if (overflowCount <= 0) {
+                        return <div key={`ov-empty-${iso}`} />;
+                      }
+                      return (
+                        <div key={`ov-${iso}`} className="px-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenDayView(iso);
+                            }}
+                            className="pointer-events-auto text-left text-[10.5px] font-semibold text-[var(--brand-text)] hover:underline leading-tight"
+                          >
+                            {moreCountLabel(overflowCount)}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </CalendarPeriodSlide>
         </div>
       </div>

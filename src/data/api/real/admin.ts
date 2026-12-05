@@ -154,6 +154,22 @@ export function createRealAdminApi(): AdminApi {
     listCourses() {
       return safeApiCall(() => rawApiRequest<{ courses: AdminCourseRowDTO[] }>('/api/admin/courses'));
     },
+    assignCoursesTerm(input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          updatedCount: number;
+          termId: string | null;
+          courses: AdminCourseRowDTO[];
+        }>('/api/admin/courses/assign-term', {
+          method: 'POST',
+          body: input,
+          requestId,
+        });
+        swrCache.invalidate('admin:');
+        swrCache.invalidate('workspace:');
+        return res;
+      });
+    },
     getUser360(userId) {
       return safeApiCall(() =>
         rawApiRequest<User360DTO>(`/api/admin/users/${encodeURIComponent(userId)}`)

@@ -834,6 +834,16 @@ export function createMockAdminApi(store: MockStore): AdminApi {
         return { courses: [] };
       });
     },
+    assignCoursesTerm(input, requestId) {
+      return store.runMutation('admin.assignCoursesTerm', requestId, () => {
+        store.assertAdmin();
+        return {
+          updatedCount: input.courseIds.length,
+          termId: input.termId ?? null,
+          courses: [],
+        };
+      });
+    },
 
     listUsersDirectory(params = {}) {
       return store.runQuery(() => {

@@ -53,13 +53,16 @@ import {
   computeEffectiveFinalGrade,
   computeGroupSubtotalPct,
   computeRowWindow,
+  computeStudentPreUasReadiness,
   isEmptyCountedCell,
+  isUasGradebookColumn,
   isSubmissionCellLinkable,
   isLiveAttemptCellLinkable,
   GROUP_SUMMARY_COL_WIDTH,
   KELAS_COL_DEFAULT_WIDTH,
   loadLayoutPrefs,
   MIDDLE_MIN_VIEWPORT_WIDTH,
+  PASS_LINE_PCT,
   resolveEffectivePinnedWidths,
   RESULT_FINAL_WIDTH,
   RESULT_GRADE_WIDTH,
@@ -158,15 +161,17 @@ export interface PenilaianSpreadsheetProps {
 
 const formatFinalPct = (value: number | null): string => (value === null ? '-' : value.toFixed(1));
 
-const STATUS_BADGE_CLASSES: Record<StudentGradeStatus, string> = {
-  published:
-    'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30',
-  complete:
-    'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border-[var(--semantic-info)]/30',
-  incomplete:
-    'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30',
-  ungraded:
-    'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border-[var(--border-subtle)]',
+const getGradeBadgeClasses = (
+  finalPercentage: number | null,
+  status: StudentGradeStatus
+): string => {
+  if (status === 'incomplete') {
+    return 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30';
+  }
+  if (finalPercentage !== null && finalPercentage < PASS_LINE_PCT) {
+    return 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30';
+  }
+  return 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30';
 };
 
 const PINNED_PREF_KEY: Record<
@@ -243,6 +248,7 @@ export const PenilaianSpreadsheet = forwardRef<
   // Toolbar filters
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<PenilaianStatusFilter>('all');
+  const [preUasFilter, setPreUasFilter] = useState<'all' | 'eligible' | 'missing'>('all');
   // Column header sort (key: name | nim | kelas | final | status | col:<id>) and per-score-column filters
   const [sort, setSort] = useState<ColumnSort>({ key: 'name', dir: 'asc' });
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilterValue>>({});
@@ -476,6 +482,22 @@ export const PenilaianSpreadsheet = forwardRef<
     [sectionNameMap, groupSourcesById]
   );
 
+  const preUasSummary = useMemo(() => {
+    const hasUas = columns.some(isUasGradebookColumn);
+    const hasNonUasCounted = columns.some((c) => c.includeInTotal && !isUasGradebookColumn(c));
+    if (!hasNonUasCounted || rows.length === 0) {
+      return { hasUas, eligibleCount: 0, missingCount: 0, totalCount: 0 };
+    }
+    let eligibleCount = 0;
+    let missingCount = 0;
+    for (const row of rows) {
+      const r = computeStudentPreUasReadiness(row, columns);
+      if (r.status === 'eligible') eligibleCount += 1;
+      else if (r.status === 'missing') missingCount += 1;
+    }
+    return { hasUas, eligibleCount, missingCount, totalCount: eligibleCount + missingCount };
+  }, [rows, columns]);
+
   // 2. Filtered & sorted rows
   const processedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -485,10 +507,13 @@ export const PenilaianSpreadsheet = forwardRef<
         const override = overridesByStudentId.get(row.student.id) ?? null;
         const effective = computeEffectiveFinalGrade(row, override);
         const status = classifyStudentGradeStatus(row, columns, override);
-        return { row, override, effective, status };
+        const preUas = computeStudentPreUasReadiness(row, columns);
+        return { row, override, effective, status, preUas };
       })
-      .filter(({ row, status }) => {
+      .filter(({ row, status, preUas }) => {
         if (statusFilter !== 'all' && status !== statusFilter) return false;
+        if (preUasFilter === 'eligible' && preUas.status !== 'eligible') return false;
+        if (preUasFilter === 'missing' && preUas.status !== 'missing') return false;
         if (q) {
           const hay = `${row.student.name} ${row.student.nim} ${row.student.email}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -502,7 +527,17 @@ export const PenilaianSpreadsheet = forwardRef<
     list.sort((a, b) => compareRowsByColumn(a, b, sort, sortContext));
 
     return list;
-  }, [rows, columns, overridesByStudentId, searchQuery, statusFilter, columnFilters, sort, sortContext]);
+  }, [
+    rows,
+    columns,
+    overridesByStudentId,
+    searchQuery,
+    statusFilter,
+    preUasFilter,
+    columnFilters,
+    sort,
+    sortContext,
+  ]);
 
   // 3. 2D Virtualization windows
   const rowHeight = prefs.density === 'compact' ? ROW_HEIGHT_COMPACT : ROW_HEIGHT_COMFORTABLE;
@@ -550,6 +585,7 @@ export const PenilaianSpreadsheet = forwardRef<
         viewportWidth: viewportSize.width,
         rightPinned: prefs.rightPinned,
         minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+        includeStatus: false,
       }),
     [desiredPinnedWidths, viewportSize.width, prefs.rightPinned]
   );
@@ -558,11 +594,10 @@ export const PenilaianSpreadsheet = forwardRef<
   const kelasColWidth = effectivePinnedWidths.kelas;
   const finalColWidth = effectivePinnedWidths.final;
   const gradeColWidth = effectivePinnedWidths.grade;
-  const statusColWidth = effectivePinnedWidths.status;
   // Whole sticky-left block: Student cell + Kelas cell
   const frozenWidth = studentColWidth + kelasColWidth;
-  // Whole right summary block: Nilai Akhir + Grade + Status
-  const resultTotalWidth = finalColWidth + gradeColWidth + statusColWidth;
+  // Whole right summary block: Nilai Akhir + Grade
+  const resultTotalWidth = finalColWidth + gradeColWidth;
   const pinnedRightWidth = prefs.rightPinned ? resultTotalWidth : 0;
   const middleViewportWidth = Math.max(200, viewportSize.width - frozenWidth - pinnedRightWidth);
 
@@ -924,6 +959,7 @@ export const PenilaianSpreadsheet = forwardRef<
           viewportWidth: viewportSize.width,
           rightPinned: prefs.rightPinned,
           minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+          includeStatus: false,
         });
         if (startGuideX !== null) {
           setResizeGuideX(startGuideX + (nextW - initialWidth) * direction);
@@ -953,6 +989,7 @@ export const PenilaianSpreadsheet = forwardRef<
         viewportWidth: viewportSize.width,
         rightPinned: prefs.rightPinned,
         minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+        includeStatus: false,
       });
       updatePrefs((prev) => (prev[prefField] === nextW ? prev : { ...prev, [prefField]: nextW }));
     },
@@ -1005,6 +1042,7 @@ export const PenilaianSpreadsheet = forwardRef<
         viewportWidth: viewportSize.width,
         rightPinned: prefs.rightPinned,
         minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+        includeStatus: false,
       });
       const prefField = PINNED_PREF_KEY[key];
       updatePrefs((prev) => ({ ...prev, [prefField]: fitW }));
@@ -1368,8 +1406,15 @@ export const PenilaianSpreadsheet = forwardRef<
     { id: 'published', label: t('penilaian.toolbar.statusPublished') },
   ];
 
+  const preUasChips: { id: 'all' | 'eligible' | 'missing'; label: string }[] = [
+    { id: 'all', label: t('penilaian.preUas.filterAll') },
+    { id: 'eligible', label: t('penilaian.preUas.filterEligible') },
+    { id: 'missing', label: t('penilaian.preUas.filterMissing') },
+  ];
+
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
+    (preUasFilter !== 'all' ? 1 : 0) +
     Object.keys(columnFilters).length +
     (sectionSelection !== 'all' ? 1 : 0);
 
@@ -1378,7 +1423,9 @@ export const PenilaianSpreadsheet = forwardRef<
   const activeStatusLabel =
     statusFilter !== 'all'
       ? statusChips.find((chip) => chip.id === statusFilter)?.label ?? ''
-      : '';
+      : preUasFilter !== 'all'
+        ? preUasChips.find((chip) => chip.id === preUasFilter)?.label ?? ''
+        : '';
 
   const activeSettingsCount =
     (emptyCellMode === 'zero' ? 1 : 0) +
@@ -1388,6 +1435,7 @@ export const PenilaianSpreadsheet = forwardRef<
   const clearAllFilters = () => {
     setSearchQuery('');
     setStatusFilter('all');
+    setPreUasFilter('all');
     setColumnFilters({});
     onSectionChange('all');
   };
@@ -1462,11 +1510,12 @@ export const PenilaianSpreadsheet = forwardRef<
                     <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
                       {t('penilaian.toolbar.filterStatusTitle')}
                     </span>
-                    {statusFilter !== 'all' && (
+                    {(statusFilter !== 'all' || preUasFilter !== 'all') && (
                       <button
                         type="button"
                         onClick={() => {
                           setStatusFilter('all');
+                          setPreUasFilter('all');
                           setFilterPopoverOpen(false);
                         }}
                         className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
@@ -1500,6 +1549,39 @@ export const PenilaianSpreadsheet = forwardRef<
                       );
                     })}
                   </div>
+                  {preUasSummary.totalCount > 0 && (
+                    <>
+                      <div className="my-1 border-t border-[var(--border-subtle)]" />
+                      <div className="px-2 py-1 text-[11px] font-semibold text-[var(--text-ink-2)]">
+                        {t('penilaian.preUas.filterTitle')}
+                      </div>
+                      <div className="space-y-0.5">
+                        {preUasChips.map((chip) => {
+                          const active = preUasFilter === chip.id;
+                          return (
+                            <button
+                              key={chip.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => {
+                                setPreUasFilter(chip.id);
+                                setFilterPopoverOpen(false);
+                              }}
+                              className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                                active
+                                  ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-medium'
+                                  : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                              }`}
+                            >
+                              <span className="truncate">{chip.label}</span>
+                              {active && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
               </AnimatedPopover>
             </div>
 
@@ -1512,7 +1594,7 @@ export const PenilaianSpreadsheet = forwardRef<
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--brand-action)]/30 bg-[var(--brand-tint)]/75 text-xs font-medium text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
               >
                 <span className="max-w-[140px] truncate">
-                  {activeFilterCount === 1 && statusFilter !== 'all' && !searchQuery.trim()
+                  {activeFilterCount === 1 && (statusFilter !== 'all' || preUasFilter !== 'all') && !searchQuery.trim()
                     ? activeStatusLabel
                     : activeFilterCount > 1
                     ? t('penilaian.toolbar.activeFiltersCount', { count: activeFilterCount })
@@ -2978,7 +3060,7 @@ export const PenilaianSpreadsheet = forwardRef<
                       }
                     }}
                     style={{ width: `${gradeColWidth}px` }}
-                    className="shrink-0 px-1.5 py-2 flex items-center justify-between gap-0.5 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)] relative"
+                    className="shrink-0 px-1.5 py-2 flex items-center justify-between gap-0.5 text-xs font-semibold text-[var(--text-ink)] relative"
                   >
                     <span className="truncate min-w-0">{t('penilaian.grid.colGrade')}</span>
                     <HeaderSortMenu
@@ -2986,7 +3068,7 @@ export const PenilaianSpreadsheet = forwardRef<
                       open={openSortMenu === 'grade'}
                       onOpenChange={(o) => setSortMenu('grade', o)}
                       sortDir={sortDirFor('final')}
-                      filterActive={false}
+                      filterActive={statusFilter !== 'all'}
                     >
                       <MenuSection title={t('penilaian.colSort.sortHeading')}>
                         <MenuItem active={isSortActive('final', 'desc')} onClick={() => pickSort('final', 'desc')}>
@@ -2994,50 +3076,6 @@ export const PenilaianSpreadsheet = forwardRef<
                         </MenuItem>
                         <MenuItem active={isSortActive('final', 'asc')} onClick={() => pickSort('final', 'asc')}>
                           {t('penilaian.colSort.lowHigh')}
-                        </MenuItem>
-                      </MenuSection>
-                    </HeaderSortMenu>
-                    <div
-                      data-resize-handle
-                      onMouseDown={(e) =>
-                        startPinnedColumnResize(e, 'grade', prefs.rightPinned ? -1 : 1)
-                      }
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        autoFitPinnedColumn('grade');
-                      }}
-                      title={t('penilaian.grid.resizeHandleTitle')}
-                      className={`absolute top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors ${
-                        prefs.rightPinned ? 'left-0' : 'right-0'
-                      }`}
-                    />
-                  </div>
-                  <div
-                    role="columnheader"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-                        e.preventDefault();
-                        resizePinnedColumnByStep('status', e.key === 'ArrowLeft' ? -8 : 8);
-                      }
-                    }}
-                    style={{ width: `${statusColWidth}px` }}
-                    className="shrink-0 px-2.5 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)] relative"
-                  >
-                    <span className="truncate min-w-0">{t('penilaian.grid.colStatus')}</span>
-                    <HeaderSortMenu
-                      label={t('penilaian.grid.colStatus')}
-                      open={openSortMenu === 'status'}
-                      onOpenChange={(o) => setSortMenu('status', o)}
-                      sortDir={sortDirFor('status')}
-                      filterActive={statusFilter !== 'all'}
-                    >
-                      <MenuSection title={t('penilaian.colSort.statusRank')}>
-                        <MenuItem active={isSortActive('status', 'asc')} onClick={() => pickSort('status', 'asc')}>
-                          {t('penilaian.colSort.lowHigh')}
-                        </MenuItem>
-                        <MenuItem active={isSortActive('status', 'desc')} onClick={() => pickSort('status', 'desc')}>
-                          {t('penilaian.colSort.highLow')}
                         </MenuItem>
                       </MenuSection>
                       <MenuSection title={t('penilaian.colSort.filterHeading')}>
@@ -3058,11 +3096,11 @@ export const PenilaianSpreadsheet = forwardRef<
                     <div
                       data-resize-handle
                       onMouseDown={(e) =>
-                        startPinnedColumnResize(e, 'status', prefs.rightPinned ? -1 : 1)
+                        startPinnedColumnResize(e, 'grade', prefs.rightPinned ? -1 : 1)
                       }
                       onDoubleClick={(e) => {
                         e.stopPropagation();
-                        autoFitPinnedColumn('status');
+                        autoFitPinnedColumn('grade');
                       }}
                       title={t('penilaian.grid.resizeHandleTitle')}
                       className={`absolute top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors ${
@@ -3472,25 +3510,26 @@ export const PenilaianSpreadsheet = forwardRef<
                         </div>
                         <div
                           style={{ width: `${gradeColWidth}px` }}
-                          className="shrink-0 px-2 flex items-center justify-center border-r border-[var(--border-subtle)]/70"
+                          className="shrink-0 px-2 flex items-center justify-center"
                         >
                           {effective.letterGrade ? (
-                            <span className="px-2 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-bold font-mono">
+                            <span
+                              title={`${effective.letterGrade} · ${t(`penilaian.status.${status}`)}`}
+                              className={`px-2 py-0.5 rounded-md border text-xs font-bold font-mono ${getGradeBadgeClasses(
+                                effective.finalPercentage,
+                                status
+                              )}`}
+                            >
                               {effective.letterGrade}
                             </span>
                           ) : (
-                            <span className="text-xs text-[var(--text-ink-3)]/50">-</span>
+                            <span
+                              title={t(`penilaian.status.${status}`)}
+                              className="text-xs text-[var(--text-ink-3)]/50"
+                            >
+                              -
+                            </span>
                           )}
-                        </div>
-                        <div
-                          style={{ width: `${statusColWidth}px` }}
-                          className="shrink-0 px-2 flex items-center justify-center"
-                        >
-                          <span
-                            className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold truncate ${STATUS_BADGE_CLASSES[status]}`}
-                          >
-                            {t(`penilaian.status.${status}`)}
-                          </span>
                         </div>
                       </div>
                     </div>
@@ -3523,10 +3562,33 @@ export const PenilaianSpreadsheet = forwardRef<
               </span>
             )}
           </div>
-          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-            <Check className="w-3 h-3 text-[var(--semantic-success)]" />
-            {processedRows.length}/{rows.length}
-          </span>
+          <div className="flex items-center gap-2.5">
+            {preUasSummary.hasUas && preUasSummary.totalCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setPreUasFilter((prev) =>
+                    prev === 'missing' ? 'all' : preUasSummary.missingCount > 0 ? 'missing' : 'eligible'
+                  )
+                }
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold transition-colors ${
+                  preUasFilter === 'missing'
+                    ? 'border-[var(--brand-action)] bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                    : preUasSummary.missingCount > 0
+                      ? 'border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:opacity-90'
+                      : 'border-[var(--semantic-success)]/30 bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                }`}
+              >
+                {preUasSummary.missingCount > 0
+                  ? t('penilaian.preUas.footerPill', { missing: preUasSummary.missingCount })
+                  : t('penilaian.preUas.footerAllReady', { total: preUasSummary.totalCount })}
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+              <Check className="w-3 h-3 text-[var(--semantic-success)]" />
+              {processedRows.length}/{rows.length}
+            </span>
+          </div>
         </div>
       </div>
     </div>

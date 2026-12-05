@@ -1,8 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, RefreshCw, Search, UserRound } from 'lucide-react';
+import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  BookOpen,
+  CalendarDays,
+  Check,
+  RefreshCw,
+  Search,
+  UserRound,
+  X,
+} from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
 import { useT, type TranslationKey } from '../../i18n';
-import { api, toApiError, unwrapResult, type AdminCourseRowDTO } from '../../data/api';
+import { api, generateRequestId, toApiError, unwrapResult, type AdminCourseRowDTO } from '../../data/api';
 import {
   courseFlags,
   daysSince,
@@ -28,9 +39,11 @@ const MODE_KEYS: Readonly<Record<string, TranslationKey>> = {
   code_required: 'adminCourses.enroll.code',
 };
 
-/** Read-only oversight list of every course. No grades, no submission content, no enrollment codes. */
+const CURRICULUM_SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+/** Admin oversight & management list of every course (term assignment, archive/restore). */
 export const AdminCoursesView: React.FC = () => {
-  const { role, academicTerms, navigate } = useLMS();
+  const { role, academicTerms, navigate, pushToast } = useLMS();
   const t = useT();
   const [rows, setRows] = useState<AdminCourseRowDTO[] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -38,6 +51,11 @@ export const AdminCoursesView: React.FC = () => {
   const [filter, setFilter] = useState<AdminCourseFilter>('active');
   const [termFilter, setTermFilter] = useState<string>('all');
   const [sort, setSort] = useState<AdminCourseSort>('code');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [busyCourseIds, setBusyCourseIds] = useState<Set<string>>(() => new Set());
+  const [bulkTermValue, setBulkTermValue] = useState<string>('');
+  const [bulkCurrSemValue, setBulkCurrSemValue] = useState<string>('keep');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const termsById = useMemo(
     () => new Map(academicTerms.map((term) => [term.id, term])),
@@ -62,6 +80,166 @@ export const AdminCoursesView: React.FC = () => {
     () => (rows ? filterAndSortCourses(rows, { query, filter, sort, termId: termFilter }) : []),
     [rows, query, filter, sort, termFilter]
   );
+
+  const unlinkedCount = useMemo(
+    () => (rows ? rows.filter((c) => !c.archivedAt && c.termId === null).length : 0),
+    [rows]
+  );
+
+  const visibleIds = useMemo(() => visible.map((c) => c.id), [visible]);
+  const allVisibleSelected =
+    visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+  const someVisibleSelected =
+    !allVisibleSelected && visibleIds.some((id) => selectedIds.has(id));
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const id of visibleIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (courseId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(courseId)) next.delete(courseId);
+      else next.add(courseId);
+      return next;
+    });
+  };
+
+  const setRowBusy = (courseId: string, busy: boolean) => {
+    setBusyCourseIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(courseId);
+      else next.delete(courseId);
+      return next;
+    });
+  };
+
+  const handleInlineTermChange = async (course: AdminCourseRowDTO, rawValue: string) => {
+    const nextTermId = rawValue === '' ? null : rawValue;
+    if (nextTermId === course.termId) return;
+    setRowBusy(course.id, true);
+    try {
+      const { course: updated } = unwrapResult(
+        await api.courses.setCourseTerm(course.id, nextTermId, generateRequestId())
+      );
+      setRows((prev) =>
+        prev
+          ? prev.map((row) =>
+              row.id === course.id
+                ? {
+                    ...row,
+                    termId: updated.termId ?? null,
+                    semester: updated.semester,
+                  }
+                : row
+            )
+          : prev
+      );
+      pushToast(t('adminCourses.toast.termUpdated', { code: course.code }), 'success');
+    } catch {
+      pushToast(t('adminCourses.toast.actionFailed'), 'error');
+    } finally {
+      setRowBusy(course.id, false);
+    }
+  };
+
+  const handleInlineCurrSemChange = async (course: AdminCourseRowDTO, rawValue: string) => {
+    const nextCurrSem = rawValue === '' ? null : Number(rawValue);
+    if (nextCurrSem === course.curriculumSemester) return;
+    setRowBusy(course.id, true);
+    try {
+      const { course: updated } = unwrapResult(
+        await api.courses.setCourseCurriculumSemester(course.id, nextCurrSem, generateRequestId())
+      );
+      setRows((prev) =>
+        prev
+          ? prev.map((row) =>
+              row.id === course.id
+                ? {
+                    ...row,
+                    curriculumSemester: updated.curriculumSemester ?? null,
+                  }
+                : row
+            )
+          : prev
+      );
+      pushToast(t('adminCourses.toast.termUpdated', { code: course.code }), 'success');
+    } catch {
+      pushToast(t('adminCourses.toast.actionFailed'), 'error');
+    } finally {
+      setRowBusy(course.id, false);
+    }
+  };
+
+  const handleToggleArchive = async (course: AdminCourseRowDTO) => {
+    const nextArchived = !course.archivedAt;
+    setRowBusy(course.id, true);
+    try {
+      const { course: updated } = unwrapResult(
+        await api.courses.setCourseArchived(course.id, nextArchived, generateRequestId())
+      );
+      setRows((prev) =>
+        prev
+          ? prev.map((row) =>
+              row.id === course.id ? { ...row, archivedAt: updated.archivedAt ?? null } : row
+            )
+          : prev
+      );
+      pushToast(
+        nextArchived
+          ? t('adminCourses.toast.archived', { code: course.code })
+          : t('adminCourses.toast.restored', { code: course.code }),
+        'success'
+      );
+    } catch {
+      pushToast(t('adminCourses.toast.actionFailed'), 'error');
+    } finally {
+      setRowBusy(course.id, false);
+    }
+  };
+
+  const handleBulkAssign = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || bulkTermValue === '') return;
+    const targetTermId = bulkTermValue === '__unlinked__' ? null : bulkTermValue;
+    const curriculumSemester =
+      bulkCurrSemValue === 'keep'
+        ? undefined
+        : bulkCurrSemValue === 'clear'
+          ? null
+          : Number(bulkCurrSemValue);
+
+    setBulkBusy(true);
+    try {
+      const result = unwrapResult(
+        await api.admin.assignCoursesTerm(
+          {
+            courseIds: ids,
+            termId: targetTermId,
+            ...(curriculumSemester !== undefined ? { curriculumSemester } : {}),
+          },
+          generateRequestId()
+        )
+      );
+      setRows(result.courses);
+      setSelectedIds(new Set());
+      setBulkTermValue('');
+      setBulkCurrSemValue('keep');
+      pushToast(t('adminCourses.toast.bulkAssigned', { count: result.updatedCount }), 'success');
+    } catch {
+      pushToast(t('adminCourses.toast.actionFailed'), 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   if (role !== 'admin') {
     return (
@@ -150,7 +328,82 @@ export const AdminCoursesView: React.FC = () => {
           <option value="toGrade">{t('adminCourses.sort.toGrade')}</option>
           <option value="activity">{t('adminCourses.sort.activity')}</option>
         </Select>
+        {academicTerms.length > 0 && unlinkedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setTermFilter((prev) => (prev === 'unlinked' ? 'all' : 'unlinked'))}
+            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-semibold transition-colors ${
+              termFilter === 'unlinked'
+                ? 'border-[var(--brand-action)] bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                : 'border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:opacity-90'
+            }`}
+          >
+            <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('adminCourses.unlinkedPill', { count: unlinkedCount })}
+          </button>
+        )}
       </div>
+
+      {selectedIds.size > 0 && (
+        <div
+          role="region"
+          aria-label={t('adminCourses.bulk.selected', { count: selectedIds.size })}
+          className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-2xl border border-[var(--brand-action)]/30 bg-[var(--brand-tint)]/60"
+        >
+          <span className="text-xs font-semibold text-[var(--brand-text)] mr-1">
+            {t('adminCourses.bulk.selected', { count: selectedIds.size })}
+          </span>
+          <Select
+            aria-label={t('adminCourses.col.term')}
+            value={bulkTermValue}
+            onChange={(e) => setBulkTermValue(e.target.value)}
+            disabled={bulkBusy}
+            className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink)]"
+          >
+            <option value="">{t('adminCourses.bulk.termPlaceholder')}</option>
+            {academicTerms.map((term) => (
+              <option key={term.id} value={term.id}>
+                {term.name}
+                {term.isCurrent ? ` (${t('academicCalendar.term.currentBadge')})` : ''}
+              </option>
+            ))}
+            <option value="__unlinked__">{t('adminCourses.filterTermUnlinked')}</option>
+          </Select>
+          <Select
+            aria-label={t('coursesDir.curriculumSemester')}
+            value={bulkCurrSemValue}
+            onChange={(e) => setBulkCurrSemValue(e.target.value)}
+            disabled={bulkBusy}
+            className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink)]"
+          >
+            <option value="keep">{t('adminCourses.bulk.keepCurrSem')}</option>
+            {CURRICULUM_SEMESTERS.map((n) => (
+              <option key={n} value={String(n)}>
+                {t('coursesDir.curriculumSemesterOption', { n })}
+              </option>
+            ))}
+            <option value="clear">{t('adminCourses.bulk.clearCurrSem')}</option>
+          </Select>
+          <button
+            type="button"
+            onClick={() => void handleBulkAssign()}
+            disabled={bulkBusy || bulkTermValue === ''}
+            className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[var(--brand-action)] text-white text-xs font-semibold disabled:opacity-50 hover:opacity-95"
+          >
+            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('adminCourses.bulk.apply')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds(new Set())}
+            disabled={bulkBusy}
+            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] ml-auto"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('adminCourses.bulk.clear')}
+          </button>
+        </div>
+      )}
 
       {error ? (
         <ErrorState error={error} onRetry={() => void load()} />
@@ -167,30 +420,65 @@ export const AdminCoursesView: React.FC = () => {
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] border-b border-[var(--border-subtle)]">
-                <th className="px-4 py-3 font-semibold">{t('adminCourses.col.course')}</th>
+                <th className="pl-3.5 pr-1 py-3 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label={t('adminCourses.selectAll')}
+                    checked={allVisibleSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someVisibleSelected;
+                    }}
+                    onChange={toggleSelectAllVisible}
+                    className="h-4 w-4 rounded border-[var(--border-subtle)] accent-[var(--brand-action)] cursor-pointer"
+                  />
+                </th>
+                <th className="px-3 py-3 font-semibold">{t('adminCourses.col.course')}</th>
+                <th className="px-3 py-3 font-semibold">{t('adminCourses.col.term')}</th>
                 <th className="px-3 py-3 font-semibold">{t('adminCourses.col.lecturer')}</th>
                 <th className="px-3 py-3 font-semibold">{t('adminCourses.col.classes')}</th>
                 <th className="px-3 py-3 font-semibold text-right">{t('adminCourses.col.students')}</th>
                 <th className="px-3 py-3 font-semibold">{t('adminCourses.col.enrollment')}</th>
                 <th className="px-3 py-3 font-semibold text-right">{t('adminCourses.col.toGrade')}</th>
                 <th className="px-3 py-3 font-semibold">{t('adminCourses.col.activity')}</th>
+                <th className="px-3 py-3 font-semibold text-right">{t('adminCourses.col.actions')}</th>
               </tr>
             </thead>
             <tbody>
               {visible.map((c) => {
                 const flags = courseFlags(c);
+                const isSelected = selectedIds.has(c.id);
+                const isBusy = busyCourseIds.has(c.id) || bulkBusy;
                 return (
-                  <tr key={c.id} className="border-b last:border-b-0 border-[var(--border-subtle)] align-top">
-                    <td className="px-4 py-3 min-w-[200px]">
-                      <div className="font-mono-tabular text-[11px] font-bold text-[var(--brand-text)]">{c.code}</div>
-                      <div className="font-semibold text-[var(--text-ink)]">{c.title}</div>
-                      <div className="text-xs text-[var(--text-ink-3)]">
-                        {formatCourseTerm(c, termsById)}
-                        {c.curriculumSemester
-                          ? ` · ${t('coursesDir.curriculumSemesterOption', { n: c.curriculumSemester })}`
-                          : ''}
-                        {c.archivedAt ? ` · ${t('adminCourses.archivedBadge')}` : ''}
+                  <tr
+                    key={c.id}
+                    className={`border-b last:border-b-0 border-[var(--border-subtle)] align-top transition-colors ${
+                      isSelected ? 'bg-[var(--brand-tint)]/35' : ''
+                    }`}
+                  >
+                    <td className="pl-3.5 pr-1 py-3.5">
+                      <input
+                        type="checkbox"
+                        aria-label={t('adminCourses.selectRow', { code: c.code })}
+                        checked={isSelected}
+                        onChange={() => toggleSelectRow(c.id)}
+                        className="h-4 w-4 rounded border-[var(--border-subtle)] accent-[var(--brand-action)] cursor-pointer"
+                      />
+                    </td>
+                    <td className="px-3 py-3 min-w-[190px]">
+                      <div className="font-mono-tabular text-[11px] font-bold text-[var(--brand-text)]">
+                        {c.code}
+                        {c.archivedAt && (
+                          <span className="ml-1.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold bg-[var(--bg-subtle)] text-[var(--text-ink-3)]">
+                            {t('adminCourses.archivedBadge')}
+                          </span>
+                        )}
                       </div>
+                      <div className="font-semibold text-[var(--text-ink)]">{c.title}</div>
+                      {academicTerms.length === 0 && (
+                        <div className="text-xs text-[var(--text-ink-3)]">
+                          {formatCourseTerm(c, termsById)}
+                        </div>
+                      )}
                       {flags.length > 0 && (
                         <ul className="mt-1.5 flex flex-wrap gap-1.5">
                           {flags.map((f) => (
@@ -205,7 +493,50 @@ export const AdminCoursesView: React.FC = () => {
                         </ul>
                       )}
                     </td>
-                    <td className="px-3 py-3 min-w-[160px]">
+                    <td className="px-3 py-3 min-w-[175px]">
+                      {academicTerms.length > 0 ? (
+                        <div className="space-y-1">
+                          <Select
+                            aria-label={t('adminCourses.inlineTermAria', { code: c.code })}
+                            value={c.termId ?? ''}
+                            onChange={(e) => void handleInlineTermChange(c, e.target.value)}
+                            disabled={isBusy}
+                            className={`w-full h-8 px-2 rounded-lg border text-xs font-medium bg-[var(--bg-surface)] disabled:opacity-50 ${
+                              c.termId === null
+                                ? 'border-[var(--semantic-warning)]/50 text-[var(--semantic-warning)]'
+                                : 'border-[var(--border-subtle)] text-[var(--text-ink)]'
+                            }`}
+                          >
+                            <option value="">{t('adminCourses.filterTermUnlinked')}</option>
+                            {academicTerms.map((term) => (
+                              <option key={term.id} value={term.id}>
+                                {term.name}
+                                {term.isCurrent ? ` (${t('academicCalendar.term.currentBadge')})` : ''}
+                              </option>
+                            ))}
+                          </Select>
+                          <Select
+                            aria-label={t('adminCourses.inlineCurrSemAria', { code: c.code })}
+                            value={c.curriculumSemester ? String(c.curriculumSemester) : ''}
+                            onChange={(e) => void handleInlineCurrSemChange(c, e.target.value)}
+                            disabled={isBusy}
+                            className="w-full h-7 px-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-ink-2)] disabled:opacity-50"
+                          >
+                            <option value="">{t('adminCourses.currSemUnset')}</option>
+                            {CURRICULUM_SEMESTERS.map((n) => (
+                              <option key={n} value={String(n)}>
+                                {t('adminCourses.currSemShort', { n })}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-[var(--text-ink-2)]">
+                          {formatCourseTerm(c, termsById)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 min-w-[150px]">
                       <button
                         type="button"
                         onClick={() => navigate({ view: 'admin_user', userId: c.lecturer.id })}
@@ -233,6 +564,26 @@ export const AdminCoursesView: React.FC = () => {
                     </td>
                     <td className="px-3 py-3 text-right font-mono-tabular">{c.toGradeCount}</td>
                     <td className="px-3 py-3 text-[var(--text-ink-2)] whitespace-nowrap">{lastActivityText(c.lastActivityAt)}</td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleArchive(c)}
+                        disabled={isBusy}
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--text-ink-3)] disabled:opacity-50"
+                      >
+                        {c.archivedAt ? (
+                          <>
+                            <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('adminCourses.action.restore')}
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('adminCourses.action.archive')}
+                          </>
+                        )}
+                      </button>
+                    </td>
                   </tr>
                 );
               })}

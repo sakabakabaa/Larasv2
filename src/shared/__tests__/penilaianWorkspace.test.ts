@@ -12,10 +12,13 @@ import {
   computePenilaianAnalytics,
   computePenilaianKpis,
   computeRowWindow,
+  computeStudentPreUasReadiness,
   DEFAULT_PINNED_WIDTHS,
   expandedPrefStorageKey,
+  getCoursePublishState,
   isSubmissionCellLinkable,
   isLiveAttemptCellLinkable,
+  isUasGradebookColumn,
   KELAS_COL_DEFAULT_WIDTH,
   layoutPrefsStorageKey,
   loadExpandedPref,
@@ -677,6 +680,69 @@ describe('pinned column widths, viewport clamping, and layout persistence', () =
         (globalThis as Record<string, unknown>).window = prevWindow;
       }
     }
+  });
+});
+
+describe('Pre-UAS release & UAS readiness helpers', () => {
+  it('detects UAS columns accurately without false positives on UTS or assignments', () => {
+    assert.equal(isUasGradebookColumn({ title: 'UAS', componentCode: 'UAS', kind: 'exam' }), true);
+    assert.equal(isUasGradebookColumn({ title: 'Ujian Akhir Semester', componentCode: 'EXAM', kind: 'exam' }), true);
+    assert.equal(isUasGradebookColumn({ title: 'Final Exam', componentCode: 'FINAL', kind: 'exam' }), true);
+    assert.equal(isUasGradebookColumn({ title: 'UTS', componentCode: 'UTS', kind: 'exam' }), false);
+    assert.equal(isUasGradebookColumn({ title: 'Tugas Akhir Pekan', componentCode: 'TUGAS', kind: 'assignment' }), false);
+  });
+
+  it('classifies course publish state across unpublished, pre_uas, and published', () => {
+    const tugas = makeCol({ id: 't1', title: 'Tugas 1', published: false });
+    const uas = makeCol({ id: 'uas', title: 'UAS', componentCode: 'UAS', kind: 'exam', published: false });
+    assert.equal(getCoursePublishState([tugas, uas]), 'unpublished');
+    assert.equal(getCoursePublishState([{ ...tugas, published: true }, uas]), 'pre_uas');
+    assert.equal(
+      getCoursePublishState([{ ...tugas, published: true }, { ...uas, published: true }]),
+      'published'
+    );
+  });
+
+  it('evaluates student Pre-UAS readiness over all non-UAS counted components', () => {
+    const t1 = makeCol({ id: 't1', title: 'Tugas 1', published: true });
+    const uts = makeCol({ id: 'uts', title: 'UTS', componentCode: 'UTS', kind: 'exam', published: true });
+    const uas = makeCol({ id: 'uas', title: 'UAS', componentCode: 'UAS', kind: 'exam', published: false });
+    const cols = [t1, uts, uas];
+
+    const readyRow = makeRow(
+      's1',
+      'Ayu',
+      {
+        t1: { score: 85, published: true },
+        uts: { score: 78, published: true },
+        uas: { score: null, published: false },
+      },
+      81.5
+    );
+    const ready = computeStudentPreUasReadiness(readyRow, cols);
+    assert.equal(ready.status, 'eligible');
+    assert.equal(ready.completedCount, 2);
+    assert.equal(ready.totalRequired, 2);
+    assert.equal(ready.missingColumns.length, 0);
+
+    const missingRow = makeRow(
+      's2',
+      'Budi',
+      {
+        t1: { score: 85, published: true },
+        uts: { score: null, published: true },
+        uas: { score: null, published: false },
+      },
+      85
+    );
+    const missing = computeStudentPreUasReadiness(missingRow, cols);
+    assert.equal(missing.status, 'missing');
+    assert.equal(missing.completedCount, 1);
+    assert.equal(missing.totalRequired, 2);
+    assert.deepEqual(
+      missing.missingColumns.map((c) => c.id),
+      ['uts']
+    );
   });
 });
 
