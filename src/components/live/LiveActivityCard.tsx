@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Info } from 'lucide-react';
 import type { ActivityElement } from '../../types/lms';
 import type { ActivityGroup } from '../../shared/activities';
 import { READING_FOLD_DEFAULT_OPEN_TYPES, isElementRequired } from '../../shared/liveClassHelpers';
@@ -53,7 +53,7 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
             data-activity-element={element.id}
             className={
               multi
-                ? 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3 @[520px]:p-4 space-y-3 min-w-0'
+                ? 'space-y-3 min-w-0 border-t border-[var(--border-subtle)] pt-4 first:border-t-0 first:pt-0'
                 : 'space-y-3 min-w-0'
             }
           >
@@ -75,12 +75,12 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
             )}
 
             {/* Collapsible fold: "Petunjuk & materi" */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 @[520px]:px-4 py-3 min-w-0">
+            <div className="min-w-0">
               <button
                 type="button"
                 onClick={() => onToggleFold(element)}
                 aria-expanded={foldOpen}
-                className="w-full min-h-[36px] flex items-center justify-between gap-2 text-left text-xs @[520px]:text-sm font-semibold text-[var(--text-ink)]"
+                className="w-full min-h-[40px] flex items-center justify-between gap-2 text-left text-xs @[520px]:text-sm font-semibold text-[var(--text-ink-2)]"
               >
                 <span>{t('liveClass.focus.instructionsFold')}</span>
                 {foldOpen ? (
@@ -108,7 +108,8 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
                 />
               </div>
             ) : (
-              <p className="text-xs text-[var(--text-ink-3)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl px-3.5 py-2.5">
+              <p className="flex items-center gap-1.5 text-xs text-[var(--text-ink-3)]">
+                <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 {t('liveClass.focus.materialOnlyNote')}
               </p>
             )}
