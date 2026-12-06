@@ -19,7 +19,9 @@ import { CodeMathElement } from '../builder/elements/CodeMathElement';
 export const FocusFoldMaterials: React.FC<{
   element: ActivityElement;
   showSubtitles: boolean;
-}> = ({ element, showSubtitles }) => {
+  /** True when the element title is already rendered right above this fold, so an identical German line is not repeated. */
+  titleShownAbove?: boolean;
+}> = ({ element, showSubtitles, titleShownAbove = false }) => {
   const { t, formatNumber } = useI18n();
   const { openPreview } = useFilePreview();
   const [explainerStep, setExplainerStep] = useState(0);
@@ -52,13 +54,16 @@ export const FocusFoldMaterials: React.FC<{
   }, [durationSec, element.type, playing]);
 
   const bilingual = getElementBilingualCopy(element, showSubtitles);
+  const normalizeCopy = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const germanEchoesTitle =
+    titleShownAbove && Boolean(bilingual.german) && normalizeCopy(bilingual.german) === normalizeCopy(element.title);
   const formatMmSs = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
   return (
     <div className="@container space-y-3.5 pt-3 border-t border-[var(--border-subtle)] min-w-0 max-w-full">
       {/* German main instruction + smaller grey Indonesian subtitle underneath */}
       <div className="space-y-0.5 min-w-0">
-        {bilingual.german && (
+        {bilingual.german && !germanEchoesTitle && (
           <p className="text-sm @[480px]:text-[15px] text-[var(--text-ink)] leading-relaxed break-words">
             {bilingual.german}
           </p>
@@ -72,14 +77,14 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Teacher body text */}
       {element.bodyText && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
+        <p className="text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
           {element.bodyText}
-        </div>
+        </p>
       )}
 
       {/* Reading passage */}
       {element.passageText && (
-        <blockquote className="p-3.5 @[480px]:p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] leading-relaxed break-words">
+        <blockquote className="border-l-2 border-[var(--border-strong)] pl-3.5 text-sm text-[var(--text-ink)] leading-relaxed break-words">
           {element.passageText}
         </blockquote>
       )}
@@ -155,7 +160,7 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Audio player (idle / playing) */}
       {element.type === 'audio' && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5 min-w-0">
+        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] space-y-2.5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <button

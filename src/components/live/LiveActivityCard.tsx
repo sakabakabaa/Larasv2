@@ -90,7 +90,7 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
                 )}
               </button>
 
-              {foldOpen && <FocusFoldMaterials element={element} showSubtitles />}
+              {foldOpen && <FocusFoldMaterials element={element} showSubtitles titleShownAbove={multi} />}
             </div>
 
             {/* Answer area below */}
