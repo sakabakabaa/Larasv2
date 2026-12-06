@@ -51,7 +51,7 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
 
   return (
     <ActivityBody group={group} showPlannedTime={showPlannedTime} bookReference={bookReference}>
-      {group.elements.map((element) => {
+      {group.elements.map((element, elementIdx) => {
         const elementRequired = isElementRequired(element);
         const foldOpen =
           foldOpenById[element.id] ?? READING_FOLD_DEFAULT_OPEN_TYPES.has(element.type);
@@ -114,10 +114,13 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
                 />
               </div>
             ) : (
+              // One note per run of read-only items, not after every file/image.
+              (group.elements[elementIdx + 1] === undefined || isElementRequired(group.elements[elementIdx + 1])) && (
               <p className="flex items-center gap-1.5 text-xs text-[var(--text-ink-3)]">
                 <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 {t('liveClass.focus.materialOnlyNote')}
               </p>
+              )
             )}
           </section>
         );
