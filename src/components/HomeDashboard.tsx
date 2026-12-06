@@ -855,15 +855,25 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
       }
     : null;
   const mobileDueSoon = unifiedTasks.filter((task) => !task.done).slice(0, 5);
-  const mobileCourseCards = courses.map((course) => ({
-    id: course.id,
-    title: course.title,
-    coverImage: course.coverImage,
-    code: course.code,
-    accentColor: course.accentColor,
-    progressPct: getCourseProgress(course.id).percent,
-    toGradeCount: role === 'dosen' ? getNeedsGradingQueue(course.id).length : 0,
-  }));
+  const mobileCourseCards = courses.map((course) => {
+    const prog = getCourseProgress(course.id);
+    const avg = role === 'mahasiswa' ? getCourseStudentAverage(course.id) : null;
+    return {
+      id: course.id,
+      title: course.title,
+      coverImage: course.coverImage,
+      code: course.code,
+      accentColor: course.accentColor,
+      progressPct: prog.percent,
+      scorePct: avg ?? prog.percent,
+      healthText: t('homeDash.healthModules', {
+        code: course.code,
+        done: prog.completed,
+        total: prog.total,
+      }),
+      toGradeCount: role === 'dosen' ? getNeedsGradingQueue(course.id).length : 0,
+    };
+  });
   // Today is the real Jakarta date from `now`, not the seed TODAY_ISO. Ended classes sort last.
   const realTodayIso = getHomeIsoDate(now);
   const mobileTodaysClasses = activeLiveSessions
@@ -1097,6 +1107,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                 const item = unifiedTasks.find((task) => task.id === taskId);
                 if (item) handleToggleTask(item);
               }}
+              onAddTask={(title) => {
+                setCustomTasks((prev) => [
+                  { id: `ct-${Date.now()}`, title, done: false },
+                  ...prev,
+                ]);
+                pushToast(t('homeDash.toastTaskAdded'), 'success');
+              }}
               onOpenLesson={() => {
                 if (mobileNextLesson) {
                   navigate({
@@ -1111,6 +1128,41 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
               onAllCourses={() => navigate({ view: 'kelas' })}
               selectedCourseId={courseFilterId}
               onSelectCourseId={setCourseFilterId}
+              quickActions={quickActionTiles.filter((tile) =>
+                ['continue', 'grades', 'live', 'practice'].includes(tile.id)
+              )}
+              attendanceStats={attendanceStats}
+              onOpenAttendance={() =>
+                navigate({
+                  view: 'course',
+                  courseId: primaryCourse?.id ?? 'data-101',
+                  tab: 'nilai',
+                })
+              }
+              progressStats={progressRingStats}
+              onOpenTasks={() => navigate({ view: 'tugas' })}
+              upcomingEvents={visibleEvents.map((ev) => ({
+                id: ev.id,
+                title: ev.title,
+                meta: ev.meta,
+                badge: String(ev.day),
+                onClick: ev.onClick,
+              }))}
+              recentAnnouncements={recentAnnouncements.map((ann) => ({
+                id: ann.id,
+                title: ann.title,
+                meta: `${getCourseById(ann.courseId)?.code ?? ''} · ${ann.postedAt}`,
+                onClick: () =>
+                  navigate({ view: 'course', courseId: ann.courseId, tab: 'materi' }),
+              }))}
+              recentMaterials={recentFiles.map((f) => ({
+                id: f.id,
+                title: f.name,
+                meta: `${getCourseById(f.courseId)?.code ?? ''} · ${f.size}`,
+                onClick: () =>
+                  navigate({ view: 'course', courseId: f.courseId, tab: 'berkas' }),
+              }))}
+              onOpenCalendar={() => navigate({ view: 'jadwal' })}
             />
 
             {/* Student Recently Graded feed (mobile, Threads-style edge-to-edge) */}
