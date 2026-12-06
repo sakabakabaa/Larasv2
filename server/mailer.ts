@@ -1,3 +1,5 @@
+import nodemailer from 'nodemailer';
+
 export interface MailMessage {
   to: string;
   subject: string;
@@ -17,7 +19,7 @@ class ConsoleDevMailer implements Mailer {
   async sendMail(_message: MailMessage): Promise<void> {
     if (process.env.NODE_ENV === 'production') {
       console.warn(
-        '[mailer] No production mailer configured (set RESEND_API_KEY + MAIL_FROM or MAILER_WEBHOOK_URL, or call setMailer()); message not delivered.'
+        '[mailer] No production mailer configured (set SMTP_HOST + SMTP_USER + SMTP_PASS + MAIL_FROM, RESEND_API_KEY + MAIL_FROM, or MAILER_WEBHOOK_URL, or call setMailer()); message not delivered.'
       );
       return;
     }
@@ -53,6 +55,46 @@ class ResendApiMailer implements Mailer {
   }
 }
 
+class SmtpMailer implements Mailer {
+  private readonly transport: nodemailer.Transporter;
+
+  constructor(
+    host: string,
+    port: number,
+    user: string,
+    pass: string,
+    private readonly from: string
+  ) {
+    this.transport = nodemailer.createTransport({
+      host,
+      port,
+      // Implicit TLS on 465; STARTTLS (required) on every other port.
+      secure: port === 465,
+      requireTLS: port !== 465,
+      auth: { user, pass },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    });
+  }
+
+  async sendMail(message: MailMessage): Promise<void> {
+    try {
+      await this.transport.sendMail({
+        from: this.from,
+        to: message.to,
+        subject: message.subject,
+        text: message.text,
+        ...(message.html ? { html: message.html } : {}),
+      });
+    } catch (err) {
+      // Never include the SMTP response text: it can echo recipient addresses.
+      const code = (err as { code?: string }).code ?? 'UNKNOWN';
+      throw new Error(`SMTP mail delivery failed (${code}).`);
+    }
+  }
+}
+
 class WebhookMailer implements Mailer {
   constructor(
     private readonly webhookUrl: string,
@@ -79,6 +121,13 @@ function createDefaultMailer(): Mailer {
   const mailFrom = process.env.MAIL_FROM?.trim();
   if (resendKey && mailFrom) {
     return new ResendApiMailer(resendKey, mailFrom);
+  }
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS;
+  if (smtpHost && smtpUser && smtpPass && mailFrom) {
+    const port = Number(process.env.SMTP_PORT) || 465;
+    return new SmtpMailer(smtpHost, port, smtpUser, smtpPass, mailFrom);
   }
   const webhookUrl = process.env.MAILER_WEBHOOK_URL?.trim();
   if (webhookUrl) {
