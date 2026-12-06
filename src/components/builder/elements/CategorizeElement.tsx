@@ -57,7 +57,7 @@ export const CategorizeElement: React.FC<CategorizeElementProps> = ({
     <div className="space-y-4 min-w-0">
       {/* Unassigned items bank */}
       {unassignedItems.length > 0 && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-ink-2)]">
               {t('activity.categorize.bankLabel', { count: unassignedItems.length })}

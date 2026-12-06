@@ -6,7 +6,7 @@ import { READING_FOLD_DEFAULT_OPEN_TYPES, isElementRequired } from '../../shared
 import { useI18n } from '../../i18n';
 import { ActivityBody } from '../activities';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
-import { FocusFoldMaterials } from './FocusFoldMaterials';
+import { FocusFoldMaterials, hasFoldMaterials } from './FocusFoldMaterials';
 
 interface LiveActivityCardProps {
   group: ActivityGroup;
@@ -62,36 +62,39 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
                 <h3 className="text-sm @[520px]:text-base font-semibold text-[var(--text-ink)] break-words">
                   {element.title}
                 </h3>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
-                    elementRequired
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                  }`}
-                >
-                  {t(elementRequired ? 'liveClass.focus.requiredPill' : 'liveClass.focus.optionalPill')}
-                </span>
+                {!elementRequired && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
+                    {t('liveClass.focus.optionalPill')}
+                  </span>
+                )}
               </div>
             )}
 
-            {/* Collapsible fold: "Petunjuk & materi" */}
-            <div className="min-w-0">
-              <button
-                type="button"
-                onClick={() => onToggleFold(element)}
-                aria-expanded={foldOpen}
-                className="w-full min-h-[40px] flex items-center justify-between gap-2 text-left text-xs @[520px]:text-sm font-semibold text-[var(--text-ink-2)]"
-              >
-                <span>{t('liveClass.focus.instructionsFold')}</span>
-                {foldOpen ? (
-                  <ChevronUp className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
-                )}
-              </button>
+            {/* Read-only material: show it directly, no fold to open. */}
+            {!elementRequired && (
+              <FocusFoldMaterials element={element} showSubtitles titleShownAbove={multi} bare />
+            )}
 
-              {foldOpen && <FocusFoldMaterials element={element} showSubtitles titleShownAbove={multi} />}
-            </div>
+            {/* Collapsible fold: "Petunjuk & materi" (only when it has something the title does not already say) */}
+            {elementRequired && hasFoldMaterials(element, true, multi) && (
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onToggleFold(element)}
+                  aria-expanded={foldOpen}
+                  className="w-full min-h-[40px] flex items-center justify-between gap-2 text-left text-xs @[520px]:text-sm font-semibold text-[var(--text-ink-2)]"
+                >
+                  <span>{t('liveClass.focus.instructionsFold')}</span>
+                  {foldOpen ? (
+                    <ChevronUp className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
+                  )}
+                </button>
+
+                {foldOpen && <FocusFoldMaterials element={element} showSubtitles titleShownAbove={multi} />}
+              </div>
+            )}
 
             {/* Answer area below */}
             {elementRequired ? (

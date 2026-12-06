@@ -15,13 +15,34 @@ import { AccordionElement } from '../builder/elements/AccordionElement';
 import { ImageHotspotElement } from '../builder/elements/ImageHotspotElement';
 import { CodeMathElement } from '../builder/elements/CodeMathElement';
 
+const normalizeCopy = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * True when the fold would show something the card header does not already say.
+ * Used to drop empty "Petunjuk & materi" folds (e.g. a question whose instruction only repeats its title).
+ */
+export function hasFoldMaterials(element: ActivityElement, showSubtitles: boolean, titleShownAbove: boolean): boolean {
+  const bilingual = getElementBilingualCopy(element, showSubtitles);
+  const echoesTitle =
+    titleShownAbove && Boolean(bilingual.german) && normalizeCopy(bilingual.german) === normalizeCopy(element.title);
+  if ((bilingual.german && !echoesTitle) || bilingual.showSubtitle) return true;
+  if (element.bodyText || element.passageText || element.linkUrl) return true;
+  if (element.explainerSteps && element.explainerSteps.length > 0) return true;
+  if (element.type === 'link_file' && element.mediaName) return true;
+  if (element.type === 'hotspot' && element.hotspotMode !== 'quiz') return true;
+  if (element.type === 'code_math' && !element.allowStudentResponse && element.points <= 0) return true;
+  return ['flashcards', 'accordion', 'image', 'audio', 'video'].includes(element.type);
+}
+
 /** Inline material block rendered inside the collapsible "Petunjuk & materi" fold. */
 export const FocusFoldMaterials: React.FC<{
   element: ActivityElement;
   showSubtitles: boolean;
   /** True when the element title is already rendered right above this fold, so an identical German line is not repeated. */
   titleShownAbove?: boolean;
-}> = ({ element, showSubtitles, titleShownAbove = false }) => {
+  /** Render without the divider on top (used when there is no fold header above it). */
+  bare?: boolean;
+}> = ({ element, showSubtitles, titleShownAbove = false, bare = false }) => {
   const { t, formatNumber } = useI18n();
   const { openPreview } = useFilePreview();
   const [explainerStep, setExplainerStep] = useState(0);
@@ -54,13 +75,12 @@ export const FocusFoldMaterials: React.FC<{
   }, [durationSec, element.type, playing]);
 
   const bilingual = getElementBilingualCopy(element, showSubtitles);
-  const normalizeCopy = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const germanEchoesTitle =
     titleShownAbove && Boolean(bilingual.german) && normalizeCopy(bilingual.german) === normalizeCopy(element.title);
   const formatMmSs = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
   return (
-    <div className="@container space-y-3.5 pt-3 border-t border-[var(--border-subtle)] min-w-0 max-w-full">
+    <div className={`@container space-y-3.5 min-w-0 max-w-full ${bare ? '' : 'pt-3 border-t border-[var(--border-subtle)]'}`}>
       {/* German main instruction + smaller grey Indonesian subtitle underneath */}
       <div className="space-y-0.5 min-w-0">
         {bilingual.german && !germanEchoesTitle && (

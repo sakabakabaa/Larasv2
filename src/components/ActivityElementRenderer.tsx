@@ -566,7 +566,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
       /* Narrow container (< 520px — phones, Builder mobile preview, half-width columns):
          Stacked prompt rows with touch-friendly lettered A, B, C choice buttons */
       <div className="space-y-3 min-w-0">
-        <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2">
+        <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
             {t('liveClass.elements.pairChoicesTitle')}
           </p>
@@ -1200,7 +1200,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'gap_fill' && (
-        <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm leading-loose text-[var(--text-ink)] flex flex-wrap items-center gap-x-1.5 gap-y-2 min-w-0">
+        <div className="py-1 text-sm leading-loose text-[var(--text-ink)] flex flex-wrap items-center gap-x-1.5 gap-y-2 min-w-0">
           {(element.gapTemplate ?? t('activity.gapFill.defaultTemplate'))
             .split('___')
             .map((segment, segIdx, arr) => {
@@ -1243,7 +1243,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       {element.type === 'passage' && (
         <div className="space-y-3 min-w-0">
           {!focusMode && element.passageText && (
-            <blockquote className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
+            <blockquote className="border-l-2 border-[var(--border-strong)] pl-3.5 text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
               {element.passageText}
             </blockquote>
           )}

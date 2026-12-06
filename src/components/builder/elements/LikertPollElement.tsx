@@ -104,7 +104,7 @@ export const LikertPollElement: React.FC<LikertPollElementProps> = ({
         {statements.map((stmt, rowIdx) => (
           <div
             key={rowIdx}
-            className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5"
+            className="border-t border-[var(--border-subtle)] pt-3.5 first:border-t-0 first:pt-0 space-y-2.5"
           >
             <p className="text-sm font-medium text-[var(--text-ink)] break-words">
               {rowIdx + 1}. {stmt}
@@ -124,7 +124,7 @@ export const LikertPollElement: React.FC<LikertPollElementProps> = ({
       : null;
 
   return (
-    <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5 min-w-0">
+    <div className="space-y-2.5 min-w-0">
       {statements[0] && (
         <p className="text-sm font-medium text-[var(--text-ink)] break-words">{statements[0]}</p>
       )}
