@@ -49,7 +49,7 @@
     --app-header-h: 3rem;
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
-    --mobile-dock-h: calc(60px + var(--safe-bottom));
+    --mobile-dock-h: calc(76px + var(--safe-bottom));
 
     /* LARAS Light Palette */
     --bg-canvas: #f5f6f8;

@@ -158,14 +158,14 @@ const AppShell: React.FC = () => {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
-  const [mobileHeaderHidden, setMobileHeaderHidden] = useState(false);
+  const [mobileChromeHidden, setMobileChromeHidden] = useState(false);
   const [reauthOpen, setReauthOpen] = useState(false);
   const [reauthIdentifier, setReauthIdentifier] = useState('');
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
 
-  // Threads/YouTube-style auto-hiding top header on mobile scroll
+  // Threads-style synchronized auto-hide for mobile header + floating bottom pill
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let lastY = window.scrollY;
@@ -177,12 +177,14 @@ const AppShell: React.FC = () => {
       window.requestAnimationFrame(() => {
         const y = window.scrollY;
         const delta = y - lastY;
-        if (y <= 48) {
-          setMobileHeaderHidden(false);
+        const nearBottom =
+          window.innerHeight + y >= document.documentElement.scrollHeight - 24;
+        if (y <= 48 || nearBottom) {
+          setMobileChromeHidden(false);
         } else if (delta > 12) {
-          setMobileHeaderHidden(true);
+          setMobileChromeHidden(true);
         } else if (delta < -10) {
-          setMobileHeaderHidden(false);
+          setMobileChromeHidden(false);
         }
         lastY = y;
         ticking = false;
@@ -193,9 +195,9 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Always reveal mobile header on route changes
+  // Always reveal mobile header & bottom pill on route changes
   useEffect(() => {
-    setMobileHeaderHidden(false);
+    setMobileChromeHidden(false);
   }, [route.view]);
 
   useEffect(() => {
@@ -377,7 +379,7 @@ const AppShell: React.FC = () => {
           {/* Sticky Top Header (Desktop: centered search + right notifications/profile; Mobile: auto-hiding Threads/YouTube bar with safe-area support) */}
           <header
             className={`sticky top-[var(--impersonation-bar-h)] z-30 min-h-[calc(var(--app-header-h)+var(--safe-top))] lg:min-h-0 lg:h-[var(--app-header-h)] pt-[var(--safe-top)] lg:pt-0 bg-[var(--bg-canvas)]/92 backdrop-blur-xl border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] transition-transform duration-200 ease-out ${
-              mobileHeaderHidden ? '-translate-y-full lg:translate-y-0' : 'translate-y-0'
+              mobileChromeHidden ? '-translate-y-full lg:translate-y-0' : 'translate-y-0'
             }`}
           >
           {/* Mobile Left: Drawer Trigger + Logo */}
@@ -876,12 +878,17 @@ const AppShell: React.FC = () => {
           </form>
         </AnimatedModal>
 
-        {/* Mobile Full-Width Translucent Bottom Dock (< lg, Threads/YouTube style) */}
-        <nav
-          aria-label={t('nav.mobile.label')}
-          className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/90 backdrop-blur-xl pb-[var(--safe-bottom)]"
-        >
-          <div className="mx-auto max-w-lg h-[60px] px-1.5 flex items-stretch justify-around">
+        {/* Mobile Floating Icon-Only Pill Dock (< lg, pure Threads minimal + auto-hide on scroll) */}
+        <div className="lg:hidden fixed inset-x-0 bottom-[calc(12px+var(--safe-bottom))] z-40 px-4 flex justify-center pointer-events-none">
+          <nav
+            aria-label={t('nav.mobile.label')}
+            aria-hidden={mobileChromeHidden}
+            className={`w-full max-w-[300px] h-[56px] px-1.5 rounded-full bg-[var(--bg-surface)]/88 backdrop-blur-xl border border-[var(--border-subtle)]/90 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center justify-around gap-1 transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-opacity ${
+              mobileChromeHidden
+                ? 'translate-y-[calc(100%+28px+var(--safe-bottom))] opacity-0 pointer-events-none motion-reduce:translate-y-0'
+                : 'translate-y-0 opacity-100 pointer-events-auto'
+            }`}
+          >
             {mobileNavSpecs.map((tab) => {
               const Icon = MOBILE_ICONS[tab.id];
               const active = isMobileTabActive(tab.id);
@@ -889,6 +896,7 @@ const AppShell: React.FC = () => {
                 <button
                   key={tab.id}
                   type="button"
+                  tabIndex={mobileChromeHidden ? -1 : 0}
                   onClick={() => {
                     if (active && typeof window !== 'undefined') {
                       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -898,7 +906,8 @@ const AppShell: React.FC = () => {
                   }}
                   aria-current={active ? 'page' : undefined}
                   aria-label={t(tab.labelKey)}
-                  className={`relative tactile-press flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] ${
+                  title={t(tab.labelKey)}
+                  className={`relative tactile-press flex-1 min-w-0 h-[44px] rounded-full flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
                     active
                       ? 'text-[var(--brand-text)]'
                       : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
@@ -907,27 +916,20 @@ const AppShell: React.FC = () => {
                   {active && (
                     <SlidingTabIndicator
                       layoutId="mobile-bottom-nav-indicator"
-                      className="top-0 bottom-auto left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-full bg-[var(--brand-action)]"
+                      className="inset-0 rounded-full bg-[var(--brand-tint)]"
                     />
                   )}
                   <Icon
-                    className={`w-[21px] h-[21px] shrink-0 transition-transform ${
+                    className={`relative z-10 w-[22px] h-[22px] shrink-0 transition-transform ${
                       active ? 'scale-105' : ''
                     }`}
                     aria-hidden="true"
                   />
-                  <span
-                    className={`text-[10px] leading-none truncate max-w-[68px] ${
-                      active ? 'font-semibold' : 'font-medium'
-                    }`}
-                  >
-                    {t(tab.labelKey)}
-                  </span>
                 </button>
               );
             })}
-          </div>
-        </nav>
+          </nav>
+        </div>
 
         <PwaInstallPrompt />
         <PwaUpdateBanner />
