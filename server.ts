@@ -8964,6 +8964,9 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
       sectionIds?: unknown;
     };
     if (!name?.trim()) return res.status(400).json({ error: 'File name is required.' });
+    if (kind !== undefined && !['pdf', 'doc', 'slides', 'dataset', 'image', 'audio'].includes(kind as string)) {
+      return res.status(400).json({ error: 'Invalid file kind.' });
+    }
 
     // New uploads default to Lecturer only (draft) unless an explicit visibility is provided.
     const requestedVisibility = rawVisibility === undefined ? 'lecturer_only' : rawVisibility;
