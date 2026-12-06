@@ -28,7 +28,17 @@ jobs:
       - name: Translation catalogs match
         run: npm run i18n:check
       - name: Tests
-        run: npm test
+        run: |
+          set -o pipefail
+          # Node 24 on GitHub runners intermittently aborts with a V8 JIT crash; retry once for that signature only.
+          if ! npm test 2>&1 | tee test.log; then
+            if grep -q "jit_page.has_value" test.log; then
+              echo "::warning::Node V8 JIT crash detected, retrying tests once"
+              npm test
+            else
+              exit 1
+            fi
+          fi
       - name: Build
         run: npm run build
 

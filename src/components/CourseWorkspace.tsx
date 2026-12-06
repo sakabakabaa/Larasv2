@@ -351,6 +351,21 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             <button
               key={tab.id}
               type="button"
+              // Keep the active tab visible when the strip scrolls horizontally (mobile).
+              ref={(el) => {
+                if (!el) return;
+                if (!isActive) {
+                  delete el.dataset.centered;
+                  return;
+                }
+                if (el.dataset.centered === '1') return;
+                el.dataset.centered = '1';
+                const nav = el.parentElement;
+                if (nav && nav.scrollWidth > nav.clientWidth) {
+                  const delta = el.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+                  nav.scrollLeft += delta - (nav.clientWidth - el.offsetWidth) / 2;
+                }
+              }}
               onClick={() => navigate({ view: 'course', courseId: course.id, tab: tab.id })}
               aria-current={isActive ? 'page' : undefined}
               className={`relative px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
