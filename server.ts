@@ -6402,6 +6402,14 @@ function sanitizeInlineHeaderFileName(fileName: string): string {
   return (cleaned || 'file').slice(0, 180);
 }
 
+// Header values must be latin1-safe: ASCII fallback plus RFC 5987 filename* for the real (UTF-8) name.
+function buildContentDisposition(disposition: 'inline' | 'attachment', fileName: string): string {
+  const clean = sanitizeInlineHeaderFileName(fileName);
+  const ascii = clean.replace(/[^\x20-\x7e]/g, '_').replace(/%/g, '_');
+  const encoded = encodeURIComponent(clean).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 function sendInlinePreviewBuffer(
   req: Request,
   res: Response,
@@ -6421,7 +6429,7 @@ function sendInlinePreviewBuffer(
   res.setHeader('Content-Type', contentType);
   res.setHeader(
     'Content-Disposition',
-    `inline; filename="${sanitizeInlineHeaderFileName(params.fileName)}"`
+    buildContentDisposition('inline', params.fileName)
   );
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, no-store');
@@ -6839,7 +6847,7 @@ app.get('/api/courses/:courseId/activity-media/:mediaId/content', requireAuth, a
       res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="${sanitizeInlineHeaderFileName(meta.fileName)}"`
+        buildContentDisposition('attachment', meta.fileName)
       );
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
@@ -9740,7 +9748,7 @@ app.get('/api/files/signed/:token', async (req, res, next) => {
     res.setHeader('Content-Type', verified.mimeType);
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${verified.fileName.replace(/"/g, '')}"`
+      buildContentDisposition('attachment', verified.fileName)
     );
     res.setHeader('Cache-Control', 'private, no-store');
     res.send(verified.buffer);
