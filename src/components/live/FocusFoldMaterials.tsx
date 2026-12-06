@@ -255,7 +255,7 @@ export const FocusFoldMaterials: React.FC<{
         return (
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             {hasSafeLink && (internalFileId || isInternalMedia) && (
-              <>
+              <div className="flex items-center gap-2 min-w-0 max-w-full">
                 <button
                   type="button"
                   onClick={() => {
@@ -284,11 +284,11 @@ export const FocusFoldMaterials: React.FC<{
                   rel="noopener noreferrer"
                   aria-label={t('preview.action.download')}
                   title={t('preview.action.download')}
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]"
+                  className="inline-flex items-center justify-center shrink-0 w-11 h-11 @[480px]:w-9 @[480px]:h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
-              </>
+              </div>
             )}
 
             {hasSafeLink && !internalFileId && !isInternalMedia && (

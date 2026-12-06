@@ -21,6 +21,16 @@ interface LiveActivityCardProps {
   onToggleFold: (element: ActivityElement) => void;
 }
 
+const normTitle = (s?: string | null) =>
+  (s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[\s·:–—-]+$/g, '').trim();
+
+/** True when an element heading would only repeat the activity title or the attached file's own label. */
+function titleRepeats(element: { title?: string; linkLabel?: string; mediaName?: string }, group: { title: string }): boolean {
+  const own = normTitle(element.title);
+  if (!own) return true;
+  return own === normTitle(group.title) || own === normTitle(element.linkLabel) || own === normTitle(element.mediaName);
+}
+
 /**
  * The body of one student step: the activity header plus its elements stacked in order.
  * Shared by the real student live class and the Builder preview.
@@ -57,17 +67,10 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
                 : 'space-y-3 min-w-0'
             }
           >
-            {multi && (
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <h3 className="text-sm @[520px]:text-base font-semibold text-[var(--text-ink)] break-words">
-                  {element.title}
-                </h3>
-                {!elementRequired && (
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
-                    {t('liveClass.focus.optionalPill')}
-                  </span>
-                )}
-              </div>
+            {multi && !titleRepeats(element, group) && (
+              <h3 className="text-sm @[520px]:text-base font-semibold text-[var(--text-ink)] break-words min-w-0">
+                {element.title}
+              </h3>
             )}
 
             {/* Read-only material: show it directly, no fold to open. */}
