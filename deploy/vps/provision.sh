@@ -31,8 +31,8 @@ cat > .env.app <<ENV
 NODE_ENV=production
 PORT=3000
 SHUTDOWN_TIMEOUT_MS=25000
-APP_BASE_URL=https://v2.laraslernen.com
-APP_URL=https://v2.laraslernen.com
+APP_BASE_URL=https://laraslernen.com
+APP_URL=https://laraslernen.com
 TRUSTED_PROXY_COUNT=1
 SEED_DB=false
 DATABASE_URL=postgres://laras_app:${LARAS_DB_PASSWORD}@db:5432/laras
