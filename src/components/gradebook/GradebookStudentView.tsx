@@ -457,9 +457,9 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="py-2.5 px-4 font-medium">{t('gradebook.col.item')}</th>
-                  <th className="py-2.5 px-3 font-medium">{t('gradebook.col.source')}</th>
+                  <th className="py-2.5 px-3 font-medium hidden sm:table-cell">{t('gradebook.col.source')}</th>
                   <th className="py-2.5 px-3 font-medium text-right">{t('courseGrades.colScore')}</th>
-                  <th className="py-2.5 px-4 font-medium">{t('courseGrades.colFeedback')}</th>
+                  <th className="py-2.5 px-4 font-medium hidden sm:table-cell">{t('courseGrades.colFeedback')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -555,6 +555,28 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
                           ? submission?.feedback?.trim() ?? ''
                           : '';
 
+                        const feedbackStatus =
+                          cell?.published &&
+                          cell.hasFeedback &&
+                          (!isAssignment || isReleasedAssignment) ? (
+                                  cell.feedbackActedOn ? (
+                                    <span className="text-[var(--semantic-success)] font-medium inline-flex items-center gap-1">
+                                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      {t('courseGrades.readActed')}
+                                    </span>
+                                  ) : cell.feedbackReadAt ? (
+                                    <span className="text-[var(--brand-text)]">
+                                      {t('courseGrades.read')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[var(--semantic-warning)] font-medium">
+                                      {t('courseGrades.unread')}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-[var(--text-ink-3)]">-</span>
+                                );
+
                         const handleRowClick = () => {
                           if (isExpandable) {
                             toggleColumnExpanded(col.id);
@@ -605,9 +627,15 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
                                       />
                                     </button>
                                   )}
-                                  <span className="font-medium text-[var(--text-ink)]">
-                                    {col.title}
-                                  </span>
+                                  <div className="min-w-0">
+                                    <span className="font-medium text-[var(--text-ink)] break-words">
+                                      {col.title}
+                                    </span>
+                                    <div className="sm:hidden mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-[var(--text-ink-3)]">
+                                      <span>{sourceLabel(col)}</span>
+                                      {cell?.published && cell.hasFeedback && (!isAssignment || isReleasedAssignment) && feedbackStatus}
+                                    </div>
+                                  </div>
                                   {!col.includeInTotal && (
                                     <span className="text-[11px] text-[var(--text-ink-3)]">
                                       · {t('gradebook.excludedShort')}
@@ -615,7 +643,7 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2 px-3 text-[var(--text-ink-3)]">
+                              <td className="py-2 px-3 text-[var(--text-ink-3)] hidden sm:table-cell">
                                 {sourceLabel(col)}
                               </td>
                               <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
@@ -654,27 +682,8 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
                                   <span className="text-[var(--text-ink-3)]">-</span>
                                 )}
                               </td>
-                              <td className="py-2 px-4 whitespace-nowrap">
-                                {cell?.published &&
-                                cell.hasFeedback &&
-                                (!isAssignment || isReleasedAssignment) ? (
-                                  cell.feedbackActedOn ? (
-                                    <span className="text-[var(--semantic-success)] font-medium inline-flex items-center gap-1">
-                                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                      {t('courseGrades.readActed')}
-                                    </span>
-                                  ) : cell.feedbackReadAt ? (
-                                    <span className="text-[var(--brand-text)]">
-                                      {t('courseGrades.read')}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[var(--semantic-warning)] font-medium">
-                                      {t('courseGrades.unread')}
-                                    </span>
-                                  )
-                                ) : (
-                                  <span className="text-[var(--text-ink-3)]">-</span>
-                                )}
+                              <td className="py-2 px-4 whitespace-nowrap hidden sm:table-cell">
+                                {feedbackStatus}
                               </td>
                             </tr>
 

@@ -306,9 +306,9 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
             <thead>
               <tr className="border-b-2 border-[#222222] text-left text-[9.5px] font-semibold text-[#444444]">
                 <th className="py-1 pr-3">{t('penilaian.reportCard.colComponent')}</th>
-                <th className="py-1 px-2 text-right">{t('penilaian.reportCard.colScore')}</th>
+                <th className="py-1 px-2 text-right whitespace-nowrap">{t('penilaian.reportCard.colScore')}</th>
                 <th className="py-1 px-2">{t('penilaian.reportCard.colStatus')}</th>
-                <th className="py-1 pl-2 text-right">{t('penilaian.reportCard.colWeight')}</th>
+                <th className="py-1 pl-2 text-right whitespace-nowrap">{t('penilaian.reportCard.colWeight')}</th>
               </tr>
             </thead>
             {model.groups.map((group) => {
