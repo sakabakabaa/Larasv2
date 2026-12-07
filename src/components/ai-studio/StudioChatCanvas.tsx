@@ -685,7 +685,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6"
+        className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6"
       >
         <div className="max-w-3xl mx-auto w-full">
           {turns.length === 0 ? (
@@ -794,7 +794,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                                 setEditingTurnId(null);
                               }
                             }}
-                            className="w-full resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] focus:outline-none"
+                            className="w-full resize-none bg-transparent text-base sm:text-sm text-[var(--text-ink)] focus:outline-none"
                           />
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -1038,7 +1038,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
       />
 
       {/* Streamlined Docked Composer */}
-      <div className="shrink-0 px-4 sm:px-6 lg:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)] to-transparent">
+      <div className="shrink-0 px-4 sm:px-6 lg:px-8 pb-3 lg:pb-4 pt-2 bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)] to-transparent">
         <div className="max-w-3xl mx-auto w-full space-y-2 relative">
           {/* Slash-command popover */}
           <AnimatedPopover
@@ -1226,7 +1226,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                         ? `Ask, drop an RPS PDF, or type / for workflows in ${course.code}…`
                         : `Tanya, seret PDF RPS, atau ketik / untuk alur cepat di ${course.code}…`
               }
-              className="w-full resize-none bg-transparent text-xs sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
+              className="w-full resize-none bg-transparent text-base sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
             />
 
             {/* Compact Composer Footer Toolbar */}
@@ -1239,7 +1239,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     onClick={() => setModeMenuOpen((v) => !v)}
                     aria-expanded={modeMenuOpen}
                     aria-haspopup="menu"
-                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                    className={`inline-flex items-center justify-center gap-1.5 h-11 sm:h-8 px-3 sm:px-2.5 rounded-xl text-xs font-semibold transition-colors ${
                       toolAction === 'chat'
                         ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                         : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
@@ -1306,7 +1306,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                         ? 'Upload RPS PDF to create a new course & map full RPS'
                         : 'Unggah PDF RPS untuk membuat mata kuliah baru & petakan RPS'
                     }
-                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-colors disabled:opacity-45 ${
+                    className={`inline-flex items-center justify-center gap-1.5 h-11 min-w-11 sm:h-8 sm:min-w-0 px-2.5 rounded-xl text-xs font-medium transition-colors disabled:opacity-45 ${
                       attachedPdf
                         ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
                         : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
@@ -1321,7 +1321,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                 <button
                   type="button"
                   onClick={onOpenContextPicker}
-                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-colors ${
+                  className={`inline-flex items-center justify-center gap-1.5 h-11 min-w-11 sm:h-8 sm:min-w-0 px-2.5 rounded-xl text-xs font-medium transition-colors ${
                     pinnedTotal > 0
                       ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
                       : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
@@ -1357,7 +1357,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     onClick={onStop}
                     aria-label={isEn ? 'Stop generating' : 'Hentikan generasi'}
                     title={isEn ? 'Stop generating' : 'Hentikan'}
-                    className="w-8 h-8 rounded-xl bg-[var(--text-ink)] text-[var(--bg-surface)] hover:opacity-90 inline-flex items-center justify-center shrink-0 transition-opacity"
+                    className="w-11 h-11 sm:w-8 sm:h-8 rounded-xl bg-[var(--text-ink)] text-[var(--bg-surface)] hover:opacity-90 inline-flex items-center justify-center shrink-0 transition-opacity"
                   >
                     <Square className="w-3 h-3 fill-current" aria-hidden="true" />
                   </motion.button>
@@ -1369,7 +1369,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     disabled={loading || (!input.trim() && !attachedPdf) || (!course && !attachedPdf)}
                     onClick={() => onSend()}
                     aria-label={isEn ? 'Send message' : 'Kirim pesan'}
-                    className="btn-brand w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0 disabled:opacity-45"
+                    className="btn-brand w-11 h-11 sm:w-8 sm:h-8 rounded-xl inline-flex items-center justify-center shrink-0 disabled:opacity-45"
                   >
                     <Send className="w-3.5 h-3.5" aria-hidden="true" />
                   </motion.button>

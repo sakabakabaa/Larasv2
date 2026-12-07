@@ -863,7 +863,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   );
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-var(--app-header-h)-var(--impersonation-bar-h))] min-h-[540px] w-full overflow-hidden bg-[var(--bg-canvas)]">
+    <div className="flex flex-col h-[calc(100dvh-var(--app-header-h)-var(--safe-top)-var(--impersonation-bar-h)-var(--mobile-dock-h))] lg:h-[calc(100dvh-var(--app-header-h)-var(--impersonation-bar-h))] lg:min-h-[540px] w-full overflow-hidden bg-[var(--bg-canvas)]">
       {/* Slim Studio Sub-Header */}
       <div className="h-12 px-3 sm:px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -881,7 +881,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
             type="button"
             onClick={() => setMobileLeftOpen(true)}
             aria-label={isEn ? 'Open chat history' : 'Buka riwayat obrolan'}
-            className="lg:hidden inline-flex w-8 h-8 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            className="lg:hidden inline-flex w-11 h-11 -ml-1.5 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
           </button>
@@ -933,7 +933,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
                 }
               }}
               aria-label={isEn ? 'Toggle artifacts preview' : 'Toggle pratinjau artefak'}
-              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+              className={`inline-flex items-center justify-center gap-1.5 h-11 min-w-11 sm:h-8 sm:min-w-0 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
                 activeArtifact
                   ? 'border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
@@ -975,7 +975,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
             type="button"
             onClick={() => setMobileRightOpen(true)}
             aria-label={isEn ? 'Open context and queue panel' : 'Buka panel konteks dan antrean'}
-            className="xl:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+            className="xl:hidden inline-flex items-center justify-center gap-1 h-11 min-w-11 px-2.5 lg:h-8 lg:min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
           >
             <PanelRight className="w-3.5 h-3.5" />
             {pendingQueueCount > 0 && (
