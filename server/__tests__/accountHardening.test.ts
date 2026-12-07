@@ -6,6 +6,7 @@ import {
   LOGIN_RATE_LIMIT_MAX,
   LOGIN_RATE_LIMIT_WINDOW_MS,
   extractTrustedClientIp,
+  isCloudflareIp,
   hashPassword,
   sha256Hex,
   verifyPassword,
@@ -128,6 +129,39 @@ test('extractTrustedClientIp ignores leftmost spoofed X-Forwarded-For and picks 
     }),
     '10.0.0.5'
   );
+});
+
+test('extractTrustedClientIp resolves the real visitor behind Cloudflare, but not for direct clients', () => {
+  // Visitor 198.51.100.42 -> Cloudflare edge 172.68.1.1 -> Traefik appends the edge address
+  assert.equal(
+    extractTrustedClientIp({
+      forwardedFor: '198.51.100.42, 172.68.1.1',
+      remoteAddress: '10.0.0.1',
+      trustedProxyCount: 1,
+    }),
+    '198.51.100.42'
+  );
+  // A spoofed leftmost value is still ignored behind Cloudflare
+  assert.equal(
+    extractTrustedClientIp({
+      forwardedFor: '1.2.3.4, 198.51.100.42, 172.68.1.1',
+      remoteAddress: '10.0.0.1',
+      trustedProxyCount: 1,
+    }),
+    '198.51.100.42'
+  );
+  // Direct (non-Cloudflare) client: unchanged
+  assert.equal(
+    extractTrustedClientIp({
+      forwardedFor: '1.2.3.4, 198.51.100.42',
+      remoteAddress: '10.0.0.1',
+      trustedProxyCount: 1,
+    }),
+    '198.51.100.42'
+  );
+  assert.equal(isCloudflareIp('172.68.1.1'), true);
+  assert.equal(isCloudflareIp('2606:4700::1111'), true);
+  assert.equal(isCloudflareIp('198.51.100.42'), false);
 });
 
 // ==========================================
