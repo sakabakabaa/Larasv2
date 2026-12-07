@@ -1002,7 +1002,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   }
 
   if (workspaceLoading && courses.length === 0) {
-    return <LogoLoader label={t('homeDash.loading')} />;
+    return <LogoLoader skeleton="dashboard" label={t('homeDash.loading')} />;
   }
 
   if (workspaceError && courses.length === 0) {

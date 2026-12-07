@@ -450,7 +450,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   }
 
   if (workspaceLoading && (!course || !assignment)) {
-    return <LogoLoader label={t('states.loading.assignment')} />;
+    return <LogoLoader skeleton="detail" label={t('states.loading.assignment')} />;
   }
 
   if (!course || !assignment || (role === 'mahasiswa' && !assignment.published)) {

@@ -672,7 +672,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     'min-h-[calc(100vh-var(--app-header-h)-var(--impersonation-bar-h))] lg:h-[calc(100vh-var(--app-header-h)-var(--impersonation-bar-h))]';
 
   if (workspaceLoading && courses.length === 0) {
-    return <LogoLoader label={t('states.loading.calendar')} />;
+    return <LogoLoader skeleton="list" label={t('states.loading.calendar')} />;
   }
 
   return (

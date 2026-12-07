@@ -112,7 +112,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   }
 
   if (workspaceLoading && !course) {
-    return <LogoLoader label={t('courseWs.loading')} />;
+    return <LogoLoader skeleton="detail" label={t('courseWs.loading')} />;
   }
 
   if (workspaceError && !course) {

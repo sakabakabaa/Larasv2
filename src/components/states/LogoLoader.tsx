@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useT } from '../../i18n';
 import { DEFAULT_LOADING_DELAY_MS } from '../../shared/loadingDelay';
 import { useDelayedLoading } from './useDelayedLoading';
+import { MobileShellSkeleton, MobileSkeleton, type MobileSkeletonKind } from './MobileSkeleton';
 
 export type LogoLoaderMode = 'bloom' | 'wave' | 'breathe';
 export type LogoLoaderSize = 'sm' | 'md' | 'lg';
@@ -29,6 +30,11 @@ export interface LogoLoaderProps {
   /** Override container min-height class when needed (embedded mode). */
   minHeightClass?: string;
   className?: string;
+  /**
+   * Shape of the skeleton shown instead of the logo below the `lg` breakpoint.
+   * Defaults to a generic page skeleton.
+   */
+  skeleton?: MobileSkeletonKind;
 }
 
 const SIZE_PX: Record<LogoLoaderSize, number> = {
@@ -53,6 +59,7 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
   delayMs,
   minHeightClass,
   className = '',
+  skeleton = 'page',
 }) => {
   const t = useT();
   const uid = useId().replace(/:/g, '');
@@ -63,16 +70,45 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
   const statusLabel = label ?? t('states.loading.default');
 
   const containerClass = isFullScreen
-    ? `fixed inset-0 z-[100] w-screen h-dvh bg-[var(--bg-canvas)] text-[var(--text-ink)] flex items-center justify-center p-6 ${className}`
-    : `w-full flex items-center justify-center ${
+    ? `fixed inset-0 z-[100] w-screen h-dvh bg-[var(--bg-canvas)] text-[var(--text-ink)] hidden lg:flex items-center justify-center p-6 ${className}`
+    : `w-full hidden lg:flex items-center justify-center ${
         minHeightClass ?? 'min-h-[180px] py-8'
       } px-4 ${className}`;
 
-  const renderNode = (node: React.ReactElement) => {
-    if (isFullScreen && typeof document !== 'undefined' && document.body) {
-      return createPortal(node, document.body);
+  // Below `lg` the logo is replaced by a skeleton (app boot = full shell, pages/embeds = content only).
+  const renderNode = (node: React.ReactElement, showSkeleton: boolean) => {
+    const desktop =
+      isFullScreen && typeof document !== 'undefined' && document.body
+        ? createPortal(node, document.body)
+        : node;
+    let mobile: React.ReactNode;
+    if (!showSkeleton) {
+      mobile = (
+        <div role="status" aria-busy="true" aria-label={statusLabel} className="lg:hidden">
+          <span className="sr-only">{statusLabel}</span>
+        </div>
+      );
+    } else if (fullScreen) {
+      mobile =
+        typeof document !== 'undefined' && document.body
+          ? createPortal(<MobileShellSkeleton label={statusLabel} />, document.body)
+          : null;
+    } else {
+      mobile = (
+        <MobileSkeleton
+          kind={skeleton}
+          label={statusLabel}
+          layout={embedded ? 'inline' : 'page'}
+          className={className}
+        />
+      );
     }
-    return node;
+    return (
+      <>
+        {mobile}
+        {desktop}
+      </>
+    );
   };
 
   if (!visible) {
@@ -85,7 +121,8 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
         className={containerClass}
       >
         <span className="sr-only">{statusLabel}</span>
-      </div>
+      </div>,
+      false
     );
   }
 
@@ -185,6 +222,7 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
           <span className="sr-only">{statusLabel}</span>
         )}
       </div>
-    </div>
+    </div>,
+    true
   );
 };

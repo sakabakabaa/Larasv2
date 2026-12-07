@@ -1257,6 +1257,28 @@
     transform: none !important;
   }
 
+  /* Mobile loading skeleton bones (compositor-only sheen; static under reduced motion) */
+  .laras-skel-bone {
+    position: relative;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--text-ink) 7%, var(--bg-surface));
+  }
+  .laras-skel-bone::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, var(--skeleton-sheen), transparent);
+    animation: laras-skel-sheen 1.5s ease-in-out infinite;
+  }
+  @keyframes laras-skel-sheen {
+    100% { transform: translateX(100%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .laras-skel-bone::after { animation: none; display: none; }
+  }
+  :root[data-reduced-motion="true"] .laras-skel-bone::after { animation: none; display: none; }
+
   /* LARAS Dot-Matrix Course Cards (Light & Dark theme consistent) */
   .course-dot-card {
     background-color: var(--bg-surface);

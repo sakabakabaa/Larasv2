@@ -553,7 +553,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
       {isGradingStudio ? (
         workspaceLoading && assignments.length === 0 ? (
-          <LogoLoader label={t('tugas.loadingQueue')} />
+          <LogoLoader skeleton="list" label={t('tugas.loadingQueue')} />
         ) : workspaceError && assignments.length === 0 ? (
           workspaceError.code === 'FORBIDDEN' ? (
             <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
@@ -615,7 +615,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />
       ) : workspaceLoading && assignments.length === 0 ? (
-        <LogoLoader label={t('tugas.loadingList')} />
+        <LogoLoader skeleton="list" label={t('tugas.loadingList')} />
       ) : workspaceError && assignments.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

@@ -450,7 +450,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
 
   // 1a. Memuat (skeleton)
   if (workspaceLoading && (!course || !session)) {
-    return <LogoLoader label={t('liveClass.loading')} />;
+    return <LogoLoader skeleton="detail" label={t('liveClass.loading')} />;
   }
 
   // 1b. Galat ("Kelas tidak bisa dimuat", Coba lagi, saved answers are safe)

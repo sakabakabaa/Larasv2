@@ -37,7 +37,7 @@ export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) =>
   const lesson = lessons.find((l) => l.id === lessonId && l.courseId === courseId);
 
   if (workspaceLoading && (!course || !lesson)) {
-    return <LogoLoader label={t('states.loading.lesson')} />;
+    return <LogoLoader skeleton="detail" label={t('states.loading.lesson')} />;
   }
 
   if (!course || !lesson) {

@@ -124,6 +124,11 @@ const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   audit: Shield,
 };
 
+/** Shared timing so the header, the dock and the dock highlight all move on the same curve. */
+const DOCK_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const DOCK_DURATION_S = 0.42;
+const DOCK_MOTION_CLASS = 'duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)]';
+
 const AppShell: React.FC = () => {
   const {
     authUser,
@@ -378,7 +383,7 @@ const AppShell: React.FC = () => {
           )}
           {/* Sticky Top Header (Desktop: centered search + right notifications/profile; Mobile: auto-hiding Threads/YouTube bar with safe-area support) */}
           <header
-            className={`sticky top-[var(--impersonation-bar-h)] z-30 min-h-[calc(var(--app-header-h)+var(--safe-top))] lg:min-h-0 lg:h-[var(--app-header-h)] pt-[var(--safe-top)] lg:pt-0 bg-[var(--bg-canvas)]/92 backdrop-blur-xl border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] transition-transform duration-200 ease-out ${
+            className={`sticky top-[var(--impersonation-bar-h)] z-30 min-h-[calc(var(--app-header-h)+var(--safe-top))] lg:min-h-0 lg:h-[var(--app-header-h)] pt-[var(--safe-top)] lg:pt-0 bg-[var(--bg-canvas)]/92 backdrop-blur-xl border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] transition-transform ${DOCK_MOTION_CLASS} motion-reduce:transition-none ${
               mobileChromeHidden ? '-translate-y-full lg:translate-y-0' : 'translate-y-0'
             }`}
           >
@@ -883,7 +888,7 @@ const AppShell: React.FC = () => {
           <nav
             aria-label={t('nav.mobile.label')}
             aria-hidden={mobileChromeHidden}
-            className={`w-full max-w-[300px] h-[56px] px-1.5 rounded-full bg-[var(--bg-surface)]/88 backdrop-blur-xl border border-[var(--border-subtle)]/90 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center justify-around gap-1 transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-opacity ${
+            className={`w-full max-w-[300px] h-[56px] px-1.5 rounded-full bg-[var(--bg-surface)]/88 backdrop-blur-xl border border-[var(--border-subtle)]/90 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center justify-around gap-1 transition-[transform,opacity] ${DOCK_MOTION_CLASS} motion-reduce:transition-opacity ${
               mobileChromeHidden
                 ? 'translate-y-[calc(100%+28px+var(--safe-bottom))] opacity-0 pointer-events-none motion-reduce:translate-y-0'
                 : 'translate-y-0 opacity-100 pointer-events-auto'
@@ -916,6 +921,7 @@ const AppShell: React.FC = () => {
                   {active && (
                     <SlidingTabIndicator
                       layoutId="mobile-bottom-nav-indicator"
+                      transition={{ type: 'tween', duration: DOCK_DURATION_S, ease: DOCK_EASE }}
                       className="inset-0 rounded-full bg-[var(--brand-tint)]"
                     />
                   )}

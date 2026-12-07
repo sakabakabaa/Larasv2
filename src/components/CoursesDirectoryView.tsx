@@ -655,7 +655,7 @@ export const CoursesDirectoryView: React.FC = () => {
       {role === 'mahasiswa' && studentTab === 'browse' ? (
         <CourseCatalogPanel />
       ) : workspaceLoading && courses.length === 0 ? (
-        <LogoLoader label={t('coursesDir.loading')} />
+        <LogoLoader skeleton="cards" label={t('coursesDir.loading')} />
       ) : workspaceError && courses.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

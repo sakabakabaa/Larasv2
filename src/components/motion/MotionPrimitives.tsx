@@ -87,13 +87,15 @@ export const PageTransition: React.FC<{
 export const SlidingTabIndicator: React.FC<{
   layoutId: string;
   className?: string;
-}> = ({ layoutId, className = '' }) => {
+  /** Override the default spring (ignored under reduced motion). */
+  transition?: Transition;
+}> = ({ layoutId, className = '', transition }) => {
   const { reducedMotion } = useMotionPreference();
   return (
     <motion.span
       layoutId={layoutId}
       aria-hidden="true"
-      transition={reducedMotion ? { duration: 0.01 } : CRISP_SPRING}
+      transition={reducedMotion ? { duration: 0.01 } : (transition ?? CRISP_SPRING)}
       className={`pointer-events-none absolute inset-0 ${className}`}
     />
   );
