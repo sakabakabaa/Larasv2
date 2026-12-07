@@ -21,7 +21,7 @@ import { Select } from '../ui/controls';
 import { AnimatedAccordion } from '../motion';
 import type { LecturerMonthlyUsageSummary } from '../../data/api';
 import { useI18n } from '../../i18n';
-import { bucketThreadsByDate } from './studioThreadStore';
+import { bucketThreadsByDate, displayThreadTitle } from './studioThreadStore';
 import type { StudioThread } from './studioTypes';
 import { StudioUsageMetricsCard } from './StudioUsageMetricsCard';
 
@@ -226,7 +226,7 @@ export const StudioThreadSidebar: React.FC<StudioThreadSidebarProps> = ({
                     className="flex-1 min-w-0 flex items-center gap-2 text-left"
                   >
                     <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
-                    <span className="truncate">{thread.title}</span>
+                    <span className="truncate">{displayThreadTitle(thread.title, isEn)}</span>
                   </button>
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
                     <button

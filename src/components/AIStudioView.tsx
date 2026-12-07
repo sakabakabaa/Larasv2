@@ -31,6 +31,7 @@ import type {
 import {
   createEmptyStudioThread,
   deriveThreadTitleFromPrompt,
+  displayThreadTitle,
   loadStudioThreads,
   saveStudioThreads,
 } from './ai-studio/studioThreadStore';
@@ -892,10 +893,12 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
           <div className="min-w-0 flex items-center gap-2">
             <h1 className="text-xs sm:text-sm font-bold text-[var(--text-ink)] truncate">
-              {activeThread?.title || t('aiStudio.heading')}
+              {activeThread && activeThread.turns.length > 0
+                ? displayThreadTitle(activeThread.title, isEn)
+                : t('aiStudio.heading')}
             </h1>
             {selectedCourse && (
-              <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] text-[10px] font-mono-tabular font-semibold text-[var(--text-ink-2)] shrink-0">
+              <span className="inline-flex px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] text-[10px] font-mono-tabular font-semibold text-[var(--text-ink-2)] shrink-0">
                 {selectedCourse.code}
               </span>
             )}

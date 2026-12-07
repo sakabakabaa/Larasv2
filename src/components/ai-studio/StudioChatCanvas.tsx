@@ -348,6 +348,16 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   const { reducedMotion } = useMotionPreference();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [isPhone, setIsPhone] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = () => setIsPhone(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const prevTurnCountRef = useRef<number>(turns.length);
@@ -689,13 +699,17 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
       >
         <div className="max-w-3xl mx-auto w-full">
           {turns.length === 0 ? (
-            <div className="py-8 sm:py-14 space-y-8">
+            <div className="py-2 sm:py-14 space-y-4 sm:space-y-8">
               <div className="text-center space-y-2.5">
-                <div className="w-12 h-12 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-text)] inline-flex items-center justify-center mx-auto">
+                <div className="hidden sm:inline-flex w-12 h-12 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-text)] items-center justify-center mx-auto">
                   <Sparkles className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-ink)]">
-                  {course
+                <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-[var(--text-ink)]">
+                  {course && isPhone
+                    ? isEn
+                      ? 'Assistant'
+                      : 'Asisten'
+                    : course
                     ? isEn
                       ? `Assistant for ${course.code} · ${course.title}`
                       : `Asisten untuk ${course.code} · ${course.title}`
@@ -703,7 +717,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                       ? 'Lecturer AI Studio'
                       : 'AI Studio Dosen'}
                 </h2>
-                <p className="text-xs sm:text-sm text-[var(--text-ink-3)] max-w-lg mx-auto">
+                <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-ink-3)] max-w-lg mx-auto">
                   {termLabel ? `${termLabel} · ` : ''}
                   {isEn
                     ? 'Build interactive Lessons, Assignments, and Live Class blocks with live preview, create a new course from an RPS PDF, or query class data.'
@@ -711,7 +725,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                 {starterCards.map((card, idx) => {
                   const Icon = card.icon;
                   return (
@@ -720,13 +734,13 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                         type="button"
                         disabled={loading || !course}
                         onClick={() => pasteTemplateToComposer(card.prompt, card.mode)}
-                        className="w-full h-full text-left p-4 rounded-2xl bg-[var(--bg-surface)] shadow-xs hover:ring-1 hover:ring-[var(--brand-action)]/40 hover:-translate-y-0.5 transition-all space-y-1.5 disabled:opacity-50"
+                        className="w-full h-full min-h-12 text-left px-4 py-3 sm:p-4 rounded-2xl bg-[var(--bg-surface)] shadow-xs hover:ring-1 hover:ring-[var(--brand-action)]/40 hover:-translate-y-0.5 transition-all space-y-1.5 disabled:opacity-50"
                       >
                         <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-ink)]">
                           <Icon className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
                           <span>{card.title}</span>
                         </div>
-                        <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
+                        <p className="hidden sm:block text-xs text-[var(--text-ink-3)] leading-relaxed">
                           {card.subtitle}
                         </p>
                       </button>
@@ -740,7 +754,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full p-4 rounded-2xl border border-dashed border-[var(--brand-action)]/40 bg-[var(--brand-tint)]/40 hover:bg-[var(--brand-tint)]/70 transition-colors flex items-center justify-between gap-3 text-left disabled:opacity-50"
+                  className="w-full min-h-12 px-4 py-3 sm:p-4 rounded-2xl border border-dashed border-[var(--brand-action)]/40 bg-[var(--brand-tint)]/40 hover:bg-[var(--brand-tint)]/70 transition-colors flex items-center justify-between gap-3 text-left disabled:opacity-50"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-9 h-9 rounded-xl bg-[var(--brand-action)] text-white inline-flex items-center justify-center shrink-0">
@@ -752,7 +766,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                           ? 'Create a new course & map full RPS from PDF'
                           : 'Buat mata kuliah baru & petakan RPS lengkap dari PDF'}
                       </p>
-                      <p className="text-xs text-[var(--text-ink-3)] truncate">
+                      <p className="hidden sm:block text-xs text-[var(--text-ink-3)] truncate">
                         {isEn
                           ? 'Upload your university RPS PDF — extracts CPL, CPMK, Sub-CPMK, all 16 weeks, and assessments'
                           : 'Unggah dokumen PDF RPS — otomatis memetakan CPL, CPMK, Sub-CPMK, 16 minggu, dan penilaian'}
@@ -1223,8 +1237,12 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     : toolAction === 'build_visual'
                       ? t('aiStudio.visualBuilder.composerPlaceholder')
                       : isEn
-                        ? `Ask, drop an RPS PDF, or type / for workflows in ${course.code}…`
-                        : `Tanya, seret PDF RPS, atau ketik / untuk alur cepat di ${course.code}…`
+                        ? isPhone
+                          ? 'Ask anything, or type / for workflows…'
+                          : `Ask, drop an RPS PDF, or type / for workflows in ${course.code}…`
+                        : isPhone
+                          ? 'Tanya apa saja, atau ketik / untuk alur cepat…'
+                          : `Tanya, seret PDF RPS, atau ketik / untuk alur cepat di ${course.code}…`
               }
               className="w-full resize-none bg-transparent text-base sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
             />

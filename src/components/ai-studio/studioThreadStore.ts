@@ -13,6 +13,14 @@ export function deriveThreadTitleFromPrompt(prompt: string, fallback = 'Obrolan 
   return clean.length > 48 ? `${clean.slice(0, 48).trimEnd()}…` : clean;
 }
 
+const DEFAULT_THREAD_TITLE_ID = 'Obrolan baru';
+
+/** The default title is stored in Indonesian; show it in the reader's language. */
+export function displayThreadTitle(title: string, isEn: boolean): string {
+  if (isEn && title === DEFAULT_THREAD_TITLE_ID) return 'New chat';
+  return title;
+}
+
 export function createEmptyStudioThread(courseId: string, title = 'Obrolan baru'): StudioThread {
   const now = new Date().toISOString();
   return {
