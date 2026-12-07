@@ -1261,7 +1261,7 @@
   .laras-skel-bone {
     position: relative;
     overflow: hidden;
-    background: color-mix(in srgb, var(--text-ink) 7%, var(--bg-surface));
+    background: color-mix(in srgb, var(--text-ink) 12%, var(--bg-surface));
   }
   .laras-skel-bone::after {
     content: '';
