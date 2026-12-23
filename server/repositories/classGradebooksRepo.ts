@@ -246,16 +246,27 @@ export async function moveHeldScores(courseId: string, studentIds: string[]) {
   );
 }
 
-/** Classes with students but without their own columns (bulk import, seed data). */
-export async function ensureClassGradebooksForCourse(courseId: string): Promise<void> {
+/**
+ * Opens the books a course still misses, and moves existing scores into them: every class with
+ * students (they can lack a book after a bulk import), plus the named class even if it is empty.
+ */
+export async function openClassGradebooks(courseId: string, sectionId: string | null): Promise<void> {
   await getDb().transaction(async (tx) => {
+    if (sectionId) {
+      const [named] = await tx
+        .select({ ready: courseSections.gradebookReady })
+        .from(courseSections)
+        .where(eq(courseSections.id, sectionId));
+      if (named?.ready) return;
+    }
     const rows = await tx
       .selectDistinct({ sectionId: courseSections.id })
       .from(courseSections)
       .innerJoin(enrollments, and(eq(enrollments.sectionId, courseSections.id), eq(enrollments.status, 'active')))
       .where(and(eq(courseSections.courseId, courseId), eq(courseSections.gradebookReady, false)));
-    if (rows.length === 0) return;
     for (const row of rows) await ensureClassGradebook(tx, courseId, row.sectionId);
+    if (sectionId) await ensureClassGradebook(tx, courseId, sectionId);
+    if (rows.length === 0) return;
     const active = await tx
       .select({ studentId: enrollments.studentId })
       .from(enrollments)
@@ -324,9 +335,4 @@ export async function clearClassWeights(courseId: string, sectionId: string): Pr
     .update(courseSections)
     .set({ assessmentComponents: null, updatedAt: new Date() })
     .where(and(eq(courseSections.id, sectionId), eq(courseSections.courseId, courseId)));
-}
-
-/** Makes sure a class has its own columns before a write to its book. */
-export async function openClassGradebook(courseId: string, sectionId: string): Promise<void> {
-  await getDb().transaction((tx) => ensureClassGradebook(tx, courseId, sectionId));
 }

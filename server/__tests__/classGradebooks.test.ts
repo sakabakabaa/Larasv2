@@ -45,6 +45,22 @@ const COMPONENTS = [
   { code: 'TGS', title: 'Tugas', weight: 50, kind: 'component' },
   { code: 'UTS', title: 'UTS', weight: 50, kind: 'component' },
 ];
+const COURSE = {
+  lecturerId: 'cg-lec',
+  title: 'Course',
+  instructor: 'Dosen',
+  semester: 'Test',
+  coverImage: '',
+  scheduleLabel: '',
+  nextClassLabel: '',
+  meeting: {},
+  weights: [],
+  cplOutcomes: [],
+  cpmkOutcomes: [],
+  sections: [],
+  assessmentComponents: COMPONENTS,
+  studentAILimits: { enabled: true, dailyMessageLimit: 20, usedToday: 0, hintsOnly: true, allowedFeatures: ['assistant'] },
+};
 const G = '/api/courses/cg-c1/gradebook';
 
 before(async () => {
@@ -70,24 +86,7 @@ before(async () => {
       initials: n,
     })),
   ]);
-  await db.insert(schema.courses).values({
-    id: 'cg-c1',
-    lecturerId: 'cg-lec',
-    code: 'CG1',
-    title: 'Course',
-    instructor: 'Dosen',
-    semester: 'Test',
-    coverImage: '',
-    scheduleLabel: '',
-    nextClassLabel: '',
-    meeting: {},
-    weights: [],
-    cplOutcomes: [],
-    cpmkOutcomes: [],
-    sections: [],
-    assessmentComponents: COMPONENTS,
-    studentAILimits: { enabled: true, dailyMessageLimit: 20, usedToday: 0, hintsOnly: true, allowedFeatures: ['assistant'] },
-  } as any);
+  await db.insert(schema.courses).values({ ...COURSE, id: 'cg-c1', code: 'CG1' } as any);
   await db.insert(schema.courseSections).values([
     { id: 'cg-A', courseId: 'cg-c1', name: 'A', sortOrder: 1 },
     { id: 'cg-B', courseId: 'cg-c1', name: 'B', sortOrder: 2 },
@@ -331,4 +330,32 @@ test('migration 0048 splits existing books without losing or moving a score to t
   assert.deepEqual(ready.map((r) => r.id), ['A', 'B', 'S']);
   await pg.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('classes filled by a bulk import get their books with every score on first use', async () => {
+  await db.insert(schema.courses).values({ ...COURSE, id: 'cg-c2', code: 'CG2' } as any);
+  await db.insert(schema.courseSections).values([
+    { id: 'cg2-A', courseId: 'cg-c2', name: 'A', sortOrder: 1 },
+    { id: 'cg2-B', courseId: 'cg-c2', name: 'B', sortOrder: 2 },
+  ]);
+  await db.insert(schema.enrollments).values([
+    { id: 'cg2-e1', courseId: 'cg-c2', studentId: 'cg-a1', sectionId: 'cg2-A' },
+    { id: 'cg2-e2', courseId: 'cg-c2', studentId: 'cg-b1', sectionId: 'cg2-B' },
+  ]);
+  await db.insert(schema.gradebookColumns).values({
+    id: 'cg2-uts', courseId: 'cg-c2', sourceType: 'manual', title: 'UTS', componentCode: 'UTS', maxPoints: 100, sortOrder: 10,
+  });
+  await db.insert(schema.gradebookEntries).values([
+    { id: 'cg2-n1', courseId: 'cg-c2', columnId: 'cg2-uts', studentId: 'cg-a1', score: 71 },
+    { id: 'cg2-n2', courseId: 'cg-c2', columnId: 'cg2-uts', studentId: 'cg-b1', score: 62 },
+  ]);
+
+  const url = '/api/courses/cg-c2/gradebook/export?scope=detailed';
+  const inA = await call('cg-lec', 'GET', `${url}&section=cg2-A`);
+  assert.equal(inA.status, 200);
+  assert.match(inA.data.text, /CGa1,Siswa a1,.*71/);
+  assert.doesNotMatch(inA.data.text, /Siswa b1/);
+  const inB = await call('cg-lec', 'GET', `${url}&section=cg2-B`);
+  assert.match(inB.data.text, /CGb1,Siswa b1,.*62/);
+  assert.equal((await call('cg-lec', 'GET', url)).status, 400, 'no class named');
 });

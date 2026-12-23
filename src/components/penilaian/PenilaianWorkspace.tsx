@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -81,6 +82,7 @@ import {
 import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
 import { useCourseSections } from '../course/useCourseSections';
 import { useStudentClassesState } from '../course/useStudentClasses';
+import { runWithViewTransition } from '../../shared/viewTransition';
 import { ClassScopeControl } from './ClassScopeControl';
 import {
   GradebookExportModal,
@@ -355,9 +357,17 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   const setExpandedMode = useCallback(
     (nextExpanded: boolean) => {
-      setIsExpanded(nextExpanded);
       saveExpandedPref(lecturerId, nextExpanded);
-      syncRoute(baseCourse?.id ?? '', selectedSection, activeTab, nextExpanded, true);
+      // The table grows from its place on the page into full screen, and shrinks back.
+      void runWithViewTransition(
+        () => {
+          flushSync(() => {
+            setIsExpanded(nextExpanded);
+            syncRoute(baseCourse?.id ?? '', selectedSection, activeTab, nextExpanded, true);
+          });
+        },
+        { kind: 'expand', durationMs: 320 }
+      );
     },
     [lecturerId, syncRoute, baseCourse?.id, selectedSection, activeTab]
   );
@@ -1606,16 +1616,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     navigate(target);
   }, [buildLiveAttemptRoute, navigate]);
 
-  // Smooth 150ms fade/scale entry (respects prefers-reduced-motion via Tailwind motion-reduce)
-  const [focusSettled, setFocusSettled] = useState<boolean>(effectiveExpanded);
   useEffect(() => {
-    if (!effectiveExpanded) {
-      setFocusSettled(false);
-      setFocusMoreMenuOpen(false);
-      return;
-    }
-    const raf = window.requestAnimationFrame(() => setFocusSettled(true));
-    return () => window.cancelAnimationFrame(raf);
+    if (!effectiveExpanded) setFocusMoreMenuOpen(false);
   }, [effectiveExpanded]);
 
   // Lock body scroll while focus mode overlay is active and restore on exit/unmount
@@ -1866,22 +1868,31 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           <p className="text-xs text-[var(--text-ink-3)]">{t('penilaian.subtitle')}</p>
         </div>
 
-        {/* Right Header Controls: Course Picker, Import, Export, Add Grade, More */}
+        {/* Right Header Controls: Course and Class Picker, Import, Export, Add Grade, More */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {!isEmbedded && (
-            <Select
-              aria-label={t('penilaian.coursePickerLabel')}
-              value={activeCourse.id}
-              onChange={(e) => handleCourseChange(e.target.value)}
-              className="max-w-xs px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-            >
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} · {c.title}
-                </option>
-              ))}
-            </Select>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!isEmbedded && (
+              <Select
+                aria-label={t('penilaian.coursePickerLabel')}
+                value={activeCourse.id}
+                onChange={(e) => handleCourseChange(e.target.value)}
+                className="max-w-xs px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.title}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <ClassScopeControl
+              sections={gradedClasses}
+              counts={sectionCounts}
+              value={selectedSection}
+              onChange={handleSectionChange}
+              ready={sectionsReady}
+            />
+          </div>
 
           <button
             type="button"
@@ -2051,13 +2062,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </nav>
 
           <div className="pb-2 flex flex-wrap items-center gap-3">
-            <ClassScopeControl
-              sections={gradedClasses}
-              counts={sectionCounts}
-              value={selectedSection}
-              onChange={handleSectionChange}
-              ready={sectionsReady}
-            />
             <SaveStatus
               status={saveStatus}
               pendingCount={offlineQueue.length}
@@ -2157,6 +2161,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         ) : (
           <div
             ref={spreadsheetShellRef}
+            data-vt="grade-table"
             role={effectiveExpanded ? 'dialog' : undefined}
             aria-modal={effectiveExpanded ? true : undefined}
             aria-label={
@@ -2169,9 +2174,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             }
             className={
               effectiveExpanded
-                ? `fixed inset-0 top-[var(--impersonation-bar-h)] z-40 bg-[var(--bg-canvas)] flex flex-col overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${
-                    focusSettled ? 'opacity-100' : 'opacity-0 scale-[0.992]'
-                  }`
+                ? 'fixed inset-0 top-[var(--impersonation-bar-h)] z-40 bg-[var(--bg-canvas)] flex flex-col overflow-hidden'
                 : 'relative'
             }
           >

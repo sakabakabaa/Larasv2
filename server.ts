@@ -7320,6 +7320,7 @@ async function resolveGradebookClass(
   raw: unknown
 ): Promise<{ ok: true; sectionId: string | null } | { ok: false; status: number; error: string }> {
   if (raw === undefined || raw === '') {
+    await classGradebooksRepo.openClassGradebooks(courseId, null);
     const books = await classGradebooksRepo.listClassGradebooks([courseId]);
     return books.length > 0
       ? { ok: false, status: 400, error: 'Choose a class: each class has its own grade book.' }
@@ -7331,7 +7332,7 @@ async function resolveGradebookClass(
   if (!section || section.courseId !== courseId) {
     return { ok: false, status: 400, error: 'Class not found in this course.' };
   }
-  await classGradebooksRepo.openClassGradebook(courseId, section.id);
+  await classGradebooksRepo.openClassGradebooks(courseId, section.id);
   return { ok: true, sectionId: section.id };
 }
 
@@ -8320,6 +8321,7 @@ app.get('/api/courses/:courseId/gradebook/export', requireAuth, requireDosen, as
       scope,
       delimiter,
       includeBom: true,
+      section: book.sectionId ?? undefined,
     });
     const className = book.sectionId ? (await courseSectionsRepo.findSectionById(book.sectionId))?.name ?? '' : '';
     const safeCode = `${built.course.code} ${className}`.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
