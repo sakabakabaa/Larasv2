@@ -5470,7 +5470,7 @@ export const de: Catalog = {
   "penilaian.toolbar.settingsBtn": "Einstellungen",
   "penilaian.toolbar.settingsTitle": "Tabelleneinstellungen",
   "penilaian.toolbar.settingsJumpLabel": "Zu Spalte springen",
-  "penilaian.toolbar.settingsDisplayTitle": "Berechnung & Anzeige",
+  "penilaian.toolbar.settingsDisplayTitle": "Anzeige",
   "penilaian.toolbar.densityLabel": "Dichte",
   "penilaian.toolbar.expandedHeaders": "Zweizeilige Titel",
   "penilaian.toolbar.expandedHeadersHint": "Ganze Spaltentitel in zwei Zeilen zeigen",

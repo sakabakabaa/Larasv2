@@ -5647,7 +5647,7 @@ export const id: Record<TranslationKey, string> = {
   'penilaian.toolbar.settingsBtn': 'Pengaturan',
   'penilaian.toolbar.settingsTitle': 'Pengaturan Tabel',
   'penilaian.toolbar.settingsJumpLabel': 'Lompat ke kolom',
-  'penilaian.toolbar.settingsDisplayTitle': 'Perhitungan & tampilan',
+  'penilaian.toolbar.settingsDisplayTitle': 'Tampilan',
   'penilaian.toolbar.densityLabel': 'Kerapatan',
   'penilaian.toolbar.expandedHeaders': 'Header panjang',
   'penilaian.toolbar.expandedHeadersHint': 'Tampilkan awalan grup dan judul kolom dua baris',

@@ -5644,7 +5644,7 @@ export const en = {
   'penilaian.toolbar.settingsBtn': 'Settings',
   'penilaian.toolbar.settingsTitle': 'Table Settings',
   'penilaian.toolbar.settingsJumpLabel': 'Jump to column',
-  'penilaian.toolbar.settingsDisplayTitle': 'Calculation & display',
+  'penilaian.toolbar.settingsDisplayTitle': 'Display',
   'penilaian.toolbar.densityLabel': 'Density',
   'penilaian.toolbar.expandedHeaders': 'Expanded headers',
   'penilaian.toolbar.expandedHeadersHint': 'Show shared prefix and two-line column titles',
