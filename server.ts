@@ -4,7 +4,9 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocket } from 'ws';
+import { asyncRoute } from './server/asyncRoute.ts';
+import { attachChatUpgrade } from './server/chatUpgrade.ts';
 import { assertStartupConfig, getServerConfig } from './server/config.ts';
 import { checkDatabaseHealth, closeDatabase, runMigrations } from './server/db/client.ts';
 import { hashInlineScripts, securityHeaders } from './server/middleware/securityHeaders.ts';
@@ -11387,7 +11389,7 @@ app.patch('/api/ai/routing', requireAuth, requireAdmin, async (req: AuthedReques
   }
 });
 
-app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
+app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, asyncRoute<AuthedRequest>(async (req, res) => {
   const lecturer = req.authUser!;
   const {
     message,
@@ -11412,7 +11414,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
   };
 
   const hasAttachment = Boolean(attachment && typeof attachment.contentBase64 === 'string' && attachment.contentBase64.trim());
-  const trimmedMessage = (message ?? '').trim();
+  const trimmedMessage = typeof message === 'string' ? message.trim() : '';
   if (!trimmedMessage && !hasAttachment) {
     return res.status(400).json({ error: 'Message or RPS PDF attachment is required.' });
   }
@@ -11582,9 +11584,9 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI generation failed.' });
   }
-});
+}));
 
-app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
+app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen, asyncRoute<AuthedRequest>(async (req, res) => {
   const lecturer = req.authUser!;
   const { courseId, actionType, payload } = req.body as {
     courseId?: string;
@@ -11595,7 +11597,7 @@ app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen,
 
   const isCourseCreation = actionType === 'create_course_with_rps';
   if (!isCourseCreation) {
-    if (!courseId?.trim()) return res.status(400).json({ error: 'courseId is required.' });
+    if (typeof courseId !== 'string' || !courseId.trim()) return res.status(400).json({ error: 'courseId is required.' });
     const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
     if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
   }
@@ -11611,11 +11613,11 @@ app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen,
   } catch (err) {
     return res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to execute action.' });
   }
-});
+}));
 
 // G2: Bound to submissionId with course ownership check, approved Grading Context Matrix gate,
 // zero-PII per-criterion evidence-grounded evaluation, deterministic rules & routing, and trace persistence.
-app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
+app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, asyncRoute<AuthedRequest>(async (req, res) => {
   const lecturer = req.authUser!;
   if (!isPlainObject(req.body)) {
     return res.status(400).json({ error: 'Invalid request body.' });
@@ -11683,7 +11685,7 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
         : {}),
     });
   }
-});
+}));
 
 app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
@@ -11739,7 +11741,7 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
   }
 });
 
-app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) => {
+app.post('/api/ai/student-help', requireAuth, asyncRoute<AuthedRequest>(async (req, res) => {
   const user = req.authUser!;
   if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
     return res.status(403).json({ error: 'Only enrolled students and course lecturers can use student help AI.' });
@@ -11753,7 +11755,7 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
   };
   const allowedModes = new Set(['assistant', 'practice_hint', 'answer_check', 'conversation', 'speaking', 'generate_quiz']);
   if (!mode || !allowedModes.has(mode)) return res.status(400).json({ error: 'Student AI mode is invalid.' });
-  if (!prompt?.trim()) return res.status(400).json({ error: 'Prompt is required.' });
+  if (typeof prompt !== 'string' || !prompt.trim()) return res.status(400).json({ error: 'Prompt is required.' });
 
   const feature = mode === 'assistant' ? 'studentAssistant' : 'practiceAndQuiz';
   let includedSources: Array<{ fileId: string; fileName: string; section: string }> = [];
@@ -11862,7 +11864,7 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
   }
-});
+}));
 
 // ==========================================
 // 10B. STUDENT STUDY STUDIO (POSTGRES-BACKED THREADS + AGENT)
@@ -11968,7 +11970,7 @@ app.delete('/api/ai/student/threads/:threadId', requireAuth, async (req: AuthedR
   }
 });
 
-app.post('/api/ai/student/quick-practice', requireAuth, async (req: AuthedRequest, res) => {
+app.post('/api/ai/student/quick-practice', requireAuth, asyncRoute<AuthedRequest>(async (req, res) => {
   const user = req.authUser!;
   if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
     return res.status(403).json({ error: 'Only enrolled students and course lecturers can generate practice sets.' });
@@ -12071,9 +12073,9 @@ app.post('/api/ai/student/quick-practice', requireAuth, async (req: AuthedReques
     const message = err instanceof Error ? err.message : 'Failed to generate practice exercises.';
     return res.status(502).json({ error: message });
   }
-});
+}));
 
-app.post('/api/ai/student/chat', requireAuth, async (req: AuthedRequest, res) => {
+app.post('/api/ai/student/chat', requireAuth, asyncRoute<AuthedRequest>(async (req, res) => {
   const user = req.authUser!;
   if (user.role !== 'mahasiswa' && user.role !== 'dosen') {
     return res.status(403).json({ error: 'Only enrolled students and course lecturers can use Study Studio.' });
@@ -12202,7 +12204,7 @@ app.post('/api/ai/student/chat', requireAuth, async (req: AuthedRequest, res) =>
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Study Studio request failed.' });
   }
-});
+}));
 
 // ==========================================
 // 11. AUDIT LOG ENDPOINTS (ADMIN ONLY — GLOBAL; LECTURERS USE /api/courses/:courseId/audit)
@@ -15731,6 +15733,47 @@ app.use('/api', (err: unknown, req: Request, res: Response, _next: NextFunction)
 // ==========================================
 // SERVER BOOTSTRAP: FAIL-FAST CONFIG + MIGRATIONS + OPTIONAL ONE-TIME SEED
 // ==========================================
+/** Signs a chat socket in from its cookie, then relays its messages. */
+export async function handleChatConnection(ws: WebSocket, req: http.IncomingMessage): Promise<void> {
+  const client: ChatSocketClient = { ws };
+  chatClients.add(client);
+  // Listeners are attached before any await: a close or an auth message during sign-in must not be missed.
+  ws.on('close', () => {
+    chatClients.delete(client);
+    if (client.user) broadcastPresence();
+  });
+  const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  const signIn = cookieToken ? resolveChatWsAuth(cookieToken) : Promise.resolve(null);
+  ws.on('message', (raw) => {
+    signIn
+      .then(() => processChatWsMessage(client, raw as Buffer))
+      .catch(() => console.error('Chat socket message failed.'));
+  });
+
+  const cookieAuth = await signIn;
+  if (!cookieAuth) return;
+  if (!cookieAuth.ok) {
+    if (cookieAuth.code === 'IMPERSONATION_EXPIRED') safeSendWs(ws, { type: 'chat:error', code: cookieAuth.code });
+    return;
+  }
+  client.user = cookieAuth.user;
+  client.impersonationMode = cookieAuth.impersonationMode;
+  client.impersonationExpiresAt = cookieAuth.expiresAt;
+  safeSendWs(ws, { type: 'chat:ready', userId: cookieAuth.user.id, onlineUserIds: getOnlineUserIds() });
+  broadcastPresence();
+}
+
+/** Browsers always send Origin on WebSocket upgrades, so another site cannot open a chat with the user's cookie. */
+function isSameSiteOrigin(origin: string, req: http.IncomingMessage): boolean {
+  try {
+    const host = new URL(origin).host;
+    if (host === ((req.headers['x-forwarded-host'] as string) || req.headers.host)) return true;
+    return Boolean(serverConfig.appBaseUrl) && host === new URL(serverConfig.appBaseUrl!).host;
+  } catch {
+    return false;
+  }
+}
+
 async function startServer() {
   // Fail fast in production if DATABASE_URL or Supabase Storage credentials are missing
   assertStartupConfig();
@@ -15805,48 +15848,12 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
-
-  httpServer.on('upgrade', (req, socket, head) => {
-    const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host || 'localhost'}`);
-    if (reqUrl.pathname !== '/ws/chat') {
-      return;
-    }
-
-    wss.handleUpgrade(req, socket, head, async (ws) => {
-      const cookies = parseCookies(req.headers.cookie);
-      const cookieToken = cookies[SESSION_COOKIE];
-      const cookieAuth = cookieToken ? await resolveChatWsAuth(cookieToken) : null;
-
-      const client: ChatSocketClient = {
-        ws,
-        user: cookieAuth?.ok ? cookieAuth.user : undefined,
-        impersonationMode: cookieAuth?.ok ? cookieAuth.impersonationMode : null,
-        impersonationExpiresAt: cookieAuth?.ok ? cookieAuth.expiresAt : null,
-      };
-      chatClients.add(client);
-
-      if (client.user) {
-        safeSendWs(ws, {
-          type: 'chat:ready',
-          userId: client.user.id,
-          onlineUserIds: getOnlineUserIds(),
-        });
-        broadcastPresence();
-      } else if (cookieAuth && !cookieAuth.ok && cookieAuth.code === 'IMPERSONATION_EXPIRED') {
-        safeSendWs(ws, { type: 'chat:error', code: cookieAuth.code });
-      }
-
-      ws.on('message', async (raw) => {
-        await processChatWsMessage(client, raw as string | Buffer);
-      });
-
-      ws.on('close', () => {
-        const hadUser = Boolean(client.user);
-        chatClients.delete(client);
-        if (hadUser) broadcastPresence();
-      });
-    });
+  const wss = attachChatUpgrade({
+    httpServer,
+    onConnection: handleChatConnection,
+    isShuttingDown: () => shuttingDown,
+    isOriginAllowed: isSameSiteOrigin,
+    closeUnknownPaths: serverConfig.isProduction,
   });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
@@ -15867,6 +15874,16 @@ async function startServer() {
   });
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
   process.once('SIGINT', () => void shutdown('SIGINT'));
+  // Last line of defence. A stray rejection affects one request, so log it and keep serving. After an uncaught
+  // exception the state is unknown, so drain and let Docker restart us.
+  process.on('unhandledRejection', (reason) => {
+    console.error('[Process] Unhandled rejection.', reason instanceof Error ? reason.stack : typeof reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[Process] Uncaught exception, shutting down.', err.stack);
+    process.exitCode = 1;
+    void shutdown('uncaughtException');
+  });
 }
 
 export { app, requireActorAdmin };
