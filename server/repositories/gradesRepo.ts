@@ -678,6 +678,32 @@ function chunkArray<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
+/** Whether this graded hand-in may be shown to the student now, and if not, why. */
+export function readinessToPublish(
+  row: typeof submissions.$inferSelect,
+  asg: Pick<typeof assignments.$inferSelect, 'points' | 'rubric' | 'updatedAt'>,
+  options: { approvePendingFindings?: boolean; now?: Date } = {}
+) {
+  const rubric = (asg.rubric as RubricCriterion[]) ?? [];
+  return checkSubmissionPublishReadiness({
+    submission: {
+      score: row.score,
+      overrideScore: row.overrideScore,
+      rubricScores: (row.rubricScores as Record<string, number> | null) ?? null,
+      revisions: row.revisions as unknown[],
+      textResponse: row.textResponse,
+      elementAnswers: (row.elementAnswers as Record<string, unknown> | null) ?? undefined,
+      attachmentText: row.attachmentText,
+      attachmentName: row.attachmentName,
+      linkUrl: row.linkUrl,
+      aiDraft: (row.aiDraft as AIDraftEvaluation | null) ?? null,
+    },
+    assignment: { points: asg.points, rubric, updatedAt: asg.updatedAt, rubricHash: computeRubricHash(rubric) },
+    approvePendingFindings: Boolean(options.approvePendingFindings),
+    now: options.now,
+  });
+}
+
 async function releaseCandidateTargetsInTx(
   tx: GradesDbTx,
   params: {
@@ -720,30 +746,8 @@ async function releaseCandidateTargetsInTx(
       continue;
     }
 
-    const rubric = (asg.rubric as RubricCriterion[]) ?? [];
     const draft = (target.aiDraft as AIDraftEvaluation | null) ?? null;
-    const readiness = checkSubmissionPublishReadiness({
-      submission: {
-        score: target.score,
-        overrideScore: target.overrideScore,
-        rubricScores: (target.rubricScores as Record<string, number> | null) ?? null,
-        revisions: target.revisions as unknown[],
-        textResponse: target.textResponse,
-        elementAnswers: (target.elementAnswers as Record<string, unknown> | null) ?? undefined,
-        attachmentText: target.attachmentText,
-        attachmentName: target.attachmentName,
-        linkUrl: target.linkUrl,
-        aiDraft: draft,
-      },
-      assignment: {
-        points: asg.points,
-        rubric,
-        updatedAt: asg.updatedAt,
-        rubricHash: computeRubricHash(rubric),
-      },
-      approvePendingFindings: Boolean(params.approvePendingFindings),
-      now: params.now,
-    });
+    const readiness = readinessToPublish(target, asg, params);
 
     if (!readiness.ready) {
       if (!params.continueOnError) {

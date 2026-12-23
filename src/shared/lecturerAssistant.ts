@@ -7,6 +7,7 @@ import type {
   RpsPlan,
 } from '../types/lms';
 import type { GradeSetupPayload } from './gradeSetup';
+import type { GradingActionPayload } from './gradingAction';
 import type { ScoreBatchPayload } from './scoreBatch';
 
 export type LecturerAssistantToolAction =
@@ -61,7 +62,8 @@ export type LecturerActionType =
   | 'update_attendance_cells'
   | 'update_rps_week'
   | 'update_scores'
-  | 'update_grade_setup';
+  | 'update_grade_setup'
+  | 'grading_step';
 
 export interface CreateCourseWithRpsActionPayload {
   code: string;
@@ -206,7 +208,8 @@ export type LecturerActionPayload =
   | UpdateAttendanceCellsActionPayload
   | UpdateRpsWeekActionPayload
   | ScoreBatchPayload
-  | GradeSetupPayload;
+  | GradeSetupPayload
+  | GradingActionPayload;
 
 export interface LecturerActionProposal {
   id: string;
@@ -233,8 +236,10 @@ export interface ExecutedLecturerActionResult {
     | 'rps'
     | 'gradebook';
   draft?: boolean;
-  /** Number of scores saved. */
+  /** Number of scores saved or students reached. */
   count?: number;
+  /** Students for whom it was not possible. */
+  failed?: string[];
   /** Set when the action can be taken back, until this moment. */
   undo?: { id: string; expiresAt: string };
   elementCount?: number;

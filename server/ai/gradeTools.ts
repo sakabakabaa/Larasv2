@@ -34,7 +34,7 @@ import {
 type Args = Record<string, unknown>;
 type Lecturer = { id: string; name: string };
 
-const CLASS_PARAM = {
+export const CLASS_PARAM = {
   type: 'string',
   description: 'Class name as in get_course_overview (e.g. "A"). Required when the course has classes; "none" for students without a class.',
 };
@@ -133,20 +133,20 @@ export const GRADE_TOOLS: AgentToolDeclaration[] = [
   },
 ];
 
-const text = (value: unknown, max = 200) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
-const list = (value: unknown): Args[] =>
+export const text = (value: unknown, max = 200) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+export const list = (value: unknown): Args[] =>
   Array.isArray(value) ? value.filter((v): v is Args => Boolean(v) && typeof v === 'object').slice(0, 60) : [];
-const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+export const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
 async function openBook(courseId: string, sectionId: string | null, className: string | null) {
   const built = await buildAuthoritativeCourseGradebook(courseId, sectionId);
   if (!built) throw new Error('Course not found.');
   return { ...built, sectionId, className };
 }
-type Book = Awaited<ReturnType<typeof openBook>>;
+export type Book = Awaited<ReturnType<typeof openBook>>;
 
 /** The grade table of the class the lecturer named. Never picks a class by itself. */
-async function bookForClassName(courseId: string, raw: unknown): Promise<Book> {
+export async function bookForClassName(courseId: string, raw: unknown): Promise<Book> {
   const { sections } = await courseSectionsRepo.listSectionsWithCounts(courseId);
   const wanted = text(raw, 120).toLowerCase();
   if (sections.length === 0) return openBook(courseId, null, null);
@@ -161,7 +161,7 @@ async function bookForClassName(courseId: string, raw: unknown): Promise<Book> {
 }
 
 /** The grade table a confirmed card belongs to. */
-async function bookForPayload(courseId: string, sectionId: unknown): Promise<Book> {
+export async function bookForPayload(courseId: string, sectionId: unknown): Promise<Book> {
   const resolved = await resolveGradebookClass(courseId, sectionId ?? null);
   if (!resolved.ok) throw new Error(resolved.error);
   const section = resolved.sectionId ? await courseSectionsRepo.findSectionById(resolved.sectionId) : null;
@@ -356,6 +356,30 @@ export async function runGradeTool(
 
 const CHANGED = 'Nothing was saved. The grade table changed after this card was made. Ask the helper again.';
 
+/** Id of the column in the database. One that only exists by calculation is saved with its present settings. */
+export async function ensureSavedColumn(courseId: string, sectionId: string | null, col: ResolvedGradebookColumn): Promise<string> {
+  if (col.persistedId) return col.persistedId;
+  const saved = await gradebookRepo.createOrUpsertGradebookColumn({
+    courseId,
+    sectionId,
+    sourceType: col.sourceType,
+    sourceId: col.sourceId,
+    title: col.title,
+    componentCode: col.componentCode,
+    kind: col.kind,
+    weight: col.weight,
+    maxPoints: col.maxPoints,
+    bonusMax: col.bonusMax,
+    attendanceCredit: col.attendanceCredit,
+    sortOrder: col.sortOrder,
+    published: col.published,
+    locked: col.locked,
+    includeInTotal: col.includeInTotal,
+    dueDate: col.dueDate,
+  });
+  return saved.id;
+}
+
 export async function executeScores(lecturer: Lecturer, courseId: string, raw: Args): Promise<ExecutedLecturerActionResult> {
   const shown = raw as unknown as ScoreBatchPayload;
   if (!Array.isArray(shown.columns) || !Array.isArray(shown.rows) || !Array.isArray(shown.students)) throw new Error('Invalid score list.');
@@ -418,31 +442,7 @@ export async function executeScores(lecturer: Lecturer, courseId: string, raw: A
   // A task or live class column gets its own row in the grade table the first time it is used.
   const savedId = new Map<string, string>();
   for (const col of new Set(items.map((i) => i.column))) {
-    const { persistedId, id, ...settings } = col;
-    savedId.set(
-      id,
-      persistedId ??
-        (
-          await gradebookRepo.createOrUpsertGradebookColumn({
-            courseId,
-            sectionId: book.sectionId,
-            sourceType: settings.sourceType,
-            sourceId: settings.sourceId,
-            title: settings.title,
-            componentCode: settings.componentCode,
-            kind: settings.kind,
-            weight: settings.weight,
-            maxPoints: settings.maxPoints,
-            bonusMax: settings.bonusMax,
-            attendanceCredit: settings.attendanceCredit,
-            sortOrder: settings.sortOrder,
-            published: settings.published,
-            locked: settings.locked,
-            includeInTotal: settings.includeInTotal,
-            dueDate: settings.dueDate,
-          })
-        ).id
-    );
+    savedId.set(col.id, await ensureSavedColumn(courseId, book.sectionId, col));
   }
   const notes = new Map(book.persistedEntries.map((e) => [`${e.columnId}:${e.studentId}`, e.note ?? null]));
   const actor = { actorId: lecturer.id, actorName: lecturer.name, actorRole: 'dosen' };

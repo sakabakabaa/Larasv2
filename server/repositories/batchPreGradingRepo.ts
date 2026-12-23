@@ -799,7 +799,7 @@ export async function applyBatchSyncResults(params: {
   return updatedRow ? await enrichSingleBatch(updatedRow) : null;
 }
 
-function buildAcceptedGradeFromDraft(
+export function buildAcceptedGradeFromDraft(
   draft: AIDraftEvaluation,
   rubric: RubricCriterion[],
   maxPoints: number
