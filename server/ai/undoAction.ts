@@ -3,6 +3,8 @@ import * as auditRepo from '../repositories/auditRepo.ts';
 import { claimUndo, type AiUndoRow } from '../repositories/aiUndoRepo.ts';
 import { revertGradebookChangeSet } from '../repositories/gradebookRepo.ts';
 import { undoGradeSetup } from '../repositories/gradeSetupRepo.ts';
+import { undoGrades, undoSharing, type GradeUndoItem, type SharingUndo } from '../repositories/gradingUndoRepo.ts';
+import { cancelSubmissionRevisionRequest } from '../repositories/submissionsRepo.ts';
 
 export async function undoLecturerAction(
   lecturer: { id: string; name: string },
@@ -25,6 +27,24 @@ export async function undoLecturerAction(
     skipped = result.skipped;
   } else if (undo.kind === 'grade_setup') {
     await undoGradeSetup(undo.id, undo.courseId, data);
+  } else if (undo.kind === 'grades') {
+    skipped = await undoGrades(undo.id, data.items as GradeUndoItem[]);
+  } else if (undo.kind === 'sharing') {
+    skipped = await undoSharing(undo.id, data as unknown as SharingUndo, lecturer);
+  } else if (undo.kind === 'revisions') {
+    if (!(await claimUndo(undo.id))) throw new Error('This can no longer be undone.');
+    for (const item of data.items as Array<{ submissionId: string; requestId: string; name: string }>) {
+      try {
+        await cancelSubmissionRevisionRequest({
+          submissionId: item.submissionId,
+          requestId: item.requestId,
+          actor: { ...lecturer, role: 'dosen' },
+        });
+      } catch {
+        // The student already handed in again; that work stays.
+        skipped.push(item.name);
+      }
+    }
   } else {
     throw new Error('This can no longer be undone.');
   }
@@ -38,7 +58,7 @@ export async function undoLecturerAction(
     action: 'AI Action: Undone',
     target: undo.title,
     targetId: undo.id,
-    details: `Undid an AI helper action (${undo.kind})${skipped.length ? `; ${skipped.length} newer score(s) kept` : ''}.`,
+    details: `Undid an AI helper action (${undo.kind})${skipped.length ? `; ${skipped.length} item(s) changed later and kept` : ''}.`,
   });
   return { ok: true, skipped };
 }

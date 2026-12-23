@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Undo2 } from 'lucide-react';
+import type { GradingActionPayload } from '../../shared/gradingAction';
 import type { GradeSetupPayload } from '../../shared/gradeSetup';
 import {
   planScoreBatch,
@@ -226,6 +227,91 @@ export const GradeSetupDetails: React.FC<{ payload: GradeSetupPayload }> = ({ pa
       <p className={payload.totalAfter === 100 ? 'text-[var(--text-ink-3)]' : 'text-[var(--semantic-warning)] font-medium'}>
         {t('aiStudio.gradeTable.total', { total: payload.totalAfter })}
       </p>
+    </div>
+  );
+};
+
+/** A grading step: who it touches, and for sharing exactly which scores students will see. */
+export const GradingStepDetails: React.FC<{
+  payload: GradingActionPayload;
+  readOnly: boolean;
+  onChange: (next: GradingActionPayload) => void;
+}> = ({ payload, readOnly, onChange }) => {
+  const { t, formatDate } = useI18n();
+  const { kind, rows } = payload;
+  // Sharing and hiding always count for the whole class, so there is nothing to pick.
+  const canPick = kind !== 'share' && kind !== 'hide';
+  const chosen = rows.filter((r) => r.include).length;
+  const unsure = rows.filter((r) => r.uncertain).length;
+  const score = (value: number | null) => value ?? t('aiStudio.scores.empty');
+
+  return (
+    <div className="space-y-2 text-xs">
+      <div>
+        <p className="font-semibold text-sm text-[var(--text-ink)]">{payload.title}</p>
+        <p className="text-[var(--text-ink-3)]">
+          {payload.className ? t('aiStudio.scores.class', { name: payload.className }) : t('aiStudio.grading.allClasses')}
+        </p>
+      </div>
+      <p className={kind === 'share' ? 'font-medium text-[var(--semantic-warning)]' : 'text-[var(--text-ink-2)]'}>
+        {t(`aiStudio.grading.about.${kind}`, { count: kind === 'start_ai' ? payload.readCount ?? 0 : chosen })}
+      </p>
+      {kind === 'start_ai' && (payload.skippedCount ?? 0) > 0 && (
+        <p className="text-[var(--text-ink-3)]">{t('aiStudio.grading.skipped', { count: payload.skippedCount ?? 0 })}</p>
+      )}
+      {kind === 'start_ai' && payload.costUsd !== undefined && (
+        <p className="text-[var(--text-ink-3)]">{t('aiStudio.grading.cost', { cost: payload.costUsd.toFixed(2) })}</p>
+      )}
+      {unsure > 0 && <p className="text-[var(--semantic-warning)]">{t('aiStudio.grading.unsureCount', { count: unsure })}</p>}
+      {payload.rubricMissing && <p className="text-[var(--semantic-warning)]">{t('aiStudio.grading.rubricMissing')}</p>}
+      {payload.note && (
+        <p className="text-[var(--text-ink)] whitespace-pre-wrap">
+          {payload.note}
+          {payload.dueAt ? ` (${t('aiStudio.grading.due', { date: formatDate(payload.dueAt) })})` : ''}
+        </p>
+      )}
+      {rows.length > 0 && (
+        <ul className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto">
+          {rows.map((row) => (
+            <li key={row.id} className={`px-2.5 py-2 ${row.include ? '' : 'text-[var(--text-ink-3)]'}`}>
+              <div className="flex items-start justify-between gap-3">
+                <label className="flex items-start gap-2 min-w-0">
+                  {canPick && (
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={row.include}
+                      disabled={readOnly}
+                      onChange={(e) =>
+                        onChange({ ...payload, rows: rows.map((r) => (r.id === row.id ? { ...r, include: e.target.checked } : r)) })
+                      }
+                    />
+                  )}
+                  <span className="min-w-0">
+                    <span className="block font-medium break-words">{row.name}</span>
+                    <span className="block text-[var(--text-ink-3)]">{row.nim}</span>
+                    {row.blocked && <span className="block text-[var(--semantic-warning)]">{t('aiStudio.grading.blocked')}</span>}
+                    {row.uncertain && <span className="block text-[var(--semantic-warning)]">{t('aiStudio.grading.unsure')}</span>}
+                  </span>
+                </label>
+                {kind !== 'request_revision' && (
+                  <span className="shrink-0 font-mono-tabular">
+                    {row.before !== null && row.before !== row.after ? `${row.before} → ` : ''}
+                    {score(row.after)}
+                    {row.after !== null ? ` / ${payload.maxPoints}` : ''}
+                  </span>
+                )}
+              </div>
+              {row.feedback && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-[var(--text-ink-3)]">{t('aiStudio.grading.feedback')}</summary>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-[var(--text-ink-2)]">{row.feedback}</p>
+                </details>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 };
