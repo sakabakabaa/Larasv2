@@ -144,6 +144,7 @@ import {
   formatGradebookCsv,
   inferRpsComponentCode,
 } from './src/shared/gradebook.ts';
+import { isTaskForClass } from './src/shared/taskClass.ts';
 import type {
   AssessmentComponent,
   GradebookBulkAction,
@@ -1708,8 +1709,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
 
     const [
       lessons,
-      assignments,
-      submissions,
+      allAssignments,
+      allSubmissions,
       releaseHistory,
       liveSessions,
       attendance,
@@ -1777,6 +1778,16 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       user.role === 'mahasiswa'
         ? await courseSectionsRepo.listStudentSectionIdsByCourse(user.id)
         : {};
+    // A task for another class is not there for this student, and neither is anything tied to it.
+    const otherClassTasks = new Set(
+      user.role === 'mahasiswa'
+        ? allAssignments
+            .filter((a) => !isTaskForClass(a, studentSectionIdsByCourse[a.courseId]))
+            .map((a) => a.id)
+        : []
+    );
+    const assignments = allAssignments.filter((a) => !otherClassTasks.has(a.id));
+    const submissions = allSubmissions.filter((s) => !otherClassTasks.has(s.assignmentId));
     // Each class has its own grade book; a student only gets the one they are graded in.
     const classGradebooks =
       user.role === 'mahasiswa'
@@ -1786,8 +1797,10 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
     const coursesWithOwnBook = new Set(classGradebooks.map((b) => b.courseId));
     const gradebookColumns =
       user.role === 'mahasiswa'
-        ? allGradebookColumns.filter((c) =>
-            c.sectionId ? ownBooks.has(c.sectionId) : !coursesWithOwnBook.has(c.courseId)
+        ? allGradebookColumns.filter(
+            (c) =>
+              (c.sectionId ? ownBooks.has(c.sectionId) : !coursesWithOwnBook.has(c.courseId)) &&
+              !(c.sourceType === 'assignment' && otherClassTasks.has(c.sourceId ?? ''))
           )
         : allGradebookColumns;
 
@@ -1904,7 +1917,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
 });
 
 // Public read-only assignment preview by publicToken (?tugas=...)
-app.get('/api/public/assignments/:token', async (req, res, next) => {
+app.get('/api/public/assignments/:token', async (req: AuthedRequest, res, next) => {
   try {
     const asg = await assignmentsRepo.findAssignmentByPublicToken(String(req.params.token), {
       includeLecturerInsights: false,
@@ -1912,6 +1925,18 @@ app.get('/api/public/assignments/:token', async (req, res, next) => {
     });
     if (!asg || !asg.published) {
       return res.status(404).json({ error: 'Assignment link not found.' });
+    }
+    // The link of a task for one class only opens for that class and its lecturer.
+    if (asg.sectionId) {
+      if (!req.authUser) {
+        return res
+          .status(403)
+          .json({ error: 'Sign in to open this task.', code: 'task_sign_in_required' });
+      }
+      const access = await assertUserCanAccessCourse(req.authUser, asg.courseId);
+      if (!access.ok || !(await isTaskOpenToUser(req.authUser, asg))) {
+        return res.status(404).json({ error: 'Assignment link not found.' });
+      }
     }
     const courseRow = await coursesRepo.findCourseRowById(asg.courseId);
     const course = courseRow ? coursesRepo.mapCourseRow(courseRow, 0) : null;
@@ -2182,6 +2207,27 @@ async function resolveOptionalCourseSectionId(
   return { ok: true, sectionId: section.id };
 }
 
+/** False when this student is in another class than the one the task is for. Not a course access check. */
+async function isTaskOpenToUser(
+  user: { id: string; role: string },
+  asg: { courseId: string; sectionId?: string | null }
+): Promise<boolean> {
+  if (user.role !== 'mahasiswa' || !asg.sectionId) return true;
+  return isTaskForClass(
+    asg,
+    await courseSectionsRepo.getActiveStudentSectionId(asg.courseId, user.id)
+  );
+}
+
+/** Enrolled students a task is for. */
+async function listTaskStudents(asg: { courseId: string; sectionId?: string | null }) {
+  const [enrolled, classes] = await Promise.all([
+    enrollmentsRepo.listStudentsForCourses([asg.courseId]),
+    courseSectionsRepo.listSectionAssignmentsForCourse(asg.courseId),
+  ]);
+  return enrolled.filter((s) => isTaskForClass(asg, classes.get(s.id)?.sectionId));
+}
+
 function sectionAuditActorRole(user: usersRepo.ServerUser): 'admin' | 'dosen' {
   return user.role === 'admin' ? 'admin' : 'dosen';
 }
@@ -2367,7 +2413,7 @@ app.delete('/api/courses/:courseId/sections/:sectionId', requireAuth, async (req
         });
       }
       return res.status(409).json({
-        error: 'Attendance, live sessions or scores are tied to this class, so it cannot be removed.',
+        error: 'Attendance, live sessions, tasks or scores are tied to this class, so it cannot be removed.',
         code: 'section_in_use',
       });
     }
@@ -5552,7 +5598,9 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       criteria,
       elements,
       activities,
+      sectionId,
     } = req.body as {
+      sectionId?: unknown;
       title?: unknown;
       category?: unknown;
       dueDate?: unknown;
@@ -5724,8 +5772,12 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       }
     }
 
+    const taskClass = await resolveOptionalCourseSectionId(courseId, sectionId);
+    if (!taskClass.ok) return res.status(taskClass.status).json({ error: taskClass.error });
+
     const assignment = await assignmentsRepo.createAssignmentRecord({
       courseId,
+      sectionId: taskClass.sectionId,
       title: titleCheck.value!,
       category: cleanCategory,
       dueDate: dueDateCheck.value || '2026-12-05',
@@ -5918,6 +5970,19 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
       }
     }
 
+    if (isPlainObject(meta) && meta.sectionId !== undefined) {
+      const taskClass = await resolveOptionalCourseSectionId(asg.courseId, meta.sectionId);
+      if (!taskClass.ok) return res.status(taskClass.status).json({ error: taskClass.error });
+      const changed = await assignmentsRepo.setTaskClass(assignmentId, taskClass.sectionId);
+      if (!changed.ok) {
+        return res.status(409).json({
+          error: 'Students outside this class already have work or a score on this task.',
+          code: 'task_class_in_use',
+          studentCount: changed.studentCount,
+        });
+      }
+    }
+
     const updated = await assignmentsRepo.updateAssignmentBuilderElements(
       assignmentId,
       normalizedElements,
@@ -6001,6 +6066,9 @@ app.post('/api/assignments/:assignmentId/remind', requireAuth, requireDosen, asy
       maxLen: 200,
     });
     if (!stuCheck.ok) return res.status(400).json({ error: stuCheck.error });
+    if (!(await listTaskStudents(asg)).some((s) => s.id === stuCheck.value)) {
+      return res.status(403).json({ error: 'This task is not for the selected student.' });
+    }
     await assignmentsRepo.recordAssignmentReminder(assignmentId, stuCheck.value!, req.authUser!.id);
     res.json({ key: `${assignmentId}:${stuCheck.value!}` });
   } catch (err) {
@@ -6025,7 +6093,11 @@ app.get('/api/assignments/:assignmentId/participants', requireAuth, requireDosen
     ]);
     const subByStudent = new Map(asgSubmissions.map((s) => [s.studentId, s]));
 
-    const participants = enrolledStudents.map((stu) => ({
+    // Someone who handed in and then changed class stays listed, so their work can still be graded.
+    const taskStudents = enrolledStudents.filter(
+      (stu) => isTaskForClass(asg, participantSections.get(stu.id)?.sectionId) || subByStudent.has(stu.id)
+    );
+    const participants = taskStudents.map((stu) => ({
       student: {
         id: stu.id,
         name: stu.name,
@@ -6097,7 +6169,7 @@ app.post('/api/assignments/:assignmentId/paper-extract', requireAuth, requireDos
       signal: disconnectSignal(res),
     });
 
-    const enrolledStudents = await enrollmentsRepo.listStudentsForCourses([asg.courseId]);
+    const enrolledStudents = await listTaskStudents(asg);
     const match = matchExtractedTextToEnrolledStudents(
       extracted.extractedText,
       enrolledStudents.map((s) => ({ id: s.id, name: s.name, nim: s.nim ?? '' }))
@@ -6127,6 +6199,7 @@ app.put('/api/assignments/:assignmentId/draft', requireAuth, async (req: AuthedR
 
     const accessCheck = await assertUserCanAccessCourse(user, asg.courseId);
     if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
+    if (!(await isTaskOpenToUser(user, asg))) return res.status(404).json({ error: 'Assignment not found.' });
 
     if (!asg.published) {
       return res.status(403).json({ error: 'This assignment is not published yet.' });
@@ -6312,10 +6385,14 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
           error: 'Selected student is not enrolled in this course.',
         });
       }
+      if (!(await isTaskOpenToUser({ id: behalfCheck.value, role: 'mahasiswa' }, asg))) {
+        return res.status(403).json({ error: 'This task is not for the selected student.' });
+      }
       targetStudentId = behalfCheck.value;
     } else if (user.role === 'mahasiswa') {
       const accessCheck = await assertUserCanAccessCourse(user, asg.courseId);
       if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
+      if (!(await isTaskOpenToUser(user, asg))) return res.status(404).json({ error: 'Assignment not found.' });
       if (!asg.published) {
         return res.status(403).json({ error: 'This assignment is not published yet.' });
       }

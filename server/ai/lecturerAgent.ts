@@ -1,3 +1,4 @@
+import { isTaskForClass } from '../../src/shared/taskClass.ts';
 import * as academicCalendarRepo from '../repositories/academicCalendarRepo.ts';
 import * as aiSettingsRepo from '../repositories/aiSettingsRepo.ts';
 import * as assignmentsRepo from '../repositories/assignmentsRepo.ts';
@@ -1030,10 +1031,12 @@ export async function runLecturerAssistantAgent(params: {
         }
 
         case 'list_assignments': {
-          const [asgs, subs] = await Promise.all([
+          const [asgs, subs, sections] = await Promise.all([
             assignmentsRepo.listAssignmentsForCourses([courseId]),
             submissionsRepo.listSubmissionsForCourses([courseId]),
+            courseSectionsRepo.listSectionsForCourses([courseId]),
           ]);
+          const className = new Map((sections[courseId] ?? []).map((s) => [s.id, s.name]));
           return {
             count: asgs.length,
             assignments: asgs.map((a) => {
@@ -1056,6 +1059,7 @@ export async function runLecturerAssistantAgent(params: {
                 dueDate: a.dueDate,
                 dueTime: a.dueTime,
                 points: a.points,
+                className: a.sectionId ? (className.get(a.sectionId) ?? null) : 'all classes',
                 published: a.published,
                 elementCount: a.elements?.length ?? 0,
                 submittedCount: submitted.length,
@@ -1256,7 +1260,7 @@ export async function runLecturerAssistantAgent(params: {
           const stuSubs = subs.filter((s) => s.studentId === stu.id);
           const subByAsg = new Map(stuSubs.map((s) => [s.assignmentId, s]));
 
-          const assignments = asgs.map((a) => {
+          const assignments = asgs.filter((a) => isTaskForClass(a, sec?.sectionId) || subByAsg.has(a.id)).map((a) => {
             const sub = subByAsg.get(a.id);
             const effectiveScore = sub ? (sub.overrideScore ?? sub.score ?? null) : null;
             return {
@@ -1352,7 +1356,10 @@ export async function runLecturerAssistantAgent(params: {
             subs.filter((s) => s.assignmentId === targetAsg.id).map((s) => [s.studentId, s])
           );
 
-          let rows = allStudents.map((stu) => {
+          const taskStudents = allStudents.filter(
+            (stu) => isTaskForClass(targetAsg, sectionMap.get(stu.id)?.sectionId) || subByStudent.has(stu.id)
+          );
+          let rows = taskStudents.map((stu) => {
             const sub = subByStudent.get(stu.id);
             const sec = sectionMap.get(stu.id);
             const status = sub ? sub.status : 'missing';

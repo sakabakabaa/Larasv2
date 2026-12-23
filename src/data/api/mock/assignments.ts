@@ -127,6 +127,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         const assignment: Assignment = {
           id: `asg-${Date.now().toString(36)}`,
           courseId,
+          sectionId: input.sectionId ?? null,
           title: input.title,
           category: input.category,
           dueDate: input.dueDate,

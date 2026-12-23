@@ -23,6 +23,7 @@ import { GradingQueueView } from './GradingQueueView';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
 import { LiveClassList, buildLiveClassListItems } from './LiveClassList';
+import { countTaskStudents } from '../shared/taskClass';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
 import { resolvePenilaianReturnRoute, routeToPath } from '../shared/navigationHistory';
@@ -60,6 +61,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     role,
     courses,
     courseSectionsByCourse,
+    studentSectionsByCourse,
     assignments,
     submissions,
     liveSessions,
@@ -275,7 +277,11 @@ export const TugasView: React.FC<TugasViewProps> = ({
           ...base,
           needsGrading,
           submitted,
-          enrolled: Math.max(course?.enrolledCount ?? 0, submitted),
+          className: (courseSectionsByCourse[asg.courseId] ?? []).find((s) => s.id === asg.sectionId)?.name,
+          enrolled: Math.max(
+            countTaskStudents(asg, course?.enrolledCount ?? 0, studentSectionsByCourse[asg.courseId]),
+            submitted
+          ),
           isInteractive: isInteractiveAssignment(asg),
           canPreGrade: asg.published && supportsBatchPreGrade(asg),
           activeBatchStatus: activeBatchesByAssignment[asg.id]?.status ?? null,
@@ -317,6 +323,8 @@ export const TugasView: React.FC<TugasViewProps> = ({
     getNeedsGradingQueue,
     activeBatchesByAssignment,
     unseenAssignmentNotificationIds,
+    courseSectionsByCourse,
+    studentSectionsByCourse,
     t,
   ]);
 

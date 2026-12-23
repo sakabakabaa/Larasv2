@@ -378,6 +378,8 @@ export interface NewLessonInput {
 }
 
 export interface NewAssignmentInput {
+  /** The one class this task is for; null or absent = every class. */
+  sectionId?: string | null;
   title: string;
   category: AssignmentCategory;
   dueDate: string;
@@ -399,6 +401,8 @@ export interface NewAssignmentInput {
 }
 
 export interface AssignmentBuilderMetaUpdate {
+  /** The one class this task is for; null = every class. */
+  sectionId?: string | null;
   title?: string;
   category?: AssignmentCategory;
   dueDate?: string;

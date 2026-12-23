@@ -1,6 +1,14 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { assignmentReminders, assignments, submissions } from '../db/schema.ts';
+import {
+  assignmentReminders,
+  assignments,
+  enrollments,
+  gradebookColumns,
+  gradebookEntries,
+  submissions,
+} from '../db/schema.ts';
+import { moveStudentsToTheirBook } from './classGradebooksRepo.ts';
 import type {
   ActivityElement,
   ActivityMeta,
@@ -39,6 +47,7 @@ function mapAssignmentRow(
     category: row.category as AssignmentCategory,
     dueDate: row.dueDate,
     dueTime: row.dueTime,
+    sectionId: row.sectionId,
     points: row.points,
     allowedAttempts: row.allowedAttempts,
     publicToken: row.publicToken,
@@ -115,6 +124,8 @@ export async function findAssignmentByPublicToken(
 
 export async function createAssignmentRecord(params: {
   courseId: string;
+  /** The one class this task is for; null or absent = every class. */
+  sectionId?: string | null;
   title: string;
   category: AssignmentCategory;
   dueDate: string;
@@ -192,6 +203,7 @@ export async function createAssignmentRecord(params: {
     .values({
       id,
       courseId: params.courseId,
+      sectionId: params.sectionId ?? null,
       title: params.title.trim(),
       category: params.category,
       dueDate: params.dueDate,
@@ -218,6 +230,62 @@ export async function createAssignmentRecord(params: {
     .returning();
 
   return mapAssignmentRow(row);
+}
+
+/**
+ * Gives a task to one class, or to every class with null. Refused while students who would lose it
+ * already have work or a score on it, so nothing they did can disappear. Returns how many there are.
+ */
+export async function setTaskClass(
+  assignmentId: string,
+  sectionId: string | null
+): Promise<{ ok: true } | { ok: false; studentCount: number }> {
+  return await getDb().transaction(async (tx) => {
+    const [task] = await tx
+      .select({ courseId: assignments.courseId, sectionId: assignments.sectionId })
+      .from(assignments)
+      .where(eq(assignments.id, assignmentId))
+      .for('update');
+    if (!task || task.sectionId === sectionId) return { ok: true as const };
+
+    const scored = await tx
+      .select({ studentId: gradebookEntries.studentId })
+      .from(gradebookEntries)
+      .innerJoin(gradebookColumns, eq(gradebookColumns.id, gradebookEntries.columnId))
+      .where(
+        and(
+          eq(gradebookColumns.sourceType, 'assignment'),
+          eq(gradebookColumns.sourceId, assignmentId),
+          or(isNotNull(gradebookEntries.score), ne(gradebookEntries.status, 'normal'))
+        )
+      );
+    if (sectionId) {
+      const worked = await tx
+        .select({ studentId: submissions.studentId })
+        .from(submissions)
+        .where(
+          and(
+            eq(submissions.assignmentId, assignmentId),
+            or(inArray(submissions.status, ['submitted', 'graded']), isNotNull(submissions.draftAnswers))
+          )
+        );
+      const hasWork = new Set([...worked, ...scored].map((r) => r.studentId));
+      const active = await tx
+        .select({ studentId: enrollments.studentId, sectionId: enrollments.sectionId })
+        .from(enrollments)
+        .where(and(eq(enrollments.courseId, task.courseId), eq(enrollments.status, 'active')));
+      const studentCount = active.filter((s) => s.sectionId !== sectionId && hasWork.has(s.studentId)).length;
+      if (studentCount > 0) return { ok: false as const, studentCount };
+    }
+
+    await tx
+      .update(assignments)
+      .set({ sectionId, updatedAt: new Date() })
+      .where(eq(assignments.id, assignmentId));
+    // Someone who changed class earlier can have a score that stayed behind; it can follow them now.
+    await moveStudentsToTheirBook(tx, task.courseId, [...new Set(scored.map((r) => r.studentId))]);
+    return { ok: true as const };
+  });
 }
 
 export async function updateAssignmentBuilderElements(

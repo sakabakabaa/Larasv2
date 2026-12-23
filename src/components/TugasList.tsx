@@ -34,6 +34,8 @@ import { FilterChipRail } from './mobile/FilterChipRail';
 export interface TugasListItem extends TugasRow {
   accentColor?: string;
   /** Lecturer view */
+  /** Set when the task is for one class only. */
+  className?: string;
   needsGrading: number;
   submitted: number;
   enrolled: number;
@@ -221,6 +223,12 @@ export const TugasList: React.FC<TugasListProps> = ({
                 aria-hidden="true"
               />
               <span>{item.courseCode}</span>
+              {item.className && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="whitespace-nowrap">{t('sections.label', { name: item.className })}</span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span className="truncate">{item.category}</span>
             </span>

@@ -128,12 +128,13 @@ export function createMockCourseSectionsApi(store: MockStore): CourseSectionsApi
         }
         const tied =
           store.workspace.attendance.some((a) => a.sectionId === sectionId) ||
-          store.workspace.liveSessions.some((s) => s.sectionId === sectionId);
+          store.workspace.liveSessions.some((s) => s.sectionId === sectionId) ||
+          store.workspace.assignments.some((a) => a.sectionId === sectionId);
         if (tied) {
           return fail(
             409,
             'section_in_use',
-            'Attendance or live sessions are tied to this class, so it cannot be removed.'
+            'Attendance, live sessions or tasks are tied to this class, so it cannot be removed.'
           );
         }
         list.splice(idx, 1);
