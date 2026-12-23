@@ -99,7 +99,7 @@ test('GET /api/courses/:courseId/enrollment-settings: owner read, access guards,
 
     // Configure enrollment settings with a distinctive join code, close date, and section capacities
     const joinCode = 'SECRET-JOIN-9942';
-    const closesAt = '2026-12-20T15:30:00.000Z';
+    const closesAt = '2099-12-20T15:30:00.000Z';
     const patchRes = await fetch(`${base}/api/courses/${course.id}/enrollment-settings`, {
       method: 'PATCH',
       headers: headers(ownerToken),
