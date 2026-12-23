@@ -24,6 +24,7 @@ import {
   validateRosterRow,
 } from '../rosterLogic.ts';
 import { appendAudit } from './auditRepo.ts';
+import { ensureClassGradebook, moveStudentsToTheirBook } from './classGradebooksRepo.ts';
 import { findOrCreateSectionByName } from './courseSectionsRepo.ts';
 import { mapUserRow, sanitizeUser, ServerUser } from './usersRepo.ts';
 
@@ -291,6 +292,8 @@ export async function activateStudentByNimAtomic(params: {
               eq(enrollments.status, 'active')
             )
           );
+        await ensureClassGradebook(tx, params.courseId, params.sectionId);
+        await moveStudentsToTheirBook(tx, params.courseId, [targetRow.id]);
       }
     }
 

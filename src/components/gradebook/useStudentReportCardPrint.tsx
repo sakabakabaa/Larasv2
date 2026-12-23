@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Course } from '../../types/lms';
 import type { CourseGradebookLedger, ResolvedStudentRow } from '../../shared/gradebook';
+import { courseForClass } from '../../shared/gradebook';
 import {
   buildStudentReportCardModel,
   type StudentReportCardModel,
@@ -35,7 +36,7 @@ interface ActivePrintJob {
  *   triggers `window.print()`, and cleans up reliably on `afterprint` / unmount.
  */
 export function useStudentReportCardPrint() {
-  const { role, currentStudent } = useLMS();
+  const { role, currentStudent, classGradebooks } = useLMS();
   const isStudentRole = role === 'mahasiswa' && Boolean(currentStudent?.id);
 
   const [activeJob, setActiveJob] = useState<ActivePrintJob | null>(null);
@@ -72,8 +73,9 @@ export function useStudentReportCardPrint() {
       );
       if (!hasVisiblePublished) return;
 
+      const own = classGradebooks.find((b) => b.courseId === course.id);
       const model = buildStudentReportCardModel({
-        course,
+        course: courseForClass(course, classGradebooks, own?.sectionId),
         row: ownRow,
         columns: ledger.columns,
         audience: 'student',
@@ -87,7 +89,7 @@ export function useStudentReportCardPrint() {
         generatedAt: new Date(),
       });
     },
-    [currentStudent.id, isStudentRole]
+    [currentStudent.id, isStudentRole, classGradebooks]
   );
 
   useEffect(() => {

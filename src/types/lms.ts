@@ -989,9 +989,32 @@ export type GradebookColumnKind =
   | 'bonus'
   | 'manual';
 
+/** Settings of one class's grade book. Present once the class has its own columns. */
+export interface ClassGradebook {
+  courseId: string;
+  sectionId: string;
+  /** Weights of this class; null = same as the RPS. */
+  assessmentComponents: AssessmentComponent[] | null;
+  /** Empty-score rule of this class; null = same as the course. */
+  emptyCellMode: 'skip' | 'zero' | null;
+}
+
+/** A manual score that stayed in the previous class's book when a student changed class. */
+export interface HeldClassScore {
+  studentId: string;
+  studentName: string;
+  title: string;
+  score: number | null;
+  status: GradebookEntryStatus;
+  /** True when the new class has the same column, so the score can be moved. */
+  canMove: boolean;
+}
+
 export interface GradebookColumn {
   id: string;
   courseId: string;
+  /** Class this column belongs to; null or absent = students without a class. */
+  sectionId?: string | null;
   sourceType: GradebookColumnSourceType;
   sourceId: string | null;
   title: string;

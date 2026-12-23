@@ -10,6 +10,7 @@ import type {
   CourseFolder,
   GradebookColumn,
   GradebookEntry,
+  ClassGradebook,
   Lesson,
   LiveClassSession,
   PersonalCalendarEvent,
@@ -38,6 +39,7 @@ export interface OfflineWorkspaceSnapshotPayload {
   academicCalendarEvents?: AcademicCalendarEvent[];
   gradebookColumns?: GradebookColumn[];
   gradebookEntries?: GradebookEntry[];
+  classGradebooks?: ClassGradebook[];
   students: StudentProfile[];
   courseSections?: Record<string, WorkspaceCourseSection[]>;
   studentSections?: Record<string, Record<string, StudentSectionAssignment>>;

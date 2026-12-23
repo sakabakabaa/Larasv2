@@ -6,7 +6,7 @@ import type {
   CourseSectionsMutation,
   EnrollStudentStatus,
 } from '../types';
-import type { AuthUser } from '../../../types/lms';
+import type { AuthUser, HeldClassScore } from '../../../types/lms';
 
 const base = (courseId: string) => `/api/courses/${encodeURIComponent(courseId)}`;
 
@@ -59,15 +59,25 @@ export function createRealCourseSectionsApi(): CourseSectionsApi {
     assignStudents(courseId, input, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<
-          CourseSectionsListing & { updated: number; sectionId: string | null }
+          CourseSectionsListing & { updated: number; sectionId: string | null; heldScores?: HeldClassScore[] }
         >(`${base(courseId)}/students/section`, { method: 'PUT', body: input, requestId });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    moveClassScores(courseId, studentIds, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ moved: number; heldScores: HeldClassScore[] }>(
+          `${base(courseId)}/gradebook/move-class-scores`,
+          { method: 'POST', body: { studentIds }, requestId }
+        );
         swrCache.invalidate('workspace');
         return res;
       });
     },
     addStudent(courseId, input, requestId) {
       return safeApiCall(async () => {
-        const res = await rawApiRequest<{ status: EnrollStudentStatus; student: AuthUser | null }>(
+        const res = await rawApiRequest<{ status: EnrollStudentStatus; student: AuthUser | null; heldScores?: HeldClassScore[] }>(
           `${base(courseId)}/students`,
           { method: 'POST', body: input, requestId }
         );

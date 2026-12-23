@@ -102,7 +102,6 @@ import {
   type ColumnSort,
   type ColumnSortContext,
 } from '../../shared/penilaianColumnSort';
-import type { SectionSelection } from '../../shared/penilaianSort';
 import { HeaderSortMenu, MenuItem, MenuSection } from './HeaderSortMenu';
 
 export interface PenilaianSpreadsheetHandle {
@@ -142,9 +141,6 @@ export interface PenilaianSpreadsheetProps {
   onOpenLiveAttempt: (sessionId: string, studentId: string) => void;
   getLiveAttemptHref: (sessionId: string, studentId: string) => string | undefined;
   /** Class scope shared with the ClassScopeControl (one source of truth in the workspace). */
-  sectionSelection: SectionSelection;
-  onSectionChange: (next: SectionSelection) => void;
-  sectionCounts: { total: number; unassigned: number; bySectionId: Record<string, number> };
   /** Course rule for empty cells in the final grade. Changing it goes through the workspace confirm dialog. */
   emptyCellMode: 'skip' | 'zero';
   onEmptyCellModeChange?: (next: 'skip' | 'zero') => void;
@@ -212,9 +208,6 @@ export const PenilaianSpreadsheet = forwardRef<
     getSubmissionHref,
     onOpenLiveAttempt,
     getLiveAttemptHref,
-    sectionSelection,
-    onSectionChange,
-    sectionCounts,
     emptyCellMode,
     onEmptyCellModeChange,
     zeroFillColumnIds,
@@ -1415,8 +1408,7 @@ export const PenilaianSpreadsheet = forwardRef<
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
     (preUasFilter !== 'all' ? 1 : 0) +
-    Object.keys(columnFilters).length +
-    (sectionSelection !== 'all' ? 1 : 0);
+    Object.keys(columnFilters).length;
 
   const hasFilters = Boolean(searchQuery.trim()) || activeFilterCount > 0;
 
@@ -1437,7 +1429,6 @@ export const PenilaianSpreadsheet = forwardRef<
     setStatusFilter('all');
     setPreUasFilter('all');
     setColumnFilters({});
-    onSectionChange('all');
   };
 
   return (
@@ -2603,7 +2594,7 @@ export const PenilaianSpreadsheet = forwardRef<
                         open={openSortMenu === 'kelas'}
                         onOpenChange={(o) => setSortMenu('kelas', o)}
                         sortDir={sortDirFor('kelas')}
-                        filterActive={sectionSelection !== 'all'}
+                        filterActive={false}
                       >
                         <MenuSection title={t('penilaian.colSort.sortHeading')}>
                           <MenuItem active={isSortActive('kelas', 'asc')} onClick={() => pickSort('kelas', 'asc')}>
@@ -2612,43 +2603,6 @@ export const PenilaianSpreadsheet = forwardRef<
                           <MenuItem active={isSortActive('kelas', 'desc')} onClick={() => pickSort('kelas', 'desc')}>
                             {t('penilaian.colSort.classDesc')}
                           </MenuItem>
-                        </MenuSection>
-                        <MenuSection title={t('penilaian.colSort.classHeading')}>
-                          <MenuItem
-                            active={sectionSelection === 'all'}
-                            onClick={() => {
-                              onSectionChange('all');
-                              setOpenSortMenu(null);
-                            }}
-                            trailing={sectionCounts.total}
-                          >
-                            {t('penilaian.classAll')}
-                          </MenuItem>
-                          {sections.map((sec) => (
-                            <MenuItem
-                              key={sec.id}
-                              active={sectionSelection === sec.id}
-                              onClick={() => {
-                                onSectionChange(sec.id);
-                                setOpenSortMenu(null);
-                              }}
-                              trailing={sectionCounts.bySectionId[sec.id] ?? 0}
-                            >
-                              {sec.name}
-                            </MenuItem>
-                          ))}
-                          {sectionCounts.unassigned > 0 && (
-                            <MenuItem
-                              active={sectionSelection === 'unassigned'}
-                              onClick={() => {
-                                onSectionChange('unassigned');
-                                setOpenSortMenu(null);
-                              }}
-                              trailing={sectionCounts.unassigned}
-                            >
-                              {t('penilaian.classUnassigned')}
-                            </MenuItem>
-                          )}
                         </MenuSection>
                       </HeaderSortMenu>
                     </div>

@@ -48,37 +48,6 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
   };
 
   return {
-    listCourseSummaries() {
-      return store.runQuery(() => {
-        if (store.isEmptyMode()) return { summaries: [] };
-        const { columns, entries } = ensureArrays();
-        const summaries = store.workspace.courses.map((course) => {
-          const ledger = buildCourseGradebook({
-            course,
-            students: store.workspace.students,
-            assignments: store.workspace.assignments,
-            submissions: store.workspace.submissions,
-            liveSessions: store.workspace.liveSessions,
-            attendance: store.workspace.attendance,
-            persistedColumns: columns,
-            persistedEntries: entries,
-            viewerRole: 'dosen',
-          });
-          const ungradedCount = ledger.rows.filter((r) => r.finalPercentage === null).length;
-          return {
-            courseId: course.id,
-            code: course.code,
-            title: course.title,
-            semester: course.semester,
-            studentCount: ledger.rows.length,
-            ungradedCount,
-            unreleasedCount: ledger.totalUnreleasedCount,
-            averagePct: ledger.classAveragePct,
-          };
-        });
-        return { summaries };
-      });
-    },
     listFinalOverrides(courseId) {
       return store.runQuery(() => {
         const courseMap = mockOverrides.get(courseId);
@@ -356,7 +325,7 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
         };
       });
     },
-    syncRpsWeights(courseId, requestId) {
+    syncRpsWeights(courseId, _sectionId, requestId) {
       return store.runMutation('gradebook.syncRps', requestId ?? `mock-gb-sync-${Date.now()}`, () => {
         const { columns } = ensureArrays();
         const course = store.workspace.courses.find((c) => c.id === courseId);

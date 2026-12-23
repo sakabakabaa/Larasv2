@@ -164,6 +164,10 @@ export function createMockCourseSectionsApi(store: MockStore): CourseSectionsApi
         return { updated: ids.length, sectionId: input.sectionId, ...listing(courseId) };
       });
     },
+    // The demo data keeps one shared grade book, so no score ever stays behind.
+    moveClassScores(_courseId, _studentIds, requestId) {
+      return store.runMutation('courseSections.moveClassScores', requestId, () => ({ moved: 0, heldScores: [] }));
+    },
     addStudent(courseId, input, requestId) {
       return store.runMutation('courseSections.addStudent', requestId, () => {
         assertCourse(courseId);

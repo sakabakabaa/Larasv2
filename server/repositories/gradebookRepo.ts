@@ -6,6 +6,7 @@ import {
   gradebookColumns,
   gradebookEntries,
   gradebookEvents,
+  courseSections,
 } from '../db/schema.ts';
 import type {
   AssessmentComponent,
@@ -21,6 +22,7 @@ import type {
   GradebookEvent,
 } from '../../src/types/lms.ts';
 import { appendAudit } from './auditRepo.ts';
+import { listBookStudentIds } from './classGradebooksRepo.ts';
 import { updateCourseAssessmentComponents } from './coursesRepo.ts';
 import {
   insertGradeReleaseRecord,
@@ -63,6 +65,7 @@ function mapColumnRow(row: typeof gradebookColumns.$inferSelect): GradebookColum
   return {
     id: row.id,
     courseId: row.courseId,
+    sectionId: row.sectionId ?? null,
     sourceType: row.sourceType as GradebookColumnSourceType,
     sourceId: row.sourceId ?? null,
     title: row.title,
@@ -148,10 +151,15 @@ export async function findGradebookColumnById(
   return row ? mapColumnRow(row) : null;
 }
 
+/** Columns of one class's book; null = students without a class. */
+const inBook = (sectionId: string | null) =>
+  sectionId ? eq(gradebookColumns.sectionId, sectionId) : isNull(gradebookColumns.sectionId);
+
 export async function findGradebookColumnBySource(
   courseId: string,
   sourceType: GradebookColumnSourceType,
-  sourceId: string | null
+  sourceId: string | null,
+  sectionId: string | null = null
 ): Promise<GradebookColumn | null> {
   const db = getDb();
   const [row] = await db
@@ -163,7 +171,8 @@ export async function findGradebookColumnBySource(
         eq(gradebookColumns.sourceType, sourceType),
         sourceId === null
           ? isNull(gradebookColumns.sourceId)
-          : eq(gradebookColumns.sourceId, sourceId)
+          : eq(gradebookColumns.sourceId, sourceId),
+        inBook(sectionId)
       )
     )
     .limit(1);
@@ -173,6 +182,8 @@ export async function findGradebookColumnBySource(
 export async function createOrUpsertGradebookColumn(params: {
   id?: string;
   courseId: string;
+  /** Class whose book the column goes in; null or absent = students without a class. */
+  sectionId?: string | null;
   sourceType: GradebookColumnSourceType;
   sourceId: string | null;
   title: string;
@@ -190,6 +201,7 @@ export async function createOrUpsertGradebookColumn(params: {
 }): Promise<GradebookColumn> {
   const db = getDb();
   const now = new Date();
+  const sectionId = params.sectionId ?? null;
   const defaultKind: GradebookColumnKind =
     params.kind ??
     (params.sourceType === 'assignment'
@@ -204,7 +216,8 @@ export async function createOrUpsertGradebookColumn(params: {
     const existing = await findGradebookColumnBySource(
       params.courseId,
       params.sourceType,
-      params.sourceId
+      params.sourceId,
+      sectionId
     );
     if (existing) {
       const [updated] = await db
@@ -232,7 +245,9 @@ export async function createOrUpsertGradebookColumn(params: {
     }
   }
 
-  const existingCourseCols = await listGradebookColumnsForCourses([params.courseId]);
+  const existingCourseCols = (await listGradebookColumnsForCourses([params.courseId])).filter(
+    (c) => (c.sectionId ?? null) === sectionId
+  );
   const nextOrder =
     params.sortOrder ??
     (existingCourseCols.reduce((max, c) => Math.max(max, c.sortOrder), 0) + 10);
@@ -243,6 +258,7 @@ export async function createOrUpsertGradebookColumn(params: {
     .values({
       id,
       courseId: params.courseId,
+      sectionId,
       sourceType: params.sourceType,
       sourceId: params.sourceId,
       title: params.title,
@@ -321,12 +337,14 @@ export interface SyncGradebookColumnInput {
 }
 
 /**
- * Atomically syncs all gradebook column updates/upserts/inserts, course RPS
- * `assessmentComponents`, and the audit log entry inside a single DB transaction.
+ * Atomically syncs all gradebook column updates/upserts/inserts, the weights and the audit log
+ * entry inside a single DB transaction. For a class (`sectionId`) the weights are saved on that
+ * class only; the RPS and other classes stay as they are. Without a class they go to the RPS.
  * All DB calls execute strictly on `tx` so PGlite's single connection never deadlocks.
  */
 export async function syncGradebookComponentsAndRps(params: {
   courseId: string;
+  sectionId?: string | null;
   columns: readonly SyncGradebookColumnInput[];
   assessmentComponents: AssessmentComponent[];
   totalWeightPct: number;
@@ -337,12 +355,13 @@ export async function syncGradebookComponentsAndRps(params: {
 > {
   const db = getDb();
   const now = new Date();
+  const sectionId = params.sectionId ?? null;
 
   return await db.transaction(async (tx) => {
     const existingCourseCols = await tx
       .select()
       .from(gradebookColumns)
-      .where(eq(gradebookColumns.courseId, params.courseId))
+      .where(and(eq(gradebookColumns.courseId, params.courseId), inBook(sectionId)))
       .orderBy(asc(gradebookColumns.sortOrder), asc(gradebookColumns.createdAt));
 
     const existingById = new Map(existingCourseCols.map((c) => [c.id, c]));
@@ -393,7 +412,8 @@ export async function syncGradebookComponentsAndRps(params: {
             and(
               eq(gradebookColumns.courseId, params.courseId),
               eq(gradebookColumns.sourceType, item.sourceType),
-              eq(gradebookColumns.sourceId, item.sourceId)
+              eq(gradebookColumns.sourceId, item.sourceId),
+              inBook(sectionId)
             )
           )
           .limit(1);
@@ -423,6 +443,7 @@ export async function syncGradebookComponentsAndRps(params: {
       await tx.insert(gradebookColumns).values({
         id: newGbId('gbcol'),
         courseId: params.courseId,
+        sectionId,
         sourceType: item.sourceType,
         sourceId: item.sourceId,
         title: item.title,
@@ -442,11 +463,15 @@ export async function syncGradebookComponentsAndRps(params: {
       });
     }
 
-    const updatedCourse = await updateCourseAssessmentComponents(
-      params.courseId,
-      params.assessmentComponents,
-      tx
-    );
+    const updatedCourse = sectionId
+      ? (
+          await tx
+            .update(courseSections)
+            .set({ assessmentComponents: params.assessmentComponents, updatedAt: now })
+            .where(and(eq(courseSections.id, sectionId), eq(courseSections.courseId, params.courseId)))
+            .returning({ id: courseSections.id })
+        )[0]
+      : await updateCourseAssessmentComponents(params.courseId, params.assessmentComponents, tx);
     if (!updatedCourse) {
       throw new Error(`Course ${params.courseId} not found during gradebook sync.`);
     }
@@ -464,10 +489,10 @@ export async function syncGradebookComponentsAndRps(params: {
         actorName: params.actor.name,
         actorRole: params.actor.role,
         courseId: params.courseId,
-        action: 'Updated Gradebook Components & Synced RPS',
-        target: params.courseId,
-        targetId: params.courseId,
-        details: `Synced ${params.assessmentComponents.length} RPS component(s) (total ${params.totalWeightPct}%) and ${params.columns.length} column(s).`,
+        action: sectionId ? 'Updated Class Grade Weights' : 'Updated Gradebook Components & Synced RPS',
+        target: sectionId ?? params.courseId,
+        targetId: sectionId ?? params.courseId,
+        details: `Synced ${params.assessmentComponents.length} ${sectionId ? 'class' : 'RPS'} component(s) (total ${params.totalWeightPct}%) and ${params.columns.length} column(s).`,
       },
       tx
     );
@@ -676,11 +701,21 @@ export async function syncColumnPublishState(
     const now = new Date();
 
     if (params.column.sourceType === 'assignment' && params.column.sourceId) {
+      // The task is shared between classes; publishing it here only touches this class's work.
+      const [classBook] = await tx
+        .select({ id: courseSections.id })
+        .from(courseSections)
+        .where(and(eq(courseSections.courseId, params.column.courseId), eq(courseSections.gradebookReady, true)))
+        .limit(1);
+      const studentIds = classBook
+        ? await listBookStudentIds(tx, params.column.courseId, params.column.sectionId ?? null)
+        : undefined;
       if (params.published) {
         const outcome = await releaseAssignmentSubmissionsInTransaction(tx, {
           courseId: params.column.courseId,
           assignmentId: params.column.sourceId,
           titleOverride: params.column.title,
+          studentIds,
           releasedById: params.actorId,
           releasedByName: params.actorName,
           now,
@@ -706,6 +741,7 @@ export async function syncColumnPublishState(
         courseId: params.column.courseId,
         assignmentId: params.column.sourceId,
         titleOverride: params.column.title,
+        studentIds,
         actorId: params.actorId,
         actorName: params.actorName,
         reason: `Hidden gradebook column "${params.column.title}" from students.`,
@@ -1066,6 +1102,11 @@ export async function approveAndApplyGradebookChangeSet(params: {
     if (!col) return { ok: false, status: 404, error: `Column ${cid} not found in course.` };
     if (col.locked) {
       return { ok: false, status: 409, error: `Column "${col.title}" is locked. Unlock before applying.` };
+    }
+    // A student may have changed class since the changes were prepared.
+    const inClass = new Set(await listBookStudentIds(db, params.courseId, col.sectionId ?? null));
+    if (items.some((i) => i.columnId === cid && !inClass.has(i.studentId))) {
+      return { ok: false, status: 409, error: `A student in "${col.title}" is no longer in this class.` };
     }
   }
 

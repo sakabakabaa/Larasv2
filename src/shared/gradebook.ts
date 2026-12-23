@@ -2,6 +2,7 @@ import type {
   AssessmentComponent,
   Assignment,
   AttendanceSession,
+  ClassGradebook,
   Course,
   GradebookColumn,
   GradebookColumnKind,
@@ -68,6 +69,8 @@ export interface ResolvedGradebookColumn {
   id: string;
   persistedId: string | null;
   courseId: string;
+  /** Class whose grade book this column is in; null = students without a class, absent = whole course. */
+  bookSectionId?: string | null;
   sourceType: GradebookColumnSourceType;
   sourceId: string | null;
   title: string;
@@ -195,6 +198,13 @@ export interface BuildCourseGradebookInput {
   persistedEntries: GradebookEntry[];
   viewerRole: 'dosen' | 'mahasiswa';
   viewerStudentId?: string;
+  /** Classes that have their own grade book. Empty or absent = one book for the whole course. */
+  classGradebooks?: readonly ClassGradebook[];
+  /**
+   * Which class's book to build; null = students without a class. When absent it follows the
+   * viewer (student view) or the only student given.
+   */
+  bookSectionId?: string | null;
 }
 
 // ==========================================
@@ -389,9 +399,103 @@ function findLinkedAttendanceSessions(
 // ==========================================
 // 4. MAIN PURE LEDGER BUILDER
 // ==========================================
+/** The course as one class grades it: its own weights and empty-score rule where it has them. */
+export function courseForClass(
+  course: Course,
+  classGradebooks: readonly ClassGradebook[] | undefined,
+  sectionId: string | null | undefined
+): Course {
+  const book = sectionId
+    ? classGradebooks?.find((b) => b.courseId === course.id && b.sectionId === sectionId)
+    : undefined;
+  if (!book || (!book.assessmentComponents && !book.emptyCellMode)) return course;
+  return {
+    ...course,
+    assessmentComponents: book.assessmentComponents ?? course.assessmentComponents,
+    emptyCellMode: book.emptyCellMode ?? course.emptyCellMode,
+  };
+}
+
+/** Classes whose students took part in a live session, from every signal the input holds. */
+function liveSessionClasses(
+  session: LiveClassSession,
+  input: BuildCourseGradebookInput,
+  attendance: readonly AttendanceSession[],
+  live: readonly LiveClassSession[]
+): Set<string> {
+  const out = new Set<string>((session.activeSectionIds ?? []).filter(Boolean));
+  const columnIds = new Set(
+    input.persistedColumns
+      .filter((c) => c.sourceType === 'live_session' && c.sourceId === session.id)
+      .map((c) => c.id)
+  );
+  const scored = new Set(
+    input.persistedEntries
+      .filter((e) => columnIds.has(e.columnId) && e.score !== null && e.status !== 'excused')
+      .map((e) => e.studentId)
+  );
+  const linked = findLinkedAttendanceSessions(session, live, attendance);
+  for (const student of input.students) {
+    if (!student.sectionId || out.has(student.sectionId)) continue;
+    const attended = linked.some(
+      ({ records }) => records[student.id] === 'present' || records[student.id] === 'late'
+    );
+    if (session.attempts[student.id] || scored.has(student.id) || attended) out.add(student.sectionId);
+  }
+  return out;
+}
+
+/**
+ * Narrows the input to one class's grade book: its students, its columns, its live sessions and
+ * its settings. Everything after this only ever sees that class, so classes cannot affect each other.
+ */
+function narrowToClassBook(input: BuildCourseGradebookInput): BuildCourseGradebookInput {
+  const { course } = input;
+  const books = (input.classGradebooks ?? []).filter((b) => b.courseId === course.id);
+  let sectionId = input.bookSectionId;
+  if (sectionId === undefined) {
+    if (books.length === 0) return input;
+    const only =
+      input.viewerRole === 'mahasiswa'
+        ? input.students.find((s) => s.id === input.viewerStudentId)
+        : input.students.length === 1
+        ? input.students[0]
+        : undefined;
+    if (!only) throw new Error('This course has one grade book per class; choose a class.');
+    sectionId = only.sectionId ?? null;
+  }
+  // A class without its own columns yet still reads the shared ones.
+  const columnSection = books.some((b) => b.sectionId === sectionId) ? sectionId : null;
+
+  const live = input.liveSessions.filter((s) => s.courseId === course.id);
+  const attendance = input.attendance.filter((a) => a.courseId === course.id);
+  const students = input.students.filter((s) => (s.sectionId ?? null) === sectionId);
+  return {
+    ...input,
+    bookSectionId: sectionId,
+    course: courseForClass(course, books, sectionId),
+    students,
+    assignments: input.assignments.filter((a) => !a.sectionId || a.sectionId === sectionId),
+    liveSessions: live.filter((session) => {
+      if (sectionId === null) return !session.sectionId;
+      if (session.sectionId) return session.sectionId === sectionId;
+      const classes = liveSessionClasses(session, input, attendance, live);
+      return classes.size === 0 || classes.has(sectionId);
+    }),
+    // Kept whole when it holds a record of one of these students (they may have changed class).
+    attendance: attendance.filter(
+      (a) => !a.sectionId || a.sectionId === sectionId || students.some((s) => a.records[s.id])
+    ),
+    persistedColumns: input.persistedColumns.filter(
+      (c) => c.courseId === course.id && (c.sectionId ?? null) === columnSection
+    ),
+  };
+}
+
 export function buildCourseGradebook(
-  input: BuildCourseGradebookInput
+  rawInput: BuildCourseGradebookInput
 ): CourseGradebookLedger {
+  const input = narrowToClassBook(rawInput);
   const {
     course,
     assignments,
@@ -609,6 +713,9 @@ export function buildCourseGradebook(
     });
   }
 
+  if (!isStudentView && input.bookSectionId !== undefined) {
+    for (const col of allColumns) col.bookSectionId = input.bookSectionId;
+  }
   allColumns.sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
 
   // Student privacy: strip unpublished columns completely from visible columns

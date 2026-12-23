@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, generateRequestId, toApiError, unwrapResult } from '../../data/api';
 import type { ClassSection, EnrollStudentStatus } from '../../data/api/types';
-import type { AuthUser } from '../../types/lms';
+import type { AuthUser, HeldClassScore } from '../../types/lms';
 import { useT } from '../../i18n';
 import { AnimatedModal } from '../motion';
 import { sectionErrorMessage } from './useCourseSections';
@@ -15,7 +15,7 @@ interface Props {
   sections: ClassSection[];
   /** Section preselected in the picker ('' = none). */
   defaultSectionId?: string;
-  onAdded: (result: { status: EnrollStudentStatus; student: AuthUser | null }) => void;
+  onAdded: (result: { status: EnrollStudentStatus; student: AuthUser | null; heldScores?: HeldClassScore[] }) => void;
 }
 
 export const AddStudentModal: React.FC<Props> = ({

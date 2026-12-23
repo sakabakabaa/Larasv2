@@ -91,11 +91,11 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
-    setEmptyCellMode(courseId, mode, requestId) {
+    setEmptyCellMode(courseId, mode, requestId, sectionId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(
           `/api/courses/${encodeURIComponent(courseId)}/empty-cell-mode`,
-          { method: 'PATCH', body: { mode }, requestId }
+          { method: 'PATCH', body: { mode, sectionId }, requestId }
         );
         swrCache.invalidate('workspace');
         return res;

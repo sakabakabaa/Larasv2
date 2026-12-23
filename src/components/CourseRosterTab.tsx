@@ -16,6 +16,7 @@ import { useLMS } from '../context/LMSContext';
 import {
   AttendanceStatus,
   AuthUser,
+  HeldClassScore,
   Course,
   CourseEnrollmentSettings,
   StudentLearningProfile,
@@ -100,6 +101,7 @@ export const CourseRosterTab: React.FC<{
     createAttendanceBatch,
     getCourseStudentAverage,
     pushToast,
+    refreshWorkspace,
   } = useLMS();
   const t = useT();
 
@@ -254,6 +256,9 @@ export const CourseRosterTab: React.FC<{
     };
   }, [course.id, profileStudent]);
 
+  const [heldScores, setHeldScores] = useState<HeldClassScore[]>([]);
+  const [movingHeld, setMovingHeld] = useState(false);
+
   const sectionIds = useMemo(() => sections.map((sec) => sec.id), [sections]);
   const hasSections = sections.length > 0;
   const activeFilter = effectiveSectionSelection(classFilter, sectionIds);
@@ -287,6 +292,7 @@ export const CourseRosterTab: React.FC<{
   /** Moves students to a class (null = Unassigned), 200 per request. Returns true when all moved. */
   const moveStudents = async (ids: string[], sectionId: string | null): Promise<boolean> => {
     let moved = 0;
+    const held: HeldClassScore[] = [];
     try {
       for (let i = 0; i < ids.length; i += 200) {
         const chunk = ids.slice(i, i + 200);
@@ -304,7 +310,11 @@ export const CourseRosterTab: React.FC<{
           prev.map((stu) => (chunkSet.has(stu.id) ? { ...stu, sectionId, sectionName: name } : stu))
         );
         moved += data.updated;
+        held.push(...(data.heldScores ?? []));
       }
+      setHeldScores(held);
+      // Scores follow the student, so the grade books changed too.
+      void refreshWorkspace();
       pushToast(t('sections.toast.moved', { count: moved }), 'success');
       return true;
     } catch (err) {
@@ -312,6 +322,27 @@ export const CourseRosterTab: React.FC<{
       void loadStudents();
       void reloadSections();
       return false;
+    }
+  };
+
+  const handleMoveHeldScores = async () => {
+    setMovingHeld(true);
+    try {
+      const ids = [...new Set(heldScores.filter((h) => h.canMove).map((h) => h.studentId))];
+      let count = 0;
+      for (let i = 0; i < ids.length; i += 200) {
+        const data = unwrapResult(
+          await api.courseSections.moveClassScores(course.id, ids.slice(i, i + 200), generateRequestId())
+        );
+        count += data.moved;
+      }
+      pushToast(t('sections.held.moved', { count }), 'success');
+      setHeldScores([]);
+      void refreshWorkspace();
+    } catch (err) {
+      pushToast(sectionErrorMessage(t, err), 'error');
+    } finally {
+      setMovingHeld(false);
     }
   };
 
@@ -332,10 +363,13 @@ export const CourseRosterTab: React.FC<{
   const handleStudentAdded = ({
     status,
     student,
+    heldScores: held,
   }: {
     status: EnrollStudentStatus;
     student: AuthUser | null;
+    heldScores?: HeldClassScore[];
   }) => {
+    setHeldScores(held ?? []);
     const name = student?.name ?? '';
     if (student) {
       setEnrolledStudents((prev) =>
@@ -1043,6 +1077,55 @@ export const CourseRosterTab: React.FC<{
         defaultSectionId={activeFilter !== 'all' && activeFilter !== 'unassigned' ? activeFilter : ''}
         onAdded={handleStudentAdded}
       />
+
+      <AnimatedModal
+        open={heldScores.length > 0}
+        role="alertdialog"
+        onBackdropClick={() => !movingHeld && setHeldScores([])}
+        ariaLabelledBy="held-scores-title"
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
+      >
+        <div className="space-y-1.5">
+          <h3 id="held-scores-title" className="text-sm font-bold text-[var(--text-ink)]">
+            {t('sections.held.title')}
+          </h3>
+          <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">{t('sections.held.body')}</p>
+        </div>
+        <ul className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs">
+          {heldScores.map((h) => (
+            <li key={`${h.studentId}:${h.title}`} className="py-2 flex items-baseline justify-between gap-3">
+              <span className="min-w-0 text-[var(--text-ink)]">
+                {h.studentName} · {h.title}
+                {!h.canMove && (
+                  <span className="block text-[var(--text-ink-3)]">{t('sections.held.noColumn')}</span>
+                )}
+              </span>
+              <span className="tabular-nums text-[var(--text-ink-2)]">{h.score ?? '-'}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            disabled={movingHeld}
+            onClick={() => setHeldScores([])}
+            className="px-3.5 py-2 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+          >
+            {t('sections.held.keep')}
+          </button>
+          {heldScores.some((h) => h.canMove) && (
+            <button
+              type="button"
+              disabled={movingHeld}
+              onClick={() => void handleMoveHeldScores()}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+            >
+              {t('sections.held.move')}
+            </button>
+          )}
+        </div>
+      </AnimatedModal>
 
       <AnimatedModal
         open={Boolean(removeTarget)}
