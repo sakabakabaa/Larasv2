@@ -91,6 +91,15 @@ export async function findAssignmentById(assignmentId: string): Promise<Assignme
   return row ? mapAssignmentRow(row) : null;
 }
 
+export async function isAssignmentArchived(assignmentId: string): Promise<boolean> {
+  const [row] = await getDb()
+    .select({ archivedAt: assignments.archivedAt })
+    .from(assignments)
+    .where(eq(assignments.id, assignmentId))
+    .limit(1);
+  return Boolean(row?.archivedAt);
+}
+
 export async function findAssignmentByPublicToken(
   publicToken: string,
   options?: { includeLecturerInsights?: boolean; sanitizeElementsForStudent?: boolean }

@@ -197,6 +197,10 @@ test('P3.2 ticket pipeline, SLA, internal notes isolation, link-user, and in-app
     // 1. Guest start + poll baseline
     const guestStartRes = await call(null, 'POST', '/api/support/guest/start', {
       nim: '44000001',
+      verificationToken: (await import('../support/crypto.ts')).createGuestVerificationToken({
+        studentId: 'tkt-stu-a',
+        nimHash: (await import('../support/crypto.ts')).hashNim('44000001'),
+      }),
       message: 'Saya tidak bisa login ke akun saya',
     });
     assert.equal(guestStartRes.status, 200);

@@ -1,4 +1,4 @@
-import { and, eq, gt, or, sql } from 'drizzle-orm';
+import { and, eq, gt, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { isImpersonationEnabled } from '../config.ts';
 import {
@@ -423,6 +423,15 @@ export async function deleteSession(rawToken: string): Promise<void> {
         eq(sessions.id, rawToken)
       )
     );
+}
+
+/** Signs the user out everywhere except the given session. */
+export async function revokeOtherSessionsForUser(userId: string, keepSessionId: string | null): Promise<number> {
+  const deleted = await getDb()
+    .delete(sessions)
+    .where(and(eq(sessions.userId, userId), keepSessionId ? ne(sessions.id, keepSessionId) : undefined))
+    .returning({ id: sessions.id });
+  return deleted.length;
 }
 
 export async function revokeAllSessionsForUser(userId: string): Promise<number> {

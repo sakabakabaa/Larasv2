@@ -1,4 +1,5 @@
-const CACHE_VERSION = 'laras-shell-v1';
+// Raise this when the caching rules change: old caches are deleted on activation.
+const CACHE_VERSION = 'laras-shell-v2';
 const SHELL_PRECACHE = ['/', '/manifest.webmanifest', '/brand/icon-192.png', '/brand/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -35,30 +36,28 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API calls, WebSockets, or uploaded binary streams
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws')) return;
+  // Never touch API calls, sockets or class media: those belong to one signed-in person
+  if (/^\/(?:api|ws|media)(?:\/|$)/.test(url.pathname)) return;
 
   // Network-first for HTML navigations so fresh deploys load immediately
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+            // One shared copy under '/': the address itself can hold a reset or verification link
             const copy = res.clone();
-            void caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy));
+            void caches.open(CACHE_VERSION).then((cache) => cache.put('/', copy));
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('/')))
+        .catch(() => caches.match('/'))
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets (JS, CSS, fonts, brand images)
-  const isStaticAsset =
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/brand/') ||
-    /\.(?:js|css|woff2?|png|jpg|jpeg|webp|svg|ico)$/i.test(url.pathname);
+  // Stale-while-revalidate for the app's own public files only, never by file extension
+  const isStaticAsset = url.pathname.startsWith('/assets/') || url.pathname.startsWith('/brand/');
 
   if (isStaticAsset) {
     event.respondWith(

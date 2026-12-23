@@ -944,12 +944,17 @@ export async function listAttendanceForCourses(
   const recRows = await db
     .select()
     .from(attendanceRecords)
-    .where(inArray(attendanceRecords.sessionId, sessIds));
+    .where(
+      and(
+        inArray(attendanceRecords.sessionId, sessIds),
+        options?.forStudentId ? eq(attendanceRecords.studentId, options.forStudentId) : undefined
+      )
+    );
 
   const grouped = groupAttendanceRecords(recRows);
 
   if (options?.forStudentId) {
-    // Student view: never expose class ids or other students' notes; hide sessions scoped to another class.
+    // Student view: only their own records, never class ids or notes; hide sessions scoped to another class.
     const own = await db
       .select({ courseId: enrollments.courseId, sectionId: enrollments.sectionId })
       .from(enrollments)
@@ -1261,29 +1266,6 @@ export async function applyAttendanceChanges(
   });
 
   return loadAttendanceSessionsByIds(sessionIds);
-}
-
-export async function upsertAttendanceStatus(
-  sessionId: string,
-  studentId: string,
-  status: 'present' | 'late' | 'absent' | 'excused'
-) {
-  const db = getDb();
-  const now = new Date();
-  await db
-    .insert(attendanceRecords)
-    .values({
-      id: `ar-${sessionId}-${studentId}`,
-      sessionId,
-      studentId,
-      status,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [attendanceRecords.sessionId, attendanceRecords.studentId],
-      set: { status, updatedAt: now },
-    });
 }
 
 export async function listActiveEnrolledStudentIdsForCourse(

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Type } from '@google/genai';
 import * as coursesRepo from '../repositories/coursesRepo.ts';
 import * as courseSectionsRepo from '../repositories/courseSectionsRepo.ts';
@@ -39,10 +40,48 @@ export function buildQuickPracticeCacheKey(params: {
   preset: QuickPracticePreset;
   difficulty: QuickPracticeDifficulty;
   language: string;
+  /** From `resolveQuickPracticeAudience`: keeps a set away from anyone who may not see its sources. */
+  audience: string;
 }): string {
   const topicPart = (params.topic ?? '').trim().toLowerCase().slice(0, 80);
   const weekPart = typeof params.week === 'number' && Number.isFinite(params.week) ? `w${params.week}` : 'all';
-  return `${params.courseId}|${weekPart}|${topicPart}|${params.preset}|${params.difficulty}|${params.language}`;
+  return `${params.courseId}|${weekPart}|${topicPart}|${params.preset}|${params.difficulty}|${params.language}|${params.audience}`;
+}
+
+export interface QuickPracticeAudience {
+  key: string;
+  visibleFiles: Awaited<ReturnType<typeof filesRepo.listCourseContextFiles>>;
+  learningProfile: Awaited<ReturnType<typeof learningProfilesRepo.getLearningProfileForStudent>> | null;
+}
+
+/**
+ * What this person may see, plus a key that is equal only for people with the same view.
+ * Practice sets quote course files and follow the student's learning preferences, so a set
+ * is shared only when both match. Hiding a file changes the key at once.
+ */
+export async function resolveQuickPracticeAudience(
+  user: { id: string; role: 'mahasiswa' | 'dosen' },
+  courseId: string
+): Promise<QuickPracticeAudience> {
+  const isStudent = user.role === 'mahasiswa';
+  const [files, sectionId, learningProfile] = await Promise.all([
+    filesRepo.listCourseContextFiles(courseId),
+    isStudent ? courseSectionsRepo.getActiveStudentSectionId(courseId, user.id) : Promise.resolve(null),
+    isStudent ? learningProfilesRepo.getLearningProfileForStudent(user.id) : Promise.resolve(null),
+  ]);
+  const visibleFiles = isStudent ? files.filter((f) => canStudentSeeFile(user, sectionId, f)) : files;
+  const key = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify([
+        user.role,
+        visibleFiles.map((f) => f.id).sort(),
+        learningProfile ? buildLearningProfileAiDirective(learningProfile) : '',
+      ])
+    )
+    .digest('hex')
+    .slice(0, 24);
+  return { key, visibleFiles, learningProfile };
 }
 
 export function peekQuickPracticeCache(key: string): CachedPracticeEntry | null {
@@ -166,6 +205,7 @@ function difficultyDirective(difficulty: QuickPracticeDifficulty): string {
 export async function generateQuickPracticeSet(params: {
   user: { id: string; name: string; role: 'mahasiswa' | 'dosen' };
   courseId: string;
+  audience: QuickPracticeAudience;
   lecturerOwnerId: string;
   topic?: string;
   week?: number;
@@ -183,6 +223,7 @@ export async function generateQuickPracticeSet(params: {
   const {
     user,
     courseId,
+    audience,
     lecturerOwnerId,
     topic,
     week,
@@ -199,6 +240,7 @@ export async function generateQuickPracticeSet(params: {
     preset,
     difficulty,
     language: safeLang,
+    audience: audience.key,
   });
 
   if (!fresh) {
@@ -217,22 +259,11 @@ export async function generateQuickPracticeSet(params: {
   }
 
   const isStudent = user.role === 'mahasiswa';
-  const studentSectionId = isStudent
-    ? await courseSectionsRepo.getActiveStudentSectionId(courseId, user.id)
-    : null;
-
-  const [courseRow, lessons, rawContextFiles, learningProfile] = await Promise.all([
+  const { visibleFiles, learningProfile } = audience;
+  const [courseRow, lessons] = await Promise.all([
     coursesRepo.findCourseRowById(courseId),
     coursesRepo.listLessonsForCourses([courseId], user.id, false),
-    filesRepo.listCourseContextFiles(courseId),
-    isStudent
-      ? learningProfilesRepo.getLearningProfileForStudent(user.id)
-      : Promise.resolve(null),
   ]);
-
-  const visibleFiles = isStudent
-    ? rawContextFiles.filter((f) => canStudentSeeFile(user, studentSectionId, f))
-    : rawContextFiles;
   const builtContext = buildStudentHelpContext(visibleFiles);
 
   const sections = Array.isArray(courseRow?.sections)

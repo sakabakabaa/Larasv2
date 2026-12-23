@@ -32,6 +32,7 @@ import {
 import {
   checkClientErrorRateLimit,
   checkLoginRateLimit,
+  clearLoginRateLimit,
   checkRateLimit,
   clearRateLimit,
   clearStepUpRateLimit,
@@ -113,6 +114,7 @@ import {
   buildQuickPracticeCacheKey,
   generateQuickPracticeSet,
   peekQuickPracticeCache,
+  resolveQuickPracticeAudience,
 } from './server/ai/quickPractice.ts';
 import {
   normalizeStudentStudioMode,
@@ -189,7 +191,6 @@ import {
   createGuestChallengeToken,
   createGuestToken,
   createGuestVerificationToken,
-  createPhantomToken,
   hashGuestToken,
   hashNim,
   hashSupportIp,
@@ -881,6 +882,15 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
   }
 });
 
+/** At most 5 verification emails per account every 15 minutes, whichever screen asks for them. */
+function rejectIfTooManyVerificationEmails(userId: string, res: Response): boolean {
+  const rl = checkRateLimit(`verify-email:${userId}`, 5, 15 * 60 * 1000);
+  if (rl.allowed) return false;
+  res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+  res.status(429).json({ error: `Too many verification emails. Try again in ${rl.retryAfterSeconds}s.` });
+  return true;
+}
+
 app.post('/api/auth/login', async (req, res, next) => {
   try {
     const { identifier, password } = req.body as {
@@ -899,7 +909,7 @@ app.post('/api/auth/login', async (req, res, next) => {
 
     const clientIp = getTrustedClientIp(req);
     const normalizedId = identifier.trim().toLowerCase();
-    // 300 attempts per 5 minutes per IP, and separately per identifier
+    // Per address, per account from one address, and per account from anywhere (see security.ts)
     const rl = checkLoginRateLimit(clientIp, normalizedId);
     if (!rl.allowed) {
       res.setHeader('Retry-After', String(rl.retryAfterSeconds));
@@ -922,7 +932,7 @@ app.post('/api/auth/login', async (req, res, next) => {
       });
     }
 
-    clearRateLimit(`login:id:${normalizedId}`);
+    clearLoginRateLimit(clientIp, normalizedId);
     const loginTime = new Date();
     await usersRepo.recordLastLogin(user.id, loginTime);
     user.lastLoginAt = loginTime.toISOString();
@@ -1064,6 +1074,8 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
 
+    if (rejectIfTooManyVerificationEmails(user.id, res)) return;
+
     const prevRecoveryEmail = user.recoveryEmail ?? null;
     const prevRecoveryEmailVerified = user.recoveryEmailVerified ?? false;
     const updated = await usersRepo.setPendingRecoveryEmail(user.id, clean);
@@ -1133,6 +1145,7 @@ app.post('/api/auth/send-email-verification', requireAuth, async (req: AuthedReq
     if (!targetEmail) {
       return res.status(400).json({ error: 'No email address configured to verify.' });
     }
+    if (rejectIfTooManyVerificationEmails(user.id, res)) return;
 
     const ver = await sessionsRepo.createEmailVerificationToken(
       user.id,
@@ -1223,6 +1236,11 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
     const updated = await usersRepo.updateUserPassword(user.id, newPassword, false);
     if (!updated) return res.status(404).json({ error: 'Account not found.' });
 
+    // Whoever knew the old password is signed out everywhere except on this device.
+    const signedOut = isFullImpersonation
+      ? 0
+      : await sessionsRepo.revokeOtherSessionsForUser(user.id, req.authSession?.id ?? null);
+
     if (isFullImpersonation && req.authActor) {
       const { rawRevertToken } = await credentialNoticesRepo.recordImpersonatedCredentialNotice({
         targetUserId: updated.id,
@@ -1253,7 +1271,7 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
       action: 'Password Changed',
       target: updated.email,
       targetId: updated.id,
-      details: 'Updated account password (scrypt).',
+      details: `Updated account password (scrypt). Signed out ${signedOut} other session(s).`,
     });
 
     return res.json({ user: usersRepo.sanitizeUser(updated) });
@@ -1300,6 +1318,15 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmail.trim())
     ) {
       return res.status(400).json({ error: 'Enter a valid recovery email address.' });
+    }
+
+    const nextRecoveryEmail = typeof recoveryEmail === 'string' ? recoveryEmail.trim().toLowerCase() : '';
+    if (
+      nextRecoveryEmail &&
+      nextRecoveryEmail !== (user.recoveryEmail ?? '').toLowerCase() &&
+      rejectIfTooManyVerificationEmails(user.id, res)
+    ) {
+      return;
     }
 
     const prevRecoveryEmail = user.recoveryEmail ?? null;
@@ -1796,7 +1823,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
 
     const sanitizedAssignments = isStudent
       ? assignments.map((asg) => {
-          if (releasedAssignmentIds?.has(asg.id)) return asg;
+          // Old versions can hold answers and drafts the lecturer removed; students never need them.
+          if (releasedAssignmentIds?.has(asg.id)) return { ...asg, versions: undefined };
           return {
             ...asg,
             elements: asg.elements?.map(sanitizeActivityElementForStudent),
@@ -3739,13 +3767,23 @@ app.patch('/api/attendance/:sessionId/status', requireAuth, requireDosen, async 
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { studentId, status } = req.body as { studentId?: string; status?: AttendanceStatus };
+    const { studentId, status } = (isPlainObject(req.body) ? req.body : {}) as { studentId?: unknown; status?: unknown };
     if (!studentId || !status) {
       return res.status(400).json({ error: 'studentId and status are required.' });
     }
-    await enrollmentsRepo.upsertAttendanceStatus(sessionId, studentId, status);
+    // Same enrolment check and audit entry as the attendance grid.
+    const parsed = parseAttendanceCellChanges([{ sessionId, studentId, status }]);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    await enrollmentsRepo.applyAttendanceChanges(sess.courseId, parsed.changes, {
+      id: req.authUser!.id,
+      name: req.authUser!.name,
+      role: 'dosen',
+    });
     res.json({ sessionId, studentId, status });
   } catch (err) {
+    if (err instanceof enrollmentsRepo.AttendanceChangeError) {
+      return res.status(400).json({ error: err.message });
+    }
     next(err);
   }
 });
@@ -6106,6 +6144,8 @@ app.post('/api/assignments/:assignmentId/paper-extract', requireAuth, requireDos
   }
 });
 
+const ARCHIVED_ASSIGNMENT_ERROR = 'This assignment is archived and no longer accepts work.';
+
 app.put('/api/assignments/:assignmentId/draft', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
@@ -6121,6 +6161,10 @@ app.put('/api/assignments/:assignmentId/draft', requireAuth, async (req: AuthedR
 
     if (!asg.published) {
       return res.status(403).json({ error: 'This assignment is not published yet.' });
+    }
+
+    if (await assignmentsRepo.isAssignmentArchived(assignmentId)) {
+      return res.status(403).json({ error: ARCHIVED_ASSIGNMENT_ERROR });
     }
 
     if (!isInteractiveAssignment(asg)) {
@@ -6310,6 +6354,10 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       targetStudentId = user.id;
     } else {
       return res.status(403).json({ error: 'Access denied.' });
+    }
+
+    if (await assignmentsRepo.isAssignmentArchived(assignmentId)) {
+      return res.status(403).json({ error: ARCHIVED_ASSIGNMENT_ERROR });
     }
 
     const interactive = isInteractiveAssignment(asg);
@@ -8939,6 +8987,19 @@ async function validateFileVisibilityPayload(
   return { ok: true, visibility: 'sections', visibleSectionIds: normalized };
 }
 
+/** A folder reference from a request must name a folder of that same course. Empty means the course root. */
+async function resolveCourseFolderId(
+  courseId: string,
+  raw: unknown
+): Promise<{ ok: true; folderId: string | null } | { ok: false; status: number; error: string }> {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, folderId: null };
+  const folder = typeof raw === 'string' ? await filesRepo.findFolderById(raw) : null;
+  if (!folder || folder.courseId !== courseId) {
+    return { ok: false, status: 404, error: 'Folder not found in this course.' };
+  }
+  return { ok: true, folderId: folder.id };
+}
+
 app.post('/api/courses/:courseId/folders', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
@@ -8946,9 +9007,11 @@ app.post('/api/courses/:courseId/folders', requireAuth, requireDosen, async (req
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const { parentId, name } = req.body as { parentId?: string | null; name?: string };
+    const parent = await resolveCourseFolderId(courseId, parentId);
+    if (!parent.ok) return res.status(parent.status).json({ error: parent.error });
     const folder = await filesRepo.createFolderRecord({
       courseId,
-      parentId: parentId ?? null,
+      parentId: parent.folderId,
       name: name || 'Untitled Folder',
     });
     res.status(201).json({ folder });
@@ -9031,6 +9094,9 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
     const visCheck = await validateFileVisibilityPayload(courseId, requestedVisibility, requestedSectionIds);
     if (!visCheck.ok) return res.status(visCheck.status).json({ error: visCheck.error });
 
+    const folderCheck = await resolveCourseFolderId(courseId, folderId);
+    if (!folderCheck.ok) return res.status(folderCheck.status).json({ error: folderCheck.error });
+
     const fileId = `fil-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const safeMime = (mimeType || 'text/plain').trim().toLowerCase().slice(0, 100);
     const buffer = contentBase64
@@ -9060,7 +9126,7 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
     const file = await filesRepo.createFileRecord({
       id: fileId,
       courseId,
-      folderId: folderId ?? null,
+      folderId: folderCheck.folderId,
       name: name.trim(),
       kind: kind || 'doc',
       size: computedSize,
@@ -9144,9 +9210,11 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
           const targetCheck = await assertCanManageCourseFile(req.authUser!, body.courseId!);
           if (!targetCheck.ok) return res.status(targetCheck.status).json({ error: targetCheck.error });
         }
+        const targetFolder = await resolveCourseFolderId(body.courseId || existing.courseId, body.folderId);
+        if (!targetFolder.ok) return res.status(targetFolder.status).json({ error: targetFolder.error });
         patch = {
-          folderId: body.folderId ?? null,
-          courseId: body.courseId ?? existing.courseId,
+          folderId: targetFolder.folderId,
+          courseId: body.courseId || existing.courseId,
         };
         // Reset section-restricted visibility to Lecturer only (safest) when moving to another course
         if (movingAcrossCourses && existing.visibility === 'sections') {
@@ -10099,6 +10167,8 @@ interface ChatSocketClient {
   impersonationMode?: 'view' | 'full' | null;
   impersonationExpiresAt?: Date | null;
   lastTypingEmitAt?: number;
+  /** People this user shares a class or a conversation with; only their presence is sent. */
+  contactIds?: ReadonlySet<string>;
   send?: (payload: unknown) => void;
 }
 
@@ -10112,6 +10182,10 @@ function getOnlineUserIds(): string[] {
     }
   }
   return Array.from(ids);
+}
+
+function getOnlineContactIds(userId: string, contactIds: ReadonlySet<string> | undefined): string[] {
+  return getOnlineUserIds().filter((id) => id === userId || contactIds?.has(id));
 }
 
 function safeSendWs(ws: WebSocket | undefined, payload: unknown) {
@@ -10136,6 +10210,7 @@ export type ChatWsAuthResult =
   | {
       ok: true;
       user: usersRepo.ServerUser;
+      contactIds: ReadonlySet<string>;
       actor: usersRepo.ServerUser;
       impersonationMode: 'view' | 'full' | null;
       expiresAt: Date | null;
@@ -10169,6 +10244,7 @@ export async function resolveChatWsAuth(token: string | undefined): Promise<Chat
   return {
     ok: true,
     user: found.user,
+    contactIds: await supportRepo.listChatContactIds(found.user),
     actor: found.actor,
     impersonationMode: found.impersonation?.mode ?? null,
     expiresAt: found.impersonation?.expiresAt ?? null,
@@ -10191,12 +10267,13 @@ export async function processChatWsMessage(
       const authRes = await resolveChatWsAuth(data.token);
       if (authRes.ok) {
         client.user = authRes.user;
+        client.contactIds = authRes.contactIds;
         client.impersonationMode = authRes.impersonationMode;
         client.impersonationExpiresAt = authRes.expiresAt;
         sendToChatClient(client, {
           type: 'chat:ready',
           userId: authRes.user.id,
-          onlineUserIds: getOnlineUserIds(),
+          onlineUserIds: getOnlineContactIds(authRes.user.id, authRes.contactIds),
         });
         broadcastPresence();
         return { blocked: false };
@@ -10258,10 +10335,9 @@ export async function processChatWsMessage(
 }
 
 function broadcastPresence() {
-  const onlineUserIds = getOnlineUserIds();
   for (const c of chatClients) {
     if (c.user) {
-      safeSendWs(c.ws, { type: 'chat:presence', onlineUserIds });
+      safeSendWs(c.ws, { type: 'chat:presence', onlineUserIds: getOnlineContactIds(c.user.id, c.contactIds) });
     }
   }
 }
@@ -10365,20 +10441,17 @@ app.get('/api/chat/threads', requireAuth, async (req: AuthedRequest, res, next) 
       return res.status(403).json({ error: 'Access denied.' });
     }
 
-    const [threads, allUsers] = await Promise.all([
+    const [threads, allUsers, contactIds] = await Promise.all([
       supportRepo.listAccessibleThreadsForUser(user),
       usersRepo.listAllUsers(),
+      supportRepo.listChatContactIds(user),
     ]);
+    // Enrolments may have changed since the socket opened.
+    for (const c of chatClients) if (c.user?.id === user.id) c.contactIds = contactIds;
     const usersById = new Map(allUsers.map((u) => [u.id, u]));
 
     const contacts = allUsers
-      .filter((u) =>
-        user.role === 'dosen'
-          ? u.role === 'mahasiswa'
-          : user.role === 'mahasiswa'
-          ? u.role === 'dosen'
-          : false
-      )
+      .filter((u) => contactIds.has(u.id) && u.role === (user.role === 'dosen' ? 'mahasiswa' : 'dosen'))
       .map((u) => ({
         id: u.id,
         name: u.name,
@@ -10393,7 +10466,7 @@ app.get('/api/chat/threads', requireAuth, async (req: AuthedRequest, res, next) 
     res.json({
       threads: threads.filter((t) => t.kind !== 'guest').map((t) => supportRepo.serializeThreadForUser(t, user, usersById)),
       contacts,
-      onlineUserIds: getOnlineUserIds(),
+      onlineUserIds: getOnlineContactIds(user.id, contactIds),
     });
   } catch (err) {
     next(err);
@@ -10420,6 +10493,9 @@ app.post('/api/chat/dm', requireAuth, async (req: AuthedRequest, res, next) => {
     }
     if (user.role === target.role) {
       return res.status(400).json({ error: 'Direct messages are between lecturers and students.' });
+    }
+    if (!(await supportRepo.listChatContactIds(user)).has(target.id)) {
+      return res.status(403).json({ error: 'You can only message people in your courses.' });
     }
 
     const { thread, created } = await supportRepo.getOrCreateDmThread(
@@ -10701,7 +10777,6 @@ app.post('/api/support/guest/verify-name', async (req, res, next) => {
 });
 
 app.post('/api/support/guest/start', async (req, res, next) => {
-  const started = performance.now();
   try {
     if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
     const nimInput = typeof req.body?.nim === 'string' ? req.body.nim : '';
@@ -10720,18 +10795,10 @@ app.post('/api/support/guest/start', async (req, res, next) => {
     if (!cleanBody) return res.status(400).json({ error: 'Message is required.' });
     const nimHash = hashNim(nim);
     const student = await usersRepo.findStudentByNim(nim);
-    if (verificationTokenInput) {
-      const verified = verifyGuestVerificationToken(verificationTokenInput);
-      if (!verified || verified.nimHash !== nimHash || !student || student.id !== verified.studentId) {
-        return res.status(403).json({ error: 'Identity verification expired or invalid. Please verify your NIM and name again.' });
-      }
-    }
-    if (!student) {
-      await guestSupportRepo.logUnknown(nimHash);
-      const result = { ref: `gs-${randomUUID()}`, token: createPhantomToken() };
-      await padGuestUnknown('start', started);
-      guestResponse(res);
-      return res.json(result);
+    // Same answer for an unknown NIM and a missing name check, so this route reveals nothing about who exists.
+    const verified = verificationTokenInput ? verifyGuestVerificationToken(verificationTokenInput) : null;
+    if (!verified || verified.nimHash !== nimHash || !student || student.id !== verified.studentId) {
+      return res.status(403).json({ error: 'Identity verification expired or invalid. Please verify your NIM and name again.' });
     }
     const token = createGuestToken();
     const live = await guestSupportRepo.countOpenThreads(nimHash);
@@ -10752,7 +10819,6 @@ app.post('/api/support/guest/start', async (req, res, next) => {
       subject: cleanSubject,
     });
     await guestSupportRepo.appendMessage(thread.id, { senderId: null, senderName: 'Guest', senderRole: 'guest', body: cleanBody });
-    recordKnownLatency('start', performance.now() - started);
     guestResponse(res);
     return res.json({ ref, token });
   } catch (err) {
@@ -12053,15 +12119,20 @@ app.post('/api/ai/student/quick-practice', requireAuth, asyncRoute<AuthedRequest
   let usedToday: number | undefined;
 
   try {
-    const cacheKey = buildQuickPracticeCacheKey({
-      courseId: cleanCourseId,
-      topic: cleanTopic,
-      week: cleanWeek,
-      preset: cleanPreset,
-      difficulty: cleanDiff,
-      language: cleanLang,
-    });
-    const willServeCached = !fresh && Boolean(peekQuickPracticeCache(cacheKey));
+    const loadAudience = async () => {
+      const audience = await resolveQuickPracticeAudience({ id: user.id, role: user.role as 'mahasiswa' | 'dosen' }, cleanCourseId);
+      const cacheKey = buildQuickPracticeCacheKey({
+        courseId: cleanCourseId,
+        topic: cleanTopic,
+        week: cleanWeek,
+        preset: cleanPreset,
+        difficulty: cleanDiff,
+        language: cleanLang,
+        audience: audience.key,
+      });
+      return { audience, willServeCached: !fresh && Boolean(peekQuickPracticeCache(cacheKey)) };
+    };
+    let practice: Awaited<ReturnType<typeof loadAudience>>;
 
     if (user.role === 'mahasiswa') {
       const access = await assertUserCanAccessCourse(user, cleanCourseId);
@@ -12078,7 +12149,8 @@ app.post('/api/ai/student/quick-practice', requireAuth, asyncRoute<AuthedRequest
         return res.status(403).json({ error: 'Interactive practice is not enabled for this course.' });
       }
 
-      if (!willServeCached) {
+      practice = await loadAudience();
+      if (!practice.willServeCached) {
         const reserved = await aiSettingsRepo.reserveStudentAiMessage(
           user.id,
           cleanCourseId,
@@ -12094,9 +12166,11 @@ app.post('/api/ai/student/quick-practice', requireAuth, asyncRoute<AuthedRequest
     } else {
       const ownership = await assertLecturerOwnsCourse(user, cleanCourseId);
       if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+      practice = await loadAudience();
     }
 
     const generated = await generateQuickPracticeSet({
+      audience: practice.audience,
       user: { id: user.id, name: user.name, role: user.role },
       courseId: cleanCourseId,
       lecturerOwnerId: aiOwnerId,
@@ -13598,27 +13672,24 @@ app.post('/api/admin/tickets/:ref/ai-execute', requireAuth, requireAdmin, async 
 
     if (actionKind === 'send_password_reset_token') {
       // Strictly resolve target user & email from DB (never from ticket body text)
-      let targetUserId: string | null = detail.linkedUser?.id ?? null;
-      let targetName: string = detail.linkedUser?.name ?? 'User';
-      let deliveryEmail: string | null = detail.linkedUser?.email ?? null;
-
-      const lookupEmail = (detail.linkedUser?.email || '').trim().toLowerCase();
-      if (lookupEmail) {
-        const verified = await usersRepo.findUserForVerifiedEmailReset(lookupEmail);
-        if (verified) {
-          targetUserId = verified.user.id;
-          targetName = verified.user.name;
-          deliveryEmail = verified.deliveryEmail;
-        }
+      const target = detail.linkedUser ? await usersRepo.findUserById(detail.linkedUser.id) : null;
+      if (!target) {
+        return res.status(400).json({ error: 'Akun pengguna belum tertaut pada tiket ini.' });
       }
-
-      if (!targetUserId || !deliveryEmail) {
+      // A reset link opens the account, so it only goes to an address its owner has confirmed.
+      const deliveryEmail =
+        target.recoveryEmail && target.recoveryEmailVerified
+          ? target.recoveryEmail
+          : target.emailVerified
+            ? target.email
+            : null;
+      if (!deliveryEmail) {
         return res.status(400).json({
-          error: 'Akun pengguna terverifikasi belum tertaut pada tiket ini.',
+          error: 'Pengguna ini belum memverifikasi email. Terbitkan tautan reset dari halaman akun.',
         });
       }
 
-      const rl = checkRateLimit(`copilot-reset:${targetUserId}`, 2, 30 * 60 * 1000);
+      const rl = checkRateLimit(`copilot-reset:${target.id}`, 2, 30 * 60 * 1000);
       if (!rl.allowed) {
         res.setHeader('Retry-After', String(rl.retryAfterSeconds));
         return res.status(429).json({
@@ -13626,11 +13697,11 @@ app.post('/api/admin/tickets/:ref/ai-execute', requireAuth, requireAdmin, async 
         });
       }
 
-      const rec = await sessionsRepo.createResetToken(targetUserId);
+      const rec = await sessionsRepo.createResetToken(target.id);
       const resetUrl = `${getPublicBaseUrl(req)}/?reset=${encodeURIComponent(rec.token)}`;
       await sendPasswordResetEmail({
         to: deliveryEmail,
-        recipientName: targetName,
+        recipientName: target.name,
         resetUrl,
         validMinutes: 30,
       });
@@ -15804,9 +15875,10 @@ export async function handleChatConnection(ws: WebSocket, req: http.IncomingMess
     return;
   }
   client.user = cookieAuth.user;
+  client.contactIds = cookieAuth.contactIds;
   client.impersonationMode = cookieAuth.impersonationMode;
   client.impersonationExpiresAt = cookieAuth.expiresAt;
-  safeSendWs(ws, { type: 'chat:ready', userId: cookieAuth.user.id, onlineUserIds: getOnlineUserIds() });
+  safeSendWs(ws, { type: 'chat:ready', userId: cookieAuth.user.id, onlineUserIds: getOnlineContactIds(cookieAuth.user.id, cookieAuth.contactIds) });
   broadcastPresence();
 }
 
