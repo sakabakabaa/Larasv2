@@ -30,6 +30,7 @@ import {
   Upload,
   Users,
   X,
+  WandSparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
@@ -49,6 +50,8 @@ import { DRAWER_SPRING, FAST_TRANSITION } from './motion';
 import { Select } from './ui/controls';
 import { FilePreviewBody } from './preview/FilePreviewBody';
 import { FileVisibilityBadge } from './files/FileVisibilityBadge';
+import { TidyFilesModal } from './files/TidyFilesModal';
+import { AutoFolderCheckbox } from './files/AutoFolderCheckbox';
 import { FileVisibilityModal, type FileVisibilityTarget } from './files/FileVisibilityModal';
 
 export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
@@ -250,6 +253,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
 
   // Upload bottom sheet
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [tidyOpen, setTidyOpen] = useState(false);
+  const [uploadAutoFolder, setUploadAutoFolder] = useState(true);
   const [uploadCourseId, setUploadCourseId] = useState(
     filterCourseId ?? courses[0]?.id ?? ''
   );
@@ -560,6 +565,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           contentBase64: uploadBase64,
           visibility: uploadVisibility,
           visibleSectionIds: uploadVisibility === 'sections' ? uploadVisibleSectionIds : [],
+          autoFolder: uploadAutoFolder && currentFolderId === null,
         }
       );
       if (created) {
@@ -1214,6 +1220,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
         );
       })()}
 
+      {isLecturer && activeCourseScopeId && (
+        <TidyFilesModal open={tidyOpen} courseId={activeCourseScopeId} onClose={() => setTidyOpen(false)} />
+      )}
+
       {/* ======================================================
           OVERFLOW ("⋯") MENU SHEET (New folder, density, sort)
           ====================================================== */}
@@ -1227,6 +1237,16 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 onClick={() => {
                   setOverflowMenuOpen(false);
                   setNewFolderOpen(true);
+                }}
+              />
+            )}
+            {isLecturer && location.kind !== 'trash' && activeCourseScopeId && (
+              <SheetActionRow
+                icon={<WandSparkles className="w-5 h-5 text-[var(--brand-text)]" />}
+                label={t('files.tidy.button')}
+                onClick={() => {
+                  setOverflowMenuOpen(false);
+                  setTidyOpen(true);
                 }}
               />
             )}
@@ -1850,6 +1870,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   />
                 </div>
               </div>
+
+              {currentFolderId === null && (
+                <AutoFolderCheckbox checked={uploadAutoFolder} onChange={setUploadAutoFolder} fileName={uploadName} />
+              )}
 
               <div className="flex items-center gap-2 pt-1">
                 <button

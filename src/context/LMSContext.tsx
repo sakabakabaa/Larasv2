@@ -783,6 +783,7 @@ interface LMSContextValue {
       contentBase64?: string;
       visibility?: CourseFileVisibility;
       visibleSectionIds?: string[];
+      autoFolder?: boolean;
     }
   ) => Promise<CourseFile | null>;
   downloadCourseFile: (fileId: string) => Promise<void>;
@@ -5187,6 +5188,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         contentBase64?: string;
         visibility?: CourseFileVisibility;
         visibleSectionIds?: string[];
+        autoFolder?: boolean;
       }
     ): Promise<CourseFile | null> => {
       const prevSnapshot = files;
@@ -5204,12 +5206,22 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               contentBase64: fileOptions?.contentBase64,
               visibility: fileOptions?.visibility,
               visibleSectionIds: fileOptions?.visibleSectionIds,
+              autoFolder: fileOptions?.autoFolder,
             },
             generateRequestId()
           )
         );
         setFiles((prev) => [data.file, ...prev.filter((f) => f.id !== data.file.id)]);
-        pushToast(t('lms.toast.fileUploaded', { name: data.file.name }), 'success');
+        if (data.folders) {
+          const updated = data.folders;
+          setFolders((prev) => [...prev.filter((f) => f.courseId !== courseId), ...updated]);
+        }
+        pushToast(
+          data.folderPath
+            ? t('files.tidy.uploadedTo', { name: data.file.name, folder: data.folderPath.join(' / ') })
+            : t('lms.toast.fileUploaded', { name: data.file.name }),
+          'success'
+        );
         return data.file;
       } catch (err) {
         setFiles(prevSnapshot);

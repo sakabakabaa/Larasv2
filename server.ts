@@ -131,6 +131,7 @@ import {
 import * as selfEnrollRepo from './server/repositories/selfEnrollRepo.ts';
 import { buildLearningProfileAiDirective } from './src/shared/academicCohort.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
+import * as fileTidyRepo from './server/repositories/fileTidyRepo.ts';
 import {
   canStudentSeeFile,
   foldersLeadingToFiles,
@@ -9061,7 +9062,9 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
       visibility: rawVisibility,
       visibleSectionIds: rawVisibleSectionIds,
       sectionIds: rawSectionIds,
+      autoFolder,
     } = req.body as {
+      autoFolder?: unknown;
       name?: string;
       kind?: CourseFileKind;
       size?: string;
@@ -9105,6 +9108,12 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
       mimeType: safeMime,
     });
 
+    // A new upload in the course root goes to the folder it clearly belongs in, unless the lecturer switched that off.
+    const placed =
+      autoFolder === true && folderCheck.folderId === null
+        ? await fileTidyRepo.placeNewUpload(courseId, name.trim(), buffer)
+        : null;
+
     const computedSize =
       size ||
       (uploaded.sizeBytes < 1024
@@ -9116,8 +9125,8 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
     const file = await filesRepo.createFileRecord({
       id: fileId,
       courseId,
-      folderId: folderCheck.folderId,
-      name: name.trim(),
+      folderId: placed?.folderId ?? folderCheck.folderId,
+      name: placed?.name ?? name.trim(),
       kind: kind || 'doc',
       size: computedSize,
       sizeBytes: uploaded.sizeBytes,
@@ -9145,8 +9154,81 @@ app.post('/api/courses/:courseId/files', requireAuth, requireDosen, async (req: 
       }).`,
     });
 
-    res.status(201).json({ file });
+    res.status(201).json({
+      file,
+      ...(placed ? { folderPath: placed.path, folders: await filesRepo.listFoldersForCourses([courseId]) } : {}),
+    });
   } catch (err) {
+    next(err);
+  }
+});
+
+// Tidy files: show the plan, apply exactly that plan, take it back.
+app.get('/api/courses/:courseId/files/tidy', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const [plan, undo] = await Promise.all([
+      fileTidyRepo.buildTidyPlan(courseId),
+      fileTidyRepo.findTidyUndo(courseId, req.authUser!.id),
+    ]);
+    res.json({ ...plan, undo });
+  } catch (err) {
+    if (err instanceof fileTidyRepo.TidyError) return res.status(409).json({ error: err.message });
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/files/tidy', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const token = isPlainObject(req.body) ? (req.body as { token?: unknown }).token : undefined;
+    if (typeof token !== 'string') return res.status(400).json({ error: 'Look at the plan first.' });
+    const result = await fileTidyRepo.applyTidyPlan({ courseId, actorId: req.authUser!.id, token });
+    if (!result) return res.status(409).json({ error: 'The files changed since you opened the plan. Look at it again.' });
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      courseId,
+      action: 'files_tidy',
+      target: `${result.moved} files`,
+      targetId: courseId,
+      details: `Tidied ${result.moved} file(s) into folders, ${result.folders} new; ${result.trashed} exact copies moved to the trash.`,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof fileTidyRepo.TidyError) return res.status(409).json({ error: err.message });
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/files/tidy/undo', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertCanManageCourseFile(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const undoId = isPlainObject(req.body) ? (req.body as { undoId?: unknown }).undoId : undefined;
+    if (typeof undoId !== 'string') return res.status(400).json({ error: 'This can no longer be undone.' });
+    const result = await fileTidyRepo.undoTidy({ courseId, actorId: req.authUser!.id, undoId });
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      courseId,
+      action: 'files_tidy_undo',
+      target: `${result.restored} files`,
+      targetId: courseId,
+      details: `Put ${result.restored} file(s) back; ${result.kept} changed since then stayed where they are.`,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof fileTidyRepo.TidyError) return res.status(409).json({ error: err.message });
     next(err);
   }
 });

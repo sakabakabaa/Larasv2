@@ -27,6 +27,31 @@ export function createRealFilesApi(): FilesApi {
         return res;
       });
     },
+    getTidyPlan(courseId) {
+      return safeApiCall(() => rawApiRequest<any>(`/api/courses/${encodeURIComponent(courseId)}/files/tidy`));
+    },
+    applyTidyPlan(courseId, token, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(`/api/courses/${encodeURIComponent(courseId)}/files/tidy`, {
+          method: 'POST',
+          body: { token },
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    undoTidy(courseId, undoId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(`/api/courses/${encodeURIComponent(courseId)}/files/tidy/undo`, {
+          method: 'POST',
+          body: { undoId },
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     getDownloadUrl(fileId) {
       return safeApiCall(() =>
         rawApiRequest(`/api/files/${encodeURIComponent(fileId)}/download-url`)
