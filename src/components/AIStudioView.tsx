@@ -666,7 +666,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           executedResult: result,
         }));
         pushToast(
-          result.actionType === 'grading_step'
+          result.actionType === 'grading_step' || result.actionType === 'change_course_item'
             ? t('aiStudio.grading.done', { title: result.title })
             : result.entityKind === 'gradebook'
             ? t('aiStudio.scores.saved')

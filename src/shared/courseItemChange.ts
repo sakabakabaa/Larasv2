@@ -1,0 +1,24 @@
+/** A change to an existing task or live class that the AI helper prepared. */
+export type CourseItemField =
+  | 'title' | 'dueDate' | 'dueTime' | 'points' | 'tries' | 'posted'
+  | 'date' | 'startTime' | 'duration' | 'week' | 'status' | 'results' | 'class';
+export type CourseItemValue = string | number | boolean | null;
+
+export interface CourseItemChangePayload {
+  kind: 'task' | 'live_class';
+  targetId: string;
+  title: string;
+  /** null = every class. */
+  className: string | null;
+  changes: Array<{
+    field: CourseItemField;
+    before: CourseItemValue;
+    after: CourseItemValue;
+    /** class only: names for the ids. */
+    beforeName?: string | null;
+    afterName?: string | null;
+  }>;
+  remove: boolean;
+  /** remove: students whose answers go with it. */
+  answerCount: number;
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Undo2 } from 'lucide-react';
+import type { CourseItemChangePayload } from '../../shared/courseItemChange';
 import type { GradingActionPayload } from '../../shared/gradingAction';
 import type { GradeSetupPayload } from '../../shared/gradeSetup';
 import {
@@ -308,6 +309,47 @@ export const GradingStepDetails: React.FC<{
                   <p className="mt-1 whitespace-pre-wrap break-words text-[var(--text-ink-2)]">{row.feedback}</p>
                 </details>
               )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+/** What changes on a task or live class that already exists. */
+export const CourseItemDetails: React.FC<{ payload: CourseItemChangePayload }> = ({ payload }) => {
+  const { t, formatDate } = useI18n();
+  const show = (c: CourseItemChangePayload['changes'][number], side: 'before' | 'after') => {
+    const value = c[side];
+    if (c.field === 'class') return c[`${side}Name`] ?? t('aiStudio.grading.allClasses');
+    if (c.field === 'posted') return t(value ? 'aiStudio.item.posted' : 'aiStudio.item.draft');
+    if (c.field === 'results') return t(value ? 'aiStudio.item.shown' : 'aiStudio.item.hidden');
+    if (c.field === 'status') return t(`aiStudio.item.status.${value as 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled'}`);
+    if ((c.field === 'dueDate' || c.field === 'date') && value) return formatDate(`${value}T12:00:00`);
+    return value === null || value === '' ? '-' : String(value);
+  };
+  return (
+    <div className="space-y-2 text-xs">
+      <div>
+        <p className="font-semibold text-sm text-[var(--text-ink)]">{payload.title}</p>
+        <p className="text-[var(--text-ink-3)]">
+          {payload.className ? t('aiStudio.scores.class', { name: payload.className }) : t('aiStudio.grading.allClasses')}
+        </p>
+      </div>
+      {payload.remove ? (
+        <p className="font-medium text-[var(--semantic-danger)]">
+          {t(payload.kind === 'task' ? 'aiStudio.item.removeTask' : 'aiStudio.item.removeLive')}
+          {payload.answerCount > 0 ? ` ${t('aiStudio.item.removeAnswers', { count: payload.answerCount })}` : ''}
+        </p>
+      ) : (
+        <ul className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+          {payload.changes.map((c) => (
+            <li key={c.field} className="px-2.5 py-2 flex flex-wrap justify-between gap-x-3 text-[var(--text-ink)]">
+              <span className="text-[var(--text-ink-3)]">{t(`aiStudio.item.field.${c.field}`)}</span>
+              <span className="break-words min-w-0">
+                {show(c, 'before')} → <span className="font-medium">{show(c, 'after')}</span>
+              </span>
             </li>
           ))}
         </ul>

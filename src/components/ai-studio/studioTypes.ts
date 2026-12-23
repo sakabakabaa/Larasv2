@@ -67,6 +67,8 @@ export const TOOL_LABEL_MAP: Record<string, string> = {
   get_gradebook: 'Tabel nilai',
   propose_scores: 'Usulan nilai',
   propose_grade_table_changes: 'Usulan tabel nilai',
+  propose_change_task: 'Usulan ubah tugas',
+  propose_change_live_class: 'Usulan ubah kelas live',
   propose_ai_grading: 'Penilaian AI',
   propose_accept_suggestions: 'Saran nilai AI',
   propose_save_grades: 'Usulan nilai dan umpan balik',
