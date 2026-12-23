@@ -610,10 +610,13 @@ export const assignments = pgTable(
     versions: jsonb('versions'),
     // Set when an assignment was folded into another (for example a Textkorrektur merged into its Textproduktion as a revision). Archived assignments and their submissions are hidden everywhere.
     archivedAt: timestamp('archived_at', { withTimezone: true }),
+    // The one class this task is for; NULL = every class. No cascade or set null: see migration 0049.
+    sectionId: text('section_id').references(() => courseSections.id),
     ...timestamps,
   },
   (table) => [
     index('assignments_course_id_idx').on(table.courseId),
+    index('assignments_section_id_idx').on(table.sectionId),
     uniqueIndex('assignments_public_token_uq').on(table.publicToken),
     check(
       'assignments_category_check',

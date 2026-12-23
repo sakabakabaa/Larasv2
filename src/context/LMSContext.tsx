@@ -164,6 +164,7 @@ interface NewLessonInput {
 }
 
 interface NewAssignmentInput {
+  sectionId?: string | null;
   title: string;
   category: AssignmentCategory;
   dueDate: string;
@@ -593,6 +594,7 @@ interface LMSContextValue {
     assignmentId: string,
     elements: ActivityElement[],
     meta?: {
+      sectionId?: string | null;
       title?: string;
       category?: AssignmentCategory;
       dueDate?: string;
@@ -1655,6 +1657,38 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [clearDomainState, pushToast, refreshSession, resetRouteHistory]);
 
+  const openTaskLink = useCallback(
+    async (token: string) => {
+      const res = await api.assignments.getPublicByToken(token);
+      if (!res.ok) {
+        if ((res.error.code as string) === 'task_sign_in_required') {
+          pushToast(t('lms.toast.taskSignIn'), 'info');
+        } else {
+          pushToast(t('lms.toast.assignmentLinkInvalid'), 'error');
+        }
+        return;
+      }
+      const { course, assignment } = res.data;
+      if (course) {
+        setCourses((prev) => (prev.some((c) => c.id === course.id) ? prev : [...prev, course]));
+      }
+      setAssignments((prev) =>
+        prev.some((a) => a.id === assignment.id) ? prev : [...prev, assignment]
+      );
+      resetRouteHistory(
+        {
+          view: 'assignment',
+          courseId: assignment.courseId,
+          assignmentId: assignment.id,
+          viaToken: true,
+        },
+        // Signed in, the task gets its own address so a reload stays on it.
+        { preserveCurrentUrl: !authUserIdRef.current }
+      );
+    },
+    [pushToast, resetRouteHistory]
+  );
+
   // Initial session load + URL token handling (?tugas=<token>, ?reset=<token>, ?verifyEmail=<token>, ?view=login)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1685,28 +1719,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (resetTok) {
         resetRouteHistory({ view: 'login', resetToken: resetTok });
       } else if (tugasTok) {
-        try {
-          const pub = unwrapResult(await api.assignments.getPublicByToken(tugasTok));
-          if (pub.course) {
-            setCourses((prev) =>
-              prev.some((c) => c.id === pub.course!.id) ? prev : [...prev, pub.course!]
-            );
-          }
-          setAssignments((prev) =>
-            prev.some((a) => a.id === pub.assignment.id) ? prev : [...prev, pub.assignment]
-          );
-          resetRouteHistory(
-            {
-              view: 'assignment',
-              courseId: pub.assignment.courseId,
-              assignmentId: pub.assignment.id,
-              viaToken: true,
-            },
-            { preserveCurrentUrl: true }
-          );
-        } catch {
-          pushToast(t('lms.toast.assignmentLinkInvalid'), 'error');
-        }
+        await openTaskLink(tugasTok);
       } else if (viewParam === 'login') {
         resetRouteHistory({ view: 'login' });
       }
@@ -1806,6 +1819,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const login = useCallback(
     async (identifier: string, password: string) => {
+      const taskLinkToken = new URLSearchParams(window.location.search).get('tugas');
       const prevUserId = authUserIdRef.current;
       const data = unwrapResult(
         await api.auth.login(identifier, password, generateRequestId())
@@ -1868,10 +1882,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         setWorkspaceLoading(true);
         await refreshWorkspace();
+        // They came from a task link that needed a sign-in first.
+        if (taskLinkToken) await openTaskLink(taskLinkToken);
       }
       pushToast(t('lms.toast.welcomeBack', { name: data.user.name }), 'success');
     },
-    [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]
+    [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory, openTaskLink]
   );
 
   const bootstrapWorkspace = useCallback(
@@ -4247,6 +4263,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       assignmentId: string,
       elements: ActivityElement[],
       meta?: {
+        sectionId?: string | null;
         title?: string;
         category?: AssignmentCategory;
         dueDate?: string;

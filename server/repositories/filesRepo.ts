@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
   assignments,
@@ -491,7 +491,7 @@ export async function findCourseFileUsageReferences(
 /**
  * Checks whether a single file is referenced by at least one activity that an enrolled
  * student in `studentSectionId` can actually access (any lesson in the course, any
- * published non-archived assignment, or any non-draft/non-cancelled live session for
+ * published non-archived assignment for the whole course or their section, or any non-draft/non-cancelled live session for
  * the whole course or the student's section).
  */
 export async function isFileReferencedInStudentAccessibleActivity(
@@ -529,7 +529,10 @@ export async function isFileReferencedInStudentAccessibleActivity(
         and(
           eq(assignments.courseId, courseId),
           eq(assignments.published, true),
-          isNull(assignments.archivedAt)
+          isNull(assignments.archivedAt),
+          studentSectionId
+            ? or(isNull(assignments.sectionId), eq(assignments.sectionId, studentSectionId))
+            : isNull(assignments.sectionId)
         )
       ),
     db

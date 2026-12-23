@@ -16,6 +16,7 @@ import {
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
+import { countTaskStudents } from '../shared/taskClass';
 import { defaultAssignmentDueDate } from '../shared/assignmentBuilder';
 import { api } from '../data/api';
 import { PaperExtractModal } from './grading/GradingModals';
@@ -39,7 +40,8 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     role,
     assignments,
     submissions,
-    students,
+    courseSectionsByCourse,
+    studentSectionsByCourse,
     getStudentSubmission,
     getNeedsGradingQueue,
     addAssignment,
@@ -55,19 +57,23 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const courseAssignments = assignments.filter(
     (a) => a.courseId === course.id && (role === 'dosen' || a.published)
   );
+  const studentCountOf = (asg: Assignment) =>
+    countTaskStudents(asg, course.enrolledCount, studentSectionsByCourse[course.id]);
+  const classNameOf = (asg: Assignment) =>
+    (courseSectionsByCourse[course.id] ?? []).find((s) => s.id === asg.sectionId)?.name;
   const publishedCount = courseAssignments.filter((a) => a.published).length;
   const draftCount = courseAssignments.length - publishedCount;
 
   // Bulk Paper Submission modal (real server extraction & enrolled student match)
   const [paperAsg, setPaperAsg] = useState<Assignment | null>(null);
-  const [paperEnrolledStudents, setPaperEnrolledStudents] = useState<StudentProfile[]>(students);
+  const [paperEnrolledStudents, setPaperEnrolledStudents] = useState<StudentProfile[]>([]);
 
   // Insights drawer
   const [insightsAsg, setInsightsAsg] = useState<Assignment | null>(null);
 
   const openPaperModal = (asg: Assignment) => {
     setPaperAsg(asg);
-    setPaperEnrolledStudents(students);
+    setPaperEnrolledStudents([]);
     void api.assignments.getParticipants(asg.id).then((res) => {
       if (res.ok) {
         setPaperEnrolledStudents(res.data.participants.map((p) => p.student));
@@ -197,6 +203,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     </h3>
                   </div>
                   <p className="text-xs text-[var(--text-ink-3)] tabular-nums">
+                    {role === 'dosen' && classNameOf(asg) && `${t('sections.label', { name: classNameOf(asg)! })} · `}
                     {t('courseAsg.dueLine', {
                       due: formatDueLabel(asg.dueDate, asg.dueTime),
                       points: asg.points,
@@ -248,7 +255,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     onClick={(e) => e.stopPropagation()}
                   >
                     <span className="text-xs font-mono text-[var(--text-ink-2)] tabular-nums mr-1">
-                      {t('courseAsg.handedIn', { submitted: submittedCount, total: course.enrolledCount })}
+                      {t('courseAsg.handedIn', { submitted: submittedCount, total: studentCountOf(asg) })}
                     </span>
                     <button
                       type="button"
@@ -349,8 +356,9 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
           const asgSubs = submissions.filter((s) => s.assignmentId === insightsAsg.id);
           const submitted = asgSubs.filter((s) => s.status === 'submitted' || s.status === 'graded');
           const late = asgSubs.filter((s) => s.isLate);
-          const missing = students.length - submitted.length;
-          const rate = students.length ? Math.round((submitted.length / students.length) * 100) : 0;
+          const total = studentCountOf(insightsAsg);
+          const missing = total - submitted.length;
+          const rate = total ? Math.min(100, Math.round((submitted.length / total) * 100)) : 0;
 
           return (
             <>

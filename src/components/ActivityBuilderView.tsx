@@ -441,6 +441,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     liveSessions,
     lessons,
     assignments,
+    courseSectionsByCourse,
     submissions,
     getCourseById,
     updateLiveSessionMeta,
@@ -1807,17 +1808,25 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       if (targetType !== 'assignment' || !assignment) return Promise.resolve();
       const targetAssignmentId = assignment.id;
       const run = metaPatchQueueRef.current.then(async () => {
-        await updateAssignmentElements(targetAssignmentId, latestElementsRef.current, {
+        const res = await updateAssignmentElements(targetAssignmentId, latestElementsRef.current, {
           ...meta,
           ...(latestActivitiesRef.current !== undefined
             ? { activities: latestActivitiesRef.current }
             : {}),
         });
+        if (!res.ok && meta.sectionId !== undefined) {
+          pushToast(
+            (res.error.code as string) === 'task_class_in_use'
+              ? t('courseAsg.classInUse')
+              : res.error.message,
+            'error'
+          );
+        }
       });
       metaPatchQueueRef.current = run.catch(() => undefined);
       return run;
     },
-    [targetType, assignment?.id, updateAssignmentElements]
+    [targetType, assignment?.id, updateAssignmentElements, pushToast, t]
   );
 
   const handleApplyAiDraft = useCallback(
@@ -2097,6 +2106,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     ? prePublishReport.mustFix.filter((m) => m.elementId === selectedElement.id)
     : [];
 
+  const taskClasses = assignment ? courseSectionsByCourse[assignment.courseId] ?? [] : [];
+  const taskClass = taskClasses.find((c) => c.id === assignment?.sectionId);
   const assignmentSubmissionCount =
     targetType === 'assignment' && assignment
       ? submissions.filter((s) => s.assignmentId === assignment.id).length
@@ -2850,6 +2861,22 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             : assignment.category
                         }`
                       : ''}
+                    {assignment && taskClasses.length > 0 && (
+                      <>
+                        {' · '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(null);
+                            setSelectedActivityId(null);
+                            rightPanel.open();
+                          }}
+                          className="underline underline-offset-2 hover:text-[var(--brand-action-hover)]"
+                        >
+                          {taskClass ? t('sections.label', { name: taskClass.name }) : t('courseAsg.classAll')}
+                        </button>
+                      </>
+                    )}
                   </p>
                   <h2 className="text-lg sm:text-xl font-bold text-[var(--text-ink)] tracking-tight truncate mt-0.5">
                     {displayTitle || currentTitle}
@@ -4547,6 +4574,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       assignment={assignment}
                       blocksTotalPoints={totalPoints}
                       submissionCount={assignmentSubmissionCount}
+                      classes={taskClasses}
                       onPatchMeta={handlePatchAssignmentMeta}
                       onRequestUnpublish={() => setConfirmUnpublishOpen(true)}
                       onRequestDiscardDraft={() => setConfirmDiscardDraftOpen(true)}

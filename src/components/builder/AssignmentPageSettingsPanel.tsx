@@ -29,6 +29,8 @@ interface AssignmentPageSettingsPanelProps {
   assignment: Assignment;
   blocksTotalPoints: number;
   submissionCount: number;
+  /** The course's classes; empty when it has none, and then there is nothing to choose. */
+  classes: ReadonlyArray<{ id: string; name: string }>;
   onPatchMeta: (meta: AssignmentBuilderMetaUpdate) => Promise<void> | void;
   onRequestUnpublish: () => void;
   onRequestDiscardDraft: () => void;
@@ -38,6 +40,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
   assignment,
   blocksTotalPoints,
   submissionCount,
+  classes,
   onPatchMeta,
   onRequestUnpublish,
   onRequestDiscardDraft,
@@ -422,6 +425,27 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
           />
         </div>
       </div>
+
+      {classes.length > 0 && (
+        <div>
+          <label htmlFor="task-class" className="block font-semibold text-[var(--text-ink-2)] mb-1">
+            {t('sections.colClass')}
+          </label>
+          <Select
+            id="task-class"
+            value={assignment.sectionId ?? ''}
+            onChange={(e) => void onPatchMeta({ sectionId: e.target.value || null })}
+            className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+          >
+            <option value="">{t('courseAsg.classAll')}</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {t('courseAsg.classOnly', { name: c.name })}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
 
       {/* Due Date & Time */}
       <div className="grid grid-cols-2 gap-2">

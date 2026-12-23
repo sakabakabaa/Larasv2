@@ -384,7 +384,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const classEnabled = role === 'dosen';
   const classCourseId = courseFilter === 'all' ? activeAssignment?.courseId ?? '' : courseFilter;
   const { sections: courseClasses } = useCourseSections(classCourseId, classEnabled && Boolean(classCourseId));
-  const hasClasses = classEnabled && courseClasses.length > 0;
+  // A task for one class has nothing to filter; a class picked earlier must not empty the list.
+  const hasClasses = classEnabled && courseClasses.length > 0 && !activeAssignment?.sectionId;
   const activeClass: SectionSelection = hasClasses
     ? effectiveSectionSelection(
         classFilter,

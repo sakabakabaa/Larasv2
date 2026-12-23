@@ -3,9 +3,10 @@
  * a student who changes class where the columns are the same work (task, live session, attendance).
  */
 import crypto from 'crypto';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
+  assignments,
   courseSections,
   enrollments,
   gradebookColumns,
@@ -20,6 +21,7 @@ import type {
   GradebookEntryStatus,
   HeldClassScore,
 } from '../../src/types/lms.ts';
+import { isTaskForClass } from '../../src/shared/taskClass.ts';
 import { appendAudit } from './auditRepo.ts';
 
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
@@ -83,6 +85,15 @@ async function liveSessionFitsClass(tx: Tx, sessionId: string, sectionId: string
   return known.length === 0 || known.includes(sectionId);
 }
 
+/** Which class each task of a course is for; only tasks that belong to one class are listed. */
+async function classOfTasks(tx: Tx, courseId: string): Promise<Map<string, string | null>> {
+  const rows = await tx
+    .select({ id: assignments.id, sectionId: assignments.sectionId })
+    .from(assignments)
+    .where(and(eq(assignments.courseId, courseId), isNotNull(assignments.sectionId)));
+  return new Map(rows.map((r) => [r.id, r.sectionId]));
+}
+
 /**
  * Gives a class its own columns if it has none yet. They start as a copy of the shared book, or of
  * the first class that already has one (setup only: no scores, not published, not locked).
@@ -117,9 +128,11 @@ export async function ensureClassGradebook(tx: Tx, courseId: string, sectionId: 
         fromSibling ? eq(gradebookColumns.sectionId, sibling.id) : isNull(gradebookColumns.sectionId)
       )
     );
+  const taskClass = await classOfTasks(tx, courseId);
   const copies: (typeof gradebookColumns.$inferInsert)[] = [];
   for (const col of source) {
     if (col.sourceType === 'live_session' && !(await liveSessionFitsClass(tx, col.sourceId ?? '', sectionId))) continue;
+    if (col.sourceType === 'assignment' && !isTaskForClass({ sectionId: taskClass.get(col.sourceId ?? '') }, sectionId)) continue;
     copies.push(copyColumn(col, sectionId, !fromSibling));
   }
   if (copies.length > 0) await tx.insert(gradebookColumns).values(copies);
@@ -167,7 +180,8 @@ export async function moveStudentsToTheirBook(
         inArray(enrollments.studentId, studentIds)
       )
     );
-  const bookOf = new Map(students.map((s) => [s.studentId, { name: s.name, book: s.ready ? s.sectionId : null }]));
+  const bookOf = new Map(students.map((s) => [s.studentId, { name: s.name, sectionId: s.sectionId, book: s.ready ? s.sectionId : null }]));
+  const taskClass = await classOfTasks(tx, courseId);
 
   const columns = await tx.select().from(gradebookColumns).where(eq(gradebookColumns.courseId, courseId));
   const columnById = new Map(columns.map((c) => [c.id, c]));
@@ -182,6 +196,12 @@ export async function moveStudentsToTheirBook(
     const student = bookOf.get(entry.studentId);
     const from = columnById.get(entry.columnId);
     if (!student || !from || from.sectionId === student.book) continue;
+    // A task the new class does not have has no place in its book; the score stays put.
+    if (
+      from.sourceType === 'assignment' &&
+      !isTaskForClass({ sectionId: taskClass.get(from.sourceId ?? '') }, student.sectionId)
+    )
+      continue;
 
     const inBook = columns.filter((c) => c.sectionId === student.book && c.sourceType === from.sourceType);
     let target =

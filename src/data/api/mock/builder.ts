@@ -200,6 +200,7 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
               : normalizeActivitiesMeta(incomingActivities);
         asg.elements = normalizedElements;
         asg.activities = nextActivities;
+        if (payload.meta?.sectionId !== undefined) asg.sectionId = payload.meta.sectionId;
         if (payload.meta?.title !== undefined) asg.title = payload.meta.title;
         if (payload.meta?.category !== undefined) asg.category = payload.meta.category;
         if (payload.meta?.dueDate !== undefined) asg.dueDate = payload.meta.dueDate;

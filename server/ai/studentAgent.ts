@@ -1,3 +1,4 @@
+import { isTaskForClass } from '../../src/shared/taskClass.ts';
 import * as assignmentsRepo from '../repositories/assignmentsRepo.ts';
 import * as coursesRepo from '../repositories/coursesRepo.ts';
 import * as courseSectionsRepo from '../repositories/courseSectionsRepo.ts';
@@ -225,7 +226,9 @@ export async function runStudentStudyAgent(
   const builtContext = buildStudentHelpContext(visibleContextFiles);
   const includedSources = [...builtContext.includedSources];
 
-  const publishedAssignments = allCourseAssignments.filter((a) => a.published);
+  const publishedAssignments = allCourseAssignments.filter(
+    (a) => a.published && (!isStudent || isTaskForClass(a, studentSectionId))
+  );
   const mySubByAsg = new Map(
     courseSubs
       .filter((s) => s.studentId === user.id)

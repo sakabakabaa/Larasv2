@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
+  assignments,
   attendanceSessions,
   courseSections,
   enrollments,
@@ -247,8 +248,8 @@ export type DeleteSectionResult =
   | { ok: false; code: 'in_use' };
 
 /**
- * Deletes a section only when no active student is in it and no attendance or live session
- * is scoped to it (deleting would silently widen those sessions to the whole course).
+ * Deletes a section only when no active student is in it and no attendance, live session or
+ * task is scoped to it (deleting would silently widen those to the whole course).
  */
 export async function deleteSectionIfEmpty(
   courseId: string,
@@ -282,7 +283,12 @@ export async function deleteSectionIfEmpty(
       .from(liveSessions)
       .where(eq(liveSessions.sectionId, sectionId))
       .limit(1);
-    if (attUse || liveUse) return { ok: false as const, code: 'in_use' as const };
+    const [taskUse] = await tx
+      .select({ id: assignments.id })
+      .from(assignments)
+      .where(eq(assignments.sectionId, sectionId))
+      .limit(1);
+    if (attUse || liveUse || taskUse) return { ok: false as const, code: 'in_use' as const };
 
     // Scores of students who left stay in the class's book; never delete them along with the class.
     const [scoreUse] = await tx

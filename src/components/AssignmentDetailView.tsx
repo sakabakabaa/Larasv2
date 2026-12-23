@@ -141,6 +141,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     isOffline,
     assignments,
     submissions,
+    courseSectionsByCourse,
     getCourseById,
     getStudentSubmission,
     getNeedsGradingQueue,
@@ -163,6 +164,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
   const course = getCourseById(courseId);
   const assignment = assignments.find((a) => a.id === assignmentId);
+  // Students are never sent the course's classes, so this is only ever set for the lecturer.
+  const taskClassName = (courseSectionsByCourse[courseId] ?? []).find((s) => s.id === assignment?.sectionId)?.name;
   const submission = assignment ? getStudentSubmission(assignment.id) : undefined;
   const isInteractive = isInteractiveAssignment(assignment);
 
@@ -1497,6 +1500,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   { count: assignment.allowedAttempts }
                 )}
               </span>
+              {taskClassName && <span>{t('sections.label', { name: taskClassName })}</span>}
               <span>
                 {t('assignmentDetail.lecturer.submittedCount', { count: submissionCount })}
               </span>
