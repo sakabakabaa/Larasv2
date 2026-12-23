@@ -44,7 +44,8 @@ import { formatElementTypeLabel } from '../../shared/aiVisualBuilder';
 import type { GradeSetupPayload } from '../../shared/gradeSetup';
 import { planScoreBatch, type ScoreBatchPayload } from '../../shared/scoreBatch';
 import { canUndoGrading, type GradingActionPayload } from '../../shared/gradingAction';
-import { GradeSetupDetails, GradingStepDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
+import type { CourseItemChangePayload } from '../../shared/courseItemChange';
+import { CourseItemDetails, GradeSetupDetails, GradingStepDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
 import { VisualBlocksPreviewStage } from './VisualBlocksPreviewStage';
 import { useI18n } from '../../i18n';
 
@@ -161,6 +162,13 @@ const ACTION_META: Record<
     confirmId: 'Simpan perubahan',
     confirmEn: 'Save changes',
     icon: Columns2,
+  },
+  change_course_item: {
+    labelId: 'Perubahan',
+    labelEn: 'Change',
+    confirmId: 'Simpan perubahan',
+    confirmEn: 'Save changes',
+    icon: ClipboardCheck,
   },
   grading_step: {
     labelId: 'Penilaian',
@@ -374,11 +382,15 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
   const scoreBatch = proposal.actionType === 'update_scores' ? (draftPayload as unknown as ScoreBatchPayload) : null;
   const gradeSetup = proposal.actionType === 'update_grade_setup' ? (draftPayload as unknown as GradeSetupPayload) : null;
   const grading = proposal.actionType === 'grading_step' ? (draftPayload as unknown as GradingActionPayload) : null;
+  const itemChange = proposal.actionType === 'change_course_item' ? (draftPayload as unknown as CourseItemChangePayload) : null;
+  const showsResults = itemChange?.changes.some((c) => c.field === 'results') ?? false;
   const gradingCount = grading ? grading.readCount ?? grading.rows.filter((r) => r.include).length : 0;
   const scoresToSave = scoreBatch ? planScoreBatch(scoreBatch).saveCount : 0;
-  const deletes = (gradeSetup?.remove.length ?? 0) > 0;
+  const deletes = (gradeSetup?.remove.length ?? 0) > 0 || Boolean(itemChange?.remove);
   const confirmLabel = scoreBatch
     ? t('aiStudio.scores.confirm', { count: scoresToSave })
+    : itemChange
+      ? t(deletes ? 'aiStudio.item.confirmDelete' : 'aiStudio.gradeTable.confirm')
     : grading
       ? t(`aiStudio.grading.confirm.${grading.kind}`, { count: gradingCount })
     : gradeSetup
@@ -399,6 +411,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
         />
       );
     }
+    if (itemChange) return <CourseItemDetails payload={itemChange} />;
     if (grading) {
       return (
         <GradingStepDetails
@@ -792,6 +805,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
       const p = draftPayload as unknown as CreateAssignmentActionPayload;
       return (
         <div className="space-y-2.5 text-xs">
+          {p.className && <p className="text-[var(--text-ink-2)]">{t('aiStudio.gradeTable.onlyClass', { name: p.className })}</p>}
           {editing ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="sm:col-span-2 block">
@@ -871,6 +885,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
       const p = draftPayload as unknown as CreateLiveSessionActionPayload;
       return (
         <div className="space-y-2.5 text-xs">
+          {p.className && <p className="text-[var(--text-ink-2)]">{t('aiStudio.gradeTable.onlyClass', { name: p.className })}</p>}
           {editing ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="sm:col-span-3 block">
@@ -1236,6 +1251,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
     const p = draftPayload as unknown as CreateAttendanceSessionActionPayload;
     return (
       <div className="space-y-2 text-xs">
+          {p.className && <p className="text-[var(--text-ink-2)]">{t('aiStudio.gradeTable.onlyClass', { name: p.className })}</p>}
         {editing ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <label className="sm:col-span-2 block">
@@ -1297,6 +1313,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
 
   const hasBuilderTarget =
     !grading &&
+    !itemChange &&
     Boolean(
       executedResult?.builderTarget ||
         executedResult?.entityKind === 'lesson' ||
@@ -1309,10 +1326,10 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--brand-text)]">
           <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{scoreBatch ? t('aiStudio.scores.label') : grading ? t('aiStudio.grading.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
+          <span>{scoreBatch ? t('aiStudio.scores.label') : itemChange ? t(itemChange.kind === 'task' ? 'aiStudio.item.task' : 'aiStudio.item.live') : grading ? t('aiStudio.grading.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
         </div>
 
-        {status === 'pending' && !gradeSetup && !grading && (
+        {status === 'pending' && !gradeSetup && !grading && !itemChange && (
           <button
             type="button"
             onClick={() => setEditing((v) => !v)}
@@ -1387,9 +1404,9 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
         </div>
       )}
 
-      {(scoreBatch || gradeSetup || (grading && canUndoGrading(grading.kind))) && status === 'pending' && (
+      {(scoreBatch || gradeSetup || itemChange || (grading && canUndoGrading(grading.kind))) && status === 'pending' && (
         <p className="text-[11px] text-[var(--text-ink-3)]">
-          {t(grading?.kind === 'share' ? 'aiStudio.grading.shareUndoHint' : 'aiStudio.undo.hint')}
+          {t(grading?.kind === 'share' || showsResults ? 'aiStudio.grading.shareUndoHint' : 'aiStudio.undo.hint')}
         </p>
       )}
 
@@ -1415,7 +1432,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
               <span>{t('aiStudio.visualBuilder.openInBuilder')}</span>
             </button>
           )}
-          {onOpenCreated && (
+          {onOpenCreated && !itemChange?.remove && (
             <button
               type="button"
               onClick={() => onOpenCreated(executedResult)}

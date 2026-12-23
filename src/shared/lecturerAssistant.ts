@@ -7,6 +7,7 @@ import type {
   RpsPlan,
 } from '../types/lms';
 import type { GradeSetupPayload } from './gradeSetup';
+import type { CourseItemChangePayload } from './courseItemChange';
 import type { GradingActionPayload } from './gradingAction';
 import type { ScoreBatchPayload } from './scoreBatch';
 
@@ -63,7 +64,8 @@ export type LecturerActionType =
   | 'update_rps_week'
   | 'update_scores'
   | 'update_grade_setup'
-  | 'grading_step';
+  | 'grading_step'
+  | 'change_course_item';
 
 export interface CreateCourseWithRpsActionPayload {
   code: string;
@@ -91,7 +93,13 @@ export interface CreateLessonActionPayload {
   activities?: ActivityMeta[];
 }
 
-export interface CreateAssignmentActionPayload {
+/** The one class something new is for; no class = every class. */
+export interface ForClass {
+  sectionId?: string | null;
+  className?: string | null;
+}
+
+export interface CreateAssignmentActionPayload extends ForClass {
   title: string;
   category: AssignmentCategory;
   dueDate: string;
@@ -122,7 +130,7 @@ export interface LiveStarterElementInput {
   minWords?: number;
 }
 
-export interface CreateLiveSessionActionPayload {
+export interface CreateLiveSessionActionPayload extends ForClass {
   title: string;
   scheduledDate: string;
   startTime: string;
@@ -156,7 +164,7 @@ export interface CreateExamActionPayload {
   room: string;
 }
 
-export interface CreateAttendanceSessionActionPayload {
+export interface CreateAttendanceSessionActionPayload extends ForClass {
   title: string;
   date: string;
   prefill: 'present' | 'none';
@@ -209,7 +217,8 @@ export type LecturerActionPayload =
   | UpdateRpsWeekActionPayload
   | ScoreBatchPayload
   | GradeSetupPayload
-  | GradingActionPayload;
+  | GradingActionPayload
+  | CourseItemChangePayload;
 
 export interface LecturerActionProposal {
   id: string;

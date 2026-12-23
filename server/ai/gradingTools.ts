@@ -18,6 +18,7 @@ import type { GradingActionPayload, GradingActionRow } from '../../src/shared/gr
 import type { ExecutedLecturerActionResult, LecturerActionProposal } from '../../src/shared/lecturerAssistant.ts';
 import { matchStudent } from '../../src/shared/scoreBatch.ts';
 import type { Assignment, Submission } from '../../src/types/lms.ts';
+import { chooseClass } from './classChoice.ts';
 import { bookForClassName, bookForPayload, CLASS_PARAM, ensureSavedColumn, list, num, text, type Book } from './gradeTools.ts';
 
 type Args = Record<string, unknown>;
@@ -118,13 +119,7 @@ async function openTask(courseId: string, wanted: string, section: { byName?: un
   }
   let sectionId = section.byId ?? null;
   let className: string | null = null;
-  if (section.byId === undefined && text(section.byName)) {
-    const { sections } = await courseSectionsRepo.listSectionsWithCounts(courseId);
-    const strip = (s: string) => s.toLowerCase().replace(/^(kelas|class|klasse)\s+/, '').trim();
-    const hit = sections.find((s) => strip(s.name) === strip(text(section.byName)));
-    if (!hit) throw new Error(`There is no such class. Classes: ${sections.map((s) => s.name).join(', ')}.`);
-    sectionId = hit.id;
-  }
+  if (section.byId === undefined && text(section.byName)) sectionId = (await chooseClass(courseId, section.byName)).sectionId;
   const scope = sectionId ? await courseSectionsRepo.resolveSectionStudentScope(courseId, sectionId) : null;
   if (scope) className = scope.sectionName;
   const students = (await enrollmentsRepo.listStudentsForCourses([courseId]))
