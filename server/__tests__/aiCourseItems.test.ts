@@ -30,6 +30,7 @@ async function propose(name: string, args: Json): Promise<{ result: Json; card: 
   let card: Json = {};
   const result = await runCourseItemTool(name, args, {
     courseId: 'ci-c1',
+    lecturer: { id: 'ci-lec', name: 'lec' },
     propose: (p) => {
       card = JSON.parse(JSON.stringify(p));
       return 'p1';

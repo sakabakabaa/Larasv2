@@ -1,12 +1,16 @@
-/** AI helper tools for changing, posting and deleting tasks and live classes that already exist. */
+/** AI helper tools for changing, posting and deleting things that already exist: tasks, live classes, files, exams, calendar entries. */
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentToolDeclaration } from '../aiService.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
 import * as assignmentsRepo from '../repositories/assignmentsRepo.ts';
 import * as auditRepo from '../repositories/auditRepo.ts';
-import { changeCourseItem, deleteCourseItem, type LivePatch, type TaskPatch } from '../repositories/courseItemRepo.ts';
+import * as calendarEventsRepo from '../repositories/calendarEventsRepo.ts';
+import * as courseSectionsRepo from '../repositories/courseSectionsRepo.ts';
+import * as coursesRepo from '../repositories/coursesRepo.ts';
+import * as filesRepo from '../repositories/filesRepo.ts';
+import { changeCourseItem, deleteCourseItem, type LivePatch, type OtherPatch, type TaskPatch } from '../repositories/courseItemRepo.ts';
 import * as liveSessionsRepo from '../repositories/liveSessionsRepo.ts';
-import { isValidIsoDate, normalizeTimeToHHMM, parseTimeToMinutes } from '../../src/shared/calendarLayout.ts';
+import { isValidIsoDate, normalizeTimeToHHMM, parseTimeToMinutes, validateExamInput, validatePersonalEventInput } from '../../src/shared/calendarLayout.ts';
 import type { CourseItemChangePayload, CourseItemField, CourseItemValue } from '../../src/shared/courseItemChange.ts';
 import type { ExecutedLecturerActionResult, LecturerActionProposal } from '../../src/shared/lecturerAssistant.ts';
 import { checkPublishIssues } from '../../src/shared/publishIssues.ts';
@@ -18,6 +22,7 @@ type Lecturer = { id: string; name: string };
 type Kind = CourseItemChangePayload['kind'];
 type Wanted = Partial<Record<CourseItemField, unknown>>;
 
+const KIND_NAME: Record<Kind, string> = { task: 'task', live_class: 'live class', file: 'file', exam: 'exam', event: 'calendar entry' };
 const CLASS = { type: 'string', description: 'Give it to this class only, or "all" for every class.' };
 
 export const COURSE_ITEM_TOOLS: AgentToolDeclaration[] = [
@@ -62,6 +67,45 @@ export const COURSE_ITEM_TOOLS: AgentToolDeclaration[] = [
       required: ['liveClass'],
     },
   },
+  {
+    name: 'propose_change_file',
+    description: 'Prepare a change to a course file: name, folder, who can see it, moving it to the trash or taking it back out. Send only what changes. One call per file.',
+    parameters: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'File name or ID from search_course_files.' },
+        name: { type: 'string', description: 'New name, keeping the ending such as .pdf.' },
+        folder: { type: 'string', description: 'Name of an existing folder, or "none" for the top level.' },
+        visibleTo: { type: 'array', items: { type: 'string' }, description: '["all"], ["lecturer"], or class names.' },
+        delete: { type: 'boolean', description: 'true moves it to the trash. Only when the lecturer asks for it.' },
+        restore: { type: 'boolean', description: 'true takes it back out of the trash.' },
+      },
+      required: ['file'],
+    },
+  },
+  {
+    name: 'list_calendar',
+    description: "Read the exams of this course and the lecturer's own calendar entries.",
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'propose_change_calendar_item',
+    description: "Prepare a change to an exam of this course or one of the lecturer's own calendar entries, or deleting it. Send only what changes.",
+    parameters: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'Title or ID from list_calendar.' },
+        title: { type: 'string' },
+        date: { type: 'string', description: 'YYYY-MM-DD' },
+        startTime: { type: 'string', description: 'HH:MM, 24 hours' },
+        endTime: { type: 'string', description: 'HH:MM. Not for exams.' },
+        room: { type: 'string' },
+        notes: { type: 'string', description: 'Not for exams.' },
+        delete: { type: 'boolean', description: 'Only when the lecturer asks for it.' },
+      },
+      required: ['item'],
+    },
+  },
 ];
 
 function pickOne<T extends { id: string; title: string }>(items: T[], wanted: string): T {
@@ -99,7 +143,7 @@ const same = (a: CourseItemValue, b: CourseItemValue, field: CourseItemField) =>
   a === b || ((field === 'dueTime' || field === 'startTime') && parseTimeToMinutes(String(a)) === parseTimeToMinutes(String(b)));
 
 /** Works out the change against what is in the database now, with the same rules as the task and live class pages. */
-async function plan(courseId: string, kind: Kind, target: string, wanted: Wanted, remove: boolean): Promise<CourseItemChangePayload> {
+async function plan(lecturerId: string, courseId: string, kind: Kind, target: string, wanted: Wanted, remove: boolean): Promise<CourseItemChangePayload> {
   const changes: CourseItemChangePayload['changes'] = [];
   const add = (field: CourseItemField, before: CourseItemValue, clean: (v: unknown) => CourseItemValue) => {
     if (wanted[field] === undefined) return;
@@ -147,6 +191,64 @@ async function plan(courseId: string, kind: Kind, target: string, wanted: Wanted
     return { kind, targetId: task.id, title: task.title, className, changes, remove, answerCount: 0 };
   }
 
+  const done = (item: { id: string; title: string }) => ({
+    kind, targetId: item.id, title: item.title, className: null, changes: remove ? [] : changes, remove, answerCount: 0,
+  });
+  if (kind === 'file') {
+    const all = await filesRepo.listFilesForCourses([courseId], { includeTrashed: true });
+    const wantsTrash = wanted.inTrash === false;
+    const file = pickOne(all.filter((f) => f.id === target || Boolean(f.trashed) === wantsTrash).map((f) => ({ ...f, title: f.name })), target);
+    if (file.trashed && (remove || wanted.inTrash === undefined)) throw new Error('This file is in the trash.');
+    add('title', file.name, name);
+    add('inTrash', Boolean(file.trashed), yesNo);
+    if (wanted.folder !== undefined) {
+      const folders = await filesRepo.listFoldersForCourses([courseId]);
+      const to = wanted.folder === null ? null : folders.find((f) => f.id === wanted.folder);
+      if (to === undefined) throw new Error('This folder no longer exists.');
+      if ((to?.id ?? null) !== (file.folderId ?? null)) {
+        changes.push({
+          field: 'folder', before: file.folderId ?? null, after: to?.id ?? null,
+          beforeName: folders.find((f) => f.id === file.folderId)?.name ?? null, afterName: to?.name ?? null,
+        });
+      }
+    }
+    if (wanted.visibleTo !== undefined) {
+      const names = new Map((await courseSectionsRepo.listSectionsWithCounts(courseId)).sections.map((s) => [s.id, s.name]));
+      const before = file.visibility === 'sections' ? [...file.visibleSectionIds].sort().join(',') : file.visibility;
+      const to = String(wanted.visibleTo);
+      const label = (v: string) => (v === 'all' || v === 'lecturer_only' ? null : v.split(',').map((id) => names.get(id) ?? '?').join(', '));
+      if (to !== 'all' && to !== 'lecturer_only' && to.split(',').some((id) => !names.has(id))) throw new Error('This class is not part of the course.');
+      if (to !== before) changes.push({ field: 'visibleTo', before, after: to, beforeName: label(before), afterName: label(to) });
+    }
+    return done(file);
+  }
+  if (kind === 'exam') {
+    const exam = pickOne(await coursesRepo.listExamsForCourses([courseId]), target);
+    add('title', exam.title, name);
+    add('date', exam.date, isoDate);
+    add('startTime', exam.time, clock);
+    add('room', exam.room, (v) => text(v));
+    const valid = validateExamInput({ title: after('title', exam.title), date: after('date', exam.date), time: after('startTime', exam.time), room: after('room', exam.room) });
+    if (!remove && !valid.ok) throw new Error(valid.error);
+    return done(exam);
+  }
+  if (kind === 'event') {
+    const event = pickOne(await calendarEventsRepo.listPersonalEventsForUser(lecturerId), target);
+    add('title', event.title, name);
+    add('date', event.eventDate, isoDate);
+    if (event.allDay && (wanted.startTime !== undefined || wanted.endTime !== undefined)) throw new Error('This entry is for the whole day. Change that in the calendar first.');
+    add('startTime', event.startTime, clock);
+    add('endTime', event.endTime, clock);
+    add('room', event.location, (v) => text(v));
+    add('notes', event.notes, (v) => text(v, 2000));
+    const valid = validatePersonalEventInput({
+      ...event, title: after('title', event.title), eventDate: after('date', event.eventDate), startTime: after('startTime', event.startTime),
+      endTime: after('endTime', event.endTime), location: after('room', event.location), notes: after('notes', event.notes),
+    });
+    if (!remove && !valid.ok) throw new Error(valid.error);
+    return done(event);
+  }
+
   const live = pickOne(await liveSessionsRepo.listLiveSessionsForCourses([courseId]), target);
   const row = await liveSessionsRepo.findLiveSessionById(live.id);
   if (!row) throw new Error('This live class no longer exists.');
@@ -183,18 +285,52 @@ async function plan(courseId: string, kind: Kind, target: string, wanted: Wanted
 export async function runCourseItemTool(
   toolName: string,
   args: Args,
-  ctx: { courseId: string; propose: (proposal: Omit<LecturerActionProposal, 'id' | 'courseId'>) => string }
+  ctx: { courseId: string; lecturer: Lecturer; propose: (proposal: Omit<LecturerActionProposal, 'id' | 'courseId'>) => string }
 ): Promise<Record<string, unknown> | null> {
   if (!COURSE_ITEM_TOOLS.some((t) => t.name === toolName)) return null;
-  const kind: Kind = toolName === 'propose_change_task' ? 'task' : 'live_class';
+  const { courseId } = ctx;
+  if (toolName === 'list_calendar') {
+    const [exams, events] = await Promise.all([coursesRepo.listExamsForCourses([courseId]), calendarEventsRepo.listPersonalEventsForUser(ctx.lecturer.id)]);
+    return {
+      exams: exams.map(({ id, title, date, time, room }) => ({ id, title, date, time, room })),
+      ownEntries: events.slice(-60).map((e) => ({ id: e.id, title: e.title, date: e.eventDate, startTime: e.startTime, endTime: e.endTime, allDay: e.allDay, room: e.location })),
+    };
+  }
+  let kind: Kind = toolName === 'propose_change_task' ? 'task' : 'live_class';
+  let target = text(kind === 'task' ? args.task : args.liveClass);
   const wanted: Wanted = { ...args };
+  if (toolName === 'propose_change_file') {
+    kind = 'file';
+    target = text(args.file);
+    if (args.name !== undefined) wanted.title = args.name;
+    if (args.restore === true) wanted.inTrash = false;
+    if (args.folder !== undefined) {
+      const asked = text(args.folder).toLowerCase();
+      const folders = await filesRepo.listFoldersForCourses([courseId]);
+      wanted.folder = asked === 'none' ? null : pickOne(folders.map((f) => ({ id: f.id, title: f.name })), text(args.folder)).id;
+    }
+    if (args.visibleTo !== undefined) {
+      const asked = (Array.isArray(args.visibleTo) ? args.visibleTo : [args.visibleTo]).map((v) => text(v)).filter(Boolean);
+      if (asked.length === 0) throw new Error('Ask who should see the file.');
+      if (asked.some((v) => v.toLowerCase() === 'lecturer')) wanted.visibleTo = 'lecturer_only';
+      else {
+        const ids = await Promise.all(asked.map(async (v) => (await chooseClass(courseId, v)).sectionId));
+        wanted.visibleTo = ids.includes(null) ? 'all' : [...new Set(ids as string[])].sort().join(',');
+      }
+    }
+  } else if (toolName === 'propose_change_calendar_item') {
+    const [exams, events] = await Promise.all([coursesRepo.listExamsForCourses([courseId]), calendarEventsRepo.listPersonalEventsForUser(ctx.lecturer.id)]);
+    target = pickOne([...exams, ...events].map(({ id, title }) => ({ id, title })), text(args.item)).id;
+    kind = exams.some((e) => e.id === target) ? 'exam' : 'event';
+    if (kind === 'exam' && (args.endTime !== undefined || args.notes !== undefined)) throw new Error('An exam has no end time or notes here.');
+  }
   if (args.class !== undefined) wanted.class = (await chooseClass(ctx.courseId, args.class)).sectionId;
   const remove = args.delete === true;
-  const payload = await plan(ctx.courseId, kind, text(kind === 'task' ? args.task : args.liveClass), wanted, remove);
+  const payload = await plan(ctx.lecturer.id, courseId, kind, target, wanted, remove);
   if (!remove && payload.changes.length === 0) throw new Error('Nothing would change. Ask what should be different.');
   const proposalId = ctx.propose({
     actionType: 'change_course_item',
-    summary: `${remove ? 'Delete' : 'Change'} ${kind === 'task' ? 'task' : 'live class'} "${payload.title}"`,
+    summary: `${remove ? 'Delete' : 'Change'} ${KIND_NAME[kind]} "${payload.title}"`,
     payload,
   });
   return { status: 'proposed', proposalId, message: 'The card is shown. Nothing has changed yet.' };
@@ -202,17 +338,19 @@ export async function runCourseItemTool(
 
 export async function executeCourseItemChange(lecturer: Lecturer, courseId: string, raw: Args): Promise<ExecutedLecturerActionResult> {
   const shown = raw as unknown as CourseItemChangePayload;
-  if ((shown.kind !== 'task' && shown.kind !== 'live_class') || !shown.targetId || !Array.isArray(shown.changes)) throw new Error('Invalid change.');
+  if (!(shown.kind in KIND_NAME) || !shown.targetId || !Array.isArray(shown.changes)) throw new Error('Invalid change.');
   const remove = shown.remove === true;
   if (!remove && shown.changes.length === 0) throw new Error('Nothing to change.');
   const wanted: Wanted = Object.fromEntries(shown.changes.map((c) => [c.field, c.after]));
-  const now = await plan(courseId, shown.kind, shown.targetId, wanted, remove);
+  const now = await plan(lecturer.id, courseId, shown.kind, shown.targetId, wanted, remove);
   if (!isDeepStrictEqual(JSON.parse(JSON.stringify(now)), JSON.parse(JSON.stringify(shown)))) {
     throw new Error('Nothing was changed. Something is different since this card was made. Ask the helper again.');
   }
   const info = { courseId, actorId: lecturer.id, title: now.title };
   let undo: { id: string; expiresAt: string };
-  if (remove) {
+  if (remove && now.kind === 'file') {
+    undo = await changeCourseItem('file', now.targetId, { trashed: true, deletedAt: new Date() }, info);
+  } else if (remove) {
     undo = await deleteCourseItem(now.kind, now.targetId, info);
   } else {
     const v = Object.fromEntries(now.changes.map((c) => [c.field, c.after])) as Record<CourseItemField, any>;
@@ -228,6 +366,31 @@ export async function executeCourseItemChange(lecturer: Lecturer, courseId: stri
         ...(has('class') ? { sectionId: v.class } : {}),
       };
       undo = await changeCourseItem('task', now.targetId, patch, info);
+    } else if (now.kind === 'file') {
+      const patch: OtherPatch = {
+        ...(has('title') ? { name: v.title } : {}),
+        ...(has('folder') ? { folderId: v.folder } : {}),
+        ...(has('inTrash') ? { trashed: false, deletedAt: null } : {}),
+        ...(has('visibleTo')
+          ? v.visibleTo === 'all' || v.visibleTo === 'lecturer_only'
+            ? { visibility: v.visibleTo, visibleSectionIds: [] }
+            : { visibility: 'sections', visibleSectionIds: v.visibleTo.split(',') }
+          : {}),
+      };
+      undo = await changeCourseItem('file', now.targetId, patch, info);
+    } else if (now.kind === 'exam') {
+      const patch: OtherPatch = {
+        ...(has('title') ? { title: v.title } : {}), ...(has('date') ? { date: v.date } : {}),
+        ...(has('startTime') ? { time: v.startTime } : {}), ...(has('room') ? { room: v.room } : {}),
+      };
+      undo = await changeCourseItem('exam', now.targetId, patch, info);
+    } else if (now.kind === 'event') {
+      const patch: OtherPatch = {
+        ...(has('title') ? { title: v.title } : {}), ...(has('date') ? { eventDate: v.date } : {}),
+        ...(has('startTime') ? { startTime: v.startTime } : {}), ...(has('endTime') ? { endTime: v.endTime } : {}),
+        ...(has('room') ? { location: v.room } : {}), ...(has('notes') ? { notes: v.notes } : {}),
+      };
+      undo = await changeCourseItem('event', now.targetId, patch, info);
     } else {
       const row = (await liveSessionsRepo.findLiveSessionById(now.targetId))!;
       const date = v.date ?? row.scheduledDate;
@@ -260,7 +423,7 @@ export async function executeCourseItemChange(lecturer: Lecturer, courseId: stri
     actorName: lecturer.name,
     actorRole: 'dosen',
     courseId,
-    action: `AI Action: ${remove ? 'Deleted' : 'Changed'} ${now.kind === 'task' ? 'Task' : 'Live Class'}`,
+    action: `AI Action: ${remove ? 'Deleted' : 'Changed'} ${KIND_NAME[now.kind]}`,
     target: now.title,
     targetId: now.targetId,
     details: remove
@@ -269,6 +432,6 @@ export async function executeCourseItemChange(lecturer: Lecturer, courseId: stri
   });
   return {
     ok: true, actionType: 'change_course_item', courseId, createdId: now.targetId, title: String(wanted.title ?? now.title),
-    entityKind: now.kind === 'task' ? 'assignment' : 'live_session', undo,
+    entityKind: ({ task: 'assignment', live_class: 'live_session', file: 'file', exam: 'exam', event: 'exam' } as const)[now.kind], undo,
   };
 }

@@ -666,7 +666,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           executedResult: result,
         }));
         pushToast(
-          result.actionType === 'grading_step' || result.actionType === 'change_course_item'
+          result.actionType === 'grading_step' || result.actionType === 'change_course_item' || result.actionType === 'people_step'
             ? t('aiStudio.grading.done', { title: result.title })
             : result.entityKind === 'gradebook'
             ? t('aiStudio.scores.saved')
@@ -746,6 +746,14 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         navigate({ view: 'rps', courseId: result.courseId });
       } else if (result.entityKind === 'gradebook') {
         navigate({ view: 'course', courseId: result.courseId, tab: 'nilai' });
+      } else if (result.entityKind === 'roster') {
+        navigate({ view: 'course', courseId: result.courseId, tab: 'mahasiswa' });
+      } else if (result.entityKind === 'question') {
+        navigate({ view: 'course', courseId: result.courseId, tab: 'diskusi' });
+      } else if (result.entityKind === 'exam') {
+        navigate({ view: 'jadwal' });
+      } else if (result.entityKind === 'file') {
+        navigate({ view: 'berkas' });
       } else if (result.entityKind === 'attendance') {
         navigate({
           view: 'course',
