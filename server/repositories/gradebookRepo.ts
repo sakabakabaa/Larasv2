@@ -1258,6 +1258,18 @@ export async function rejectGradebookChangeSet(params: {
   return { ok: true, changeSet: mapChangeSetRow(updated) };
 }
 
+class LockedColumnError extends Error {
+  readonly title: string;
+  constructor(title: string) {
+    super(`Column "${title}" is locked.`);
+    this.title = title;
+  }
+}
+
+/**
+ * Puts the scores of an applied change set back as they were. A score somebody changed afterwards
+ * is newer than what this knows about, so it is left alone and reported in `skipped`.
+ */
 export async function revertGradebookChangeSet(params: {
   courseId: string;
   changeSetId: string;
@@ -1265,7 +1277,7 @@ export async function revertGradebookChangeSet(params: {
   actorName: string;
   actorRole: string;
 }): Promise<
-  | { ok: true; changeSet: GradebookChangeSet; entries: GradebookEntry[] }
+  | { ok: true; changeSet: GradebookChangeSet; entries: GradebookEntry[]; skipped: string[] }
   | { ok: false; status: number; error: string }
 > {
   const db = getDb();
@@ -1288,7 +1300,23 @@ export async function revertGradebookChangeSet(params: {
 
   const items = Array.isArray(row.items) ? (row.items as GradebookChangeSetItem[]) : [];
 
+  // Students whose score was changed again after this change set; that newer score stays.
+  const skipped: string[] = [];
   const revertedChangeSet = await db.transaction(async (tx) => {
+    const [claimed] = await tx
+      .update(gradebookChangeSets)
+      .set({ status: 'reverted', revertedAt: now, updatedAt: now })
+      .where(and(eq(gradebookChangeSets.id, row.id), eq(gradebookChangeSets.status, 'applied')))
+      .returning();
+    if (!claimed) return null;
+
+    const columnIds = Array.from(new Set(items.map((i) => i.columnId)));
+    const columns = columnIds.length
+      ? await tx.select().from(gradebookColumns).where(inArray(gradebookColumns.id, columnIds))
+      : [];
+    const locked = columns.find((c) => c.locked);
+    if (locked) throw new LockedColumnError(locked.title);
+
     for (const item of items) {
       const [existing] = await tx
         .select()
@@ -1299,7 +1327,18 @@ export async function revertGradebookChangeSet(params: {
             eq(gradebookEntries.studentId, item.studentId)
           )
         )
-        .limit(1);
+        .limit(1)
+        .for('update');
+
+      const untouched =
+        existing !== undefined &&
+        existing.status === item.after.status &&
+        (existing.score === null ? null : Number(existing.score)) === item.after.score &&
+        (item.after.note === undefined || (existing.note ?? null) === (item.after.note ?? null));
+      if (!untouched) {
+        skipped.push(item.studentName ?? item.studentId);
+        continue;
+      }
 
       if (!item.before.existed) {
         if (existing) {
@@ -1317,35 +1356,20 @@ export async function revertGradebookChangeSet(params: {
             updatedAt: now,
           })
           .where(eq(gradebookEntries.id, existing.id));
-      } else {
-        await tx.insert(gradebookEntries).values({
-          id: newGbId('gbent'),
-          courseId: params.courseId,
-          columnId: item.columnId,
-          studentId: item.studentId,
-          score: item.before.status === 'excused' ? null : item.before.score,
-          status: item.before.status,
-          note: item.before.note,
-          updatedById: params.actorId,
-          updatedByName: params.actorName,
-          createdAt: now,
-          updatedAt: now,
-        });
       }
     }
 
-    const [revertedRow] = await tx
-      .update(gradebookChangeSets)
-      .set({
-        status: 'reverted',
-        revertedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(gradebookChangeSets.id, row.id))
-      .returning();
-
-    return mapChangeSetRow(revertedRow);
+    return mapChangeSetRow(claimed);
+  }).catch((err) => {
+    if (err instanceof LockedColumnError) return err;
+    throw err;
   });
+  if (revertedChangeSet instanceof LockedColumnError) {
+    return { ok: false, status: 409, error: `Column "${revertedChangeSet.title}" is locked. Unlock it before undoing.` };
+  }
+  if (!revertedChangeSet) {
+    return { ok: false, status: 409, error: 'Only applied change sets can be reverted.' };
+  }
 
   await appendGradebookEvent({
     courseId: params.courseId,
@@ -1354,10 +1378,10 @@ export async function revertGradebookChangeSet(params: {
     actorId: params.actorId,
     actorName: params.actorName,
     actorRole: params.actorRole,
-    summary: `Reverted change set "${row.title}" (${items.length} change(s) restored).`,
-    metadata: { itemCount: items.length },
+    summary: `Reverted change set "${row.title}" (${items.length - skipped.length} change(s) restored).`,
+    metadata: { itemCount: items.length, skippedCount: skipped.length },
   });
 
   const entries = await listGradebookEntriesForCourses([params.courseId]);
-  return { ok: true, changeSet: revertedChangeSet, entries };
+  return { ok: true, changeSet: revertedChangeSet, entries, skipped: Array.from(new Set(skipped)) };
 }

@@ -26,11 +26,14 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import type { Assignment, Course, CourseFile, Lesson, LiveClassSession } from '../../types/lms';
 import type { ActiveRoute } from '../../shared/navigation';
-import type {
-  ExecutedLecturerActionResult,
-  LecturerActionPayload,
-  LecturerAssistantAttachmentInput,
-  LecturerAssistantToolAction,
+import {
+  MAX_ATTACHED_TABLE_COLUMNS,
+  MAX_ATTACHED_TABLE_ROWS,
+  type AttachedScoreTable,
+  type ExecutedLecturerActionResult,
+  type LecturerActionPayload,
+  type LecturerAssistantAttachmentInput,
+  type LecturerAssistantToolAction,
 } from '../../shared/lecturerAssistant';
 import {
   AnimatedPopover,
@@ -215,6 +218,9 @@ interface StudioChatCanvasProps {
   onOpenContextPicker: () => void;
   attachedPdf?: LecturerAssistantAttachmentInput | null;
   onAttachPdf?: (att: LecturerAssistantAttachmentInput | null) => void;
+  attachedSheets?: { tables: AttachedScoreTable[]; index: number } | null;
+  onAttachSheets?: (next: { tables: AttachedScoreTable[]; index: number } | null) => void;
+  onUndoProposal?: (turnId: string, proposalId: string, undoId: string) => void;
   onAttachmentError?: (msg: string) => void;
   ungradedCount: number;
   upcomingLiveTitle?: string | null;
@@ -278,15 +284,36 @@ const MODE_OPTIONS: Array<{
   },
 ];
 
+class TooManyRowsError extends Error {}
+
+/** Reads an Excel or CSV file in the browser. A sheet with students comes first. */
+async function readSheets(file: File): Promise<AttachedScoreTable[]> {
+  const [{ parseUploadedGradebookFile }, { detectIdentifierColumns }] = await Promise.all([
+    import('../../utils/gradebookExcelIO'),
+    import('../../shared/gradebookSpreadsheet'),
+  ]);
+  const { sheets } = await parseUploadedGradebookFile(file);
+  if (sheets.some((s) => s.rows.length > MAX_ATTACHED_TABLE_ROWS)) throw new TooManyRowsError();
+  const hasStudents = (headers: string[]) => {
+    const found = detectIdentifierColumns(headers);
+    return found.nimColIndex !== null || found.nameColIndex !== null;
+  };
+  return sheets
+    .map((s) => ({
+      fileName: sheets.length > 1 ? `${file.name} · ${s.name}` : file.name,
+      headers: s.headers.slice(0, MAX_ATTACHED_TABLE_COLUMNS),
+      rows: s.rows.map((r) => r.cells.slice(0, MAX_ATTACHED_TABLE_COLUMNS)),
+    }))
+    .sort((a, b) => Number(hasStudents(b.headers)) - Number(hasStudents(a.headers)));
+}
+
 function getLoadingCopy(
   mode: LecturerAssistantToolAction,
   isEn: boolean,
   hasAttachedPdf: boolean
 ): string {
   if (hasAttachedPdf) {
-    return isEn
-      ? 'Reading RPS PDF & mapping course outcomes, 16 weeks, and assessments…'
-      : 'Membaca PDF RPS & memetakan CPL, CPMK, minggu kuliah, dan penilaian…';
+    return isEn ? 'Reading the file…' : 'Membaca berkas…';
   }
   switch (mode) {
     case 'build_visual':
@@ -339,6 +366,9 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   onOpenContextPicker,
   attachedPdf = null,
   onAttachPdf,
+  attachedSheets = null,
+  onAttachSheets,
+  onUndoProposal,
   onAttachmentError,
   ungradedCount,
   upcomingLiveTitle,
@@ -366,16 +396,31 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
+  const hasAttachment = Boolean(attachedPdf || attachedSheets);
+
   const handleFilePicked = (file: File | null | undefined) => {
     if (!file || !onAttachPdf) return;
+    if (course && onAttachSheets && /\.(xlsx|csv)$/i.test(file.name)) {
+      void readSheets(file)
+        .then((tables) => {
+          onAttachSheets({ tables, index: 0 });
+          textareaRef.current?.focus();
+        })
+        .catch((err: unknown) => {
+          onAttachmentError?.(
+            err instanceof TooManyRowsError
+              ? t('aiStudio.attach.tooManyRows', { max: MAX_ATTACHED_TABLE_ROWS })
+              : t('aiStudio.attach.unreadable')
+          );
+        });
+      return;
+    }
     const mime =
       (file.type || '').toLowerCase() ||
       (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : '');
     if (!ALLOWED_PDF_MIMES.has(mime)) {
       onAttachmentError?.(
-        isEn
-          ? 'Please upload a PDF or image (PNG, JPG, WebP) of your RPS.'
-          : 'Unggah file PDF atau gambar (PNG, JPG, WebP) dokumen RPS.'
+        t('aiStudio.attach.wrongType')
       );
       return;
     }
@@ -683,7 +728,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!loading && (input.trim() || attachedPdf)) {
+      if (!loading && (input.trim() || hasAttachment)) {
         onSend();
       }
     }
@@ -901,6 +946,13 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                                     status={item.status}
                                     executedResult={item.executedResult}
                                     errorMessage={item.errorMessage}
+                                    undone={item.undone}
+                                    undoing={item.undoing}
+                                    onUndo={
+                                      item.executedResult?.undo && onUndoProposal
+                                        ? () => onUndoProposal(turn.id, item.proposal.id, item.executedResult!.undo!.id)
+                                        : undefined
+                                    }
                                     onConfirm={(editedPayload) =>
                                       onConfirmProposal(turn.id, item.proposal.id, editedPayload)
                                     }
@@ -1035,7 +1087,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   </span>
                   <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-surface)] shadow-xs inline-flex items-center gap-2.5 text-xs text-[var(--text-ink-3)]">
                     <ChatTypingWave open={loading} />
-                    <span>{getLoadingCopy(toolAction, isEn, Boolean(attachedPdf))}</span>
+                    <span>{getLoadingCopy(toolAction, isEn, Boolean(turns[turns.length - 1]?.attachmentName))}</span>
                   </div>
                 </div>
               )}
@@ -1185,7 +1237,11 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/pdf,image/png,image/jpeg,image/webp"
+              accept={
+                course
+                  ? 'application/pdf,image/png,image/jpeg,image/webp,.xlsx,.csv'
+                  : 'application/pdf,image/png,image/jpeg,image/webp'
+              }
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -1194,6 +1250,43 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
               }}
             />
 
+            {attachedSheets && onAttachSheets && (
+              <div className="mb-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileUp className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                  {attachedSheets.tables.length > 1 ? (
+                    <select
+                      value={attachedSheets.index}
+                      aria-label={t('aiStudio.attach.sheet')}
+                      onChange={(e) => onAttachSheets({ ...attachedSheets, index: Number(e.target.value) })}
+                      className="min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 font-semibold text-[var(--text-ink)]"
+                    >
+                      {attachedSheets.tables.map((table, i) => (
+                        <option key={table.fileName} value={i}>
+                          {table.fileName}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="font-semibold text-[var(--text-ink)] truncate">{attachedSheets.tables[0].fileName}</span>
+                  )}
+                  <span className="text-[11px] text-[var(--text-ink-3)] shrink-0">
+                    {t('aiStudio.attach.rows', { count: attachedSheets.tables[attachedSheets.index].rows.length })}
+                  </span>
+                </div>
+                {!loading && (
+                  <button
+                    type="button"
+                    onClick={() => onAttachSheets(null)}
+                    aria-label={t('aiStudio.attach.remove')}
+                    className="p-0.5 rounded-md text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-black/10"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {attachedPdf && (
               <div className="mb-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--brand-tint)]/70 border border-[var(--brand-action)]/25 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
@@ -1201,15 +1294,12 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                   <span className="font-semibold text-[var(--text-ink)] truncate">
                     {attachedPdf.fileName}
                   </span>
-                  <span className="text-[10.5px] text-[var(--text-ink-3)] shrink-0">
-                    {isEn ? 'RPS PDF ready to map' : 'PDF RPS siap dipetakan'}
-                  </span>
                 </div>
                 {onAttachPdf && !loading && (
                   <button
                     type="button"
                     onClick={() => onAttachPdf(null)}
-                    aria-label={isEn ? 'Remove attached PDF' : 'Hapus lampiran PDF'}
+                    aria-label={t('aiStudio.attach.remove')}
                     className="p-0.5 rounded-md text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-black/10"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1226,7 +1316,9 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
               onKeyDown={handleKeyDown}
               disabled={loading || (!course && !attachedPdf && !onAttachPdf)}
               placeholder={
-                attachedPdf
+                hasAttachment && course
+                  ? t('aiStudio.attach.placeholder')
+                  : attachedPdf
                   ? isEn
                     ? 'Add optional instructions or press Enter to create course & map RPS…'
                     : 'Tambah instruksi opsional atau tekan Enter untuk buat mata kuliah & petakan RPS…'
@@ -1239,10 +1331,10 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                       : isEn
                         ? isPhone
                           ? 'Ask anything, or type / for workflows…'
-                          : `Ask, drop an RPS PDF, or type / for workflows in ${course.code}…`
+                          : `Ask, drop a file, or type / for workflows in ${course.code}…`
                         : isPhone
                           ? 'Tanya apa saja, atau ketik / untuk alur cepat…'
-                          : `Tanya, seret PDF RPS, atau ketik / untuk alur cepat di ${course.code}…`
+                          : `Tanya, seret berkas, atau ketik / untuk alur cepat di ${course.code}…`
               }
               className="w-full resize-none bg-transparent text-base sm:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none py-1 max-h-40"
             />
@@ -1320,9 +1412,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     disabled={loading}
                     onClick={() => fileInputRef.current?.click()}
                     title={
-                      isEn
-                        ? 'Upload RPS PDF to create a new course & map full RPS'
-                        : 'Unggah PDF RPS untuk membuat mata kuliah baru & petakan RPS'
+                      t('aiStudio.attach.title')
                     }
                     className={`inline-flex items-center justify-center gap-1.5 h-11 min-w-11 sm:h-8 sm:min-w-0 px-2.5 rounded-xl text-xs font-medium transition-colors disabled:opacity-45 ${
                       attachedPdf
@@ -1331,7 +1421,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     }`}
                   >
                     <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">RPS PDF</span>
+                    <span className="hidden sm:inline">{t('aiStudio.attach.button')}</span>
                   </button>
                 )}
 
@@ -1384,7 +1474,7 @@ export const StudioChatCanvas: React.FC<StudioChatCanvasProps> = ({
                     type="button"
                     whileTap={reducedMotion ? undefined : { scale: 0.94 }}
                     transition={IMESSAGE_MICRO_SPRING}
-                    disabled={loading || (!input.trim() && !attachedPdf) || (!course && !attachedPdf)}
+                    disabled={loading || (!input.trim() && !hasAttachment) || (!course && !attachedPdf)}
                     onClick={() => onSend()}
                     aria-label={isEn ? 'Send message' : 'Kirim pesan'}
                     className="btn-brand w-11 h-11 sm:w-8 sm:h-8 rounded-xl inline-flex items-center justify-center shrink-0 disabled:opacity-45"

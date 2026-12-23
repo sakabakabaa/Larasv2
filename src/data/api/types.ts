@@ -108,6 +108,7 @@ import type {
   LecturerActionPayload,
   LecturerActionProposal,
   LecturerActionType,
+  AttachedScoreTable,
   LecturerActivePageContext,
   LecturerAssistantAttachmentInput,
   LecturerChatHistoryItem,
@@ -2296,7 +2297,7 @@ export interface GradebookApi {
     courseId: string,
     changeSetId: string,
     requestId?: string
-  ): Promise<Result<{ changeSet: GradebookChangeSet; entries: GradebookEntry[] }>>;
+  ): Promise<Result<{ changeSet: GradebookChangeSet; entries: GradebookEntry[]; skipped?: string[] }>>;
   listEvents(
     courseId: string,
     limit?: number
@@ -2575,6 +2576,7 @@ export interface AiApi {
       pinnedFileIds?: string[];
       pinnedRpsWeeks?: number[];
       attachment?: LecturerAssistantAttachmentInput | null;
+      attachedTable?: AttachedScoreTable | null;
     },
     requestId: string,
     signal?: AbortSignal
@@ -2586,8 +2588,11 @@ export interface AiApi {
       sources?: AISourceRef[];
       toolsUsed?: string[];
       proposedActions?: LecturerActionProposal[];
+      attachedTable?: AttachedScoreTable;
     }>
   >;
+  /** Takes back a confirmed helper action within one hour; `skipped` lists newer scores that were kept. */
+  undoLecturerAction(undoId: string, requestId: string): Promise<Result<{ ok: true; skipped: string[] }>>;
   executeLecturerAction(
     payload: {
       courseId: string;

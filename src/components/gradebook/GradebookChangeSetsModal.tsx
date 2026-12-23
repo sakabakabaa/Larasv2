@@ -107,7 +107,13 @@ export const GradebookChangeSetsModal: React.FC<GradebookChangeSetsModalProps> =
           return;
         }
         await onEntriesChanged();
-        pushToast(t('gradebook.changeSet.toastReverted'), 'info');
+        const kept = res.data.skipped ?? [];
+        pushToast(
+          kept.length > 0
+            ? `${t('gradebook.changeSet.toastReverted')} ${t('aiStudio.undo.skipped', { names: kept.join(', ') })}`
+            : t('gradebook.changeSet.toastReverted'),
+          'info'
+        );
       }
       await loadData();
     } finally {

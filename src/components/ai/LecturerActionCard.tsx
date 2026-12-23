@@ -41,6 +41,9 @@ import type {
   VisualBuilderTargetType,
 } from '../../shared/lecturerAssistant';
 import { formatElementTypeLabel } from '../../shared/aiVisualBuilder';
+import type { GradeSetupPayload } from '../../shared/gradeSetup';
+import { planScoreBatch, type ScoreBatchPayload } from '../../shared/scoreBatch';
+import { GradeSetupDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
 import { VisualBlocksPreviewStage } from './VisualBlocksPreviewStage';
 import { useI18n } from '../../i18n';
 
@@ -59,6 +62,10 @@ interface LecturerActionCardProps {
   status: ProposalUiStatus;
   executedResult?: ExecutedLecturerActionResult;
   errorMessage?: string;
+  /** Set once the saved action was taken back. */
+  undone?: { skipped: string[] };
+  undoing?: boolean;
+  onUndo?: () => void;
   onConfirm: (editedPayload: LecturerActionPayload) => Promise<void>;
   onDiscard: () => void;
   onOpenCreated?: (result: ExecutedLecturerActionResult) => void;
@@ -140,6 +147,20 @@ const ACTION_META: Record<
     confirmEn: 'Save RPS Week',
     icon: BookOpen,
   },
+  update_scores: {
+    labelId: 'Nilai',
+    labelEn: 'Scores',
+    confirmId: 'Simpan nilai',
+    confirmEn: 'Save scores',
+    icon: ClipboardCheck,
+  },
+  update_grade_setup: {
+    labelId: 'Tabel nilai',
+    labelEn: 'Grade table',
+    confirmId: 'Simpan perubahan',
+    confirmEn: 'Save changes',
+    icon: Columns2,
+  },
 };
 
 const STATUS_BADGE: Record<AttendanceStatus, { label: string; cls: string }> = {
@@ -172,6 +193,9 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
   status,
   executedResult,
   errorMessage,
+  undone,
+  undoing = false,
+  onUndo,
   onConfirm,
   onDiscard,
   onOpenCreated,
@@ -339,7 +363,31 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
     );
   };
 
+  const scoreBatch = proposal.actionType === 'update_scores' ? (draftPayload as unknown as ScoreBatchPayload) : null;
+  const gradeSetup = proposal.actionType === 'update_grade_setup' ? (draftPayload as unknown as GradeSetupPayload) : null;
+  const scoresToSave = scoreBatch ? planScoreBatch(scoreBatch).saveCount : 0;
+  const deletes = (gradeSetup?.remove.length ?? 0) > 0;
+  const confirmLabel = scoreBatch
+    ? t('aiStudio.scores.confirm', { count: scoresToSave })
+    : gradeSetup
+      ? t(deletes ? 'aiStudio.gradeTable.confirmDelete' : 'aiStudio.gradeTable.confirm')
+      : isEn
+        ? meta.confirmEn
+        : meta.confirmId;
+
   const renderDetails = () => {
+    if (scoreBatch) {
+      return (
+        <ScoreBatchDetails
+          payload={scoreBatch}
+          editing={editing}
+          readOnly={isLocked}
+          saved={status === 'executed'}
+          onChange={(next) => setDraftPayload(next as unknown as Record<string, unknown>)}
+        />
+      );
+    }
+    if (gradeSetup) return <GradeSetupDetails payload={gradeSetup} />;
     if (proposal.actionType === 'create_course_with_rps') {
       const p = draftPayload as unknown as CreateCourseWithRpsActionPayload;
       const plan = p.plan;
@@ -1212,6 +1260,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
 
   const canConfirm =
     !isLocked &&
+    (!scoreBatch || scoresToSave > 0) &&
     (proposal.actionType !== 'create_course_with_rps' ||
       (typeof (draftPayload as { code?: unknown }).code === 'string' &&
         String((draftPayload as { code?: unknown }).code).trim().length > 0 &&
@@ -1236,10 +1285,10 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--brand-text)]">
           <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{isEn ? meta.labelEn : meta.labelId}</span>
+          <span>{scoreBatch ? t('aiStudio.scores.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
         </div>
 
-        {status === 'pending' && (
+        {status === 'pending' && !gradeSetup && (
           <button
             type="button"
             onClick={() => setEditing((v) => !v)}
@@ -1255,7 +1304,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
           </button>
         )}
 
-        {status === 'executed' && (
+        {status === 'executed' && !undone && (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--semantic-success)]">
             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
             {isEn ? 'Saved' : 'Berhasil disimpan'}
@@ -1286,10 +1335,14 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
               setEditing(false);
               void onConfirm(draftPayload as unknown as LecturerActionPayload);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white disabled:opacity-50 ${
+              deletes
+                ? 'bg-[var(--semantic-danger)] hover:opacity-90'
+                : 'bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)]'
+            }`}
           >
             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-            {isEn ? meta.confirmEn : meta.confirmId}
+            {confirmLabel}
           </button>
           <button
             type="button"
@@ -1308,6 +1361,14 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
           <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
           {isEn ? 'Saving…' : 'Menyimpan…'}
         </div>
+      )}
+
+      {(scoreBatch || gradeSetup) && status === 'pending' && (
+        <p className="text-[11px] text-[var(--text-ink-3)]">{t('aiStudio.undo.hint')}</p>
+      )}
+
+      {status === 'executed' && executedResult?.undo && onUndo && (
+        <UndoAction expiresAt={executedResult.undo.expiresAt} undone={undone} busy={undoing} onUndo={onUndo} />
       )}
 
       {status === 'executed' && executedResult && (onOpenInBuilder || onOpenCreated) && (
@@ -1330,7 +1391,9 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
-                {isEn ? 'View' : 'Buka'} {executedResult.title}
+                {executedResult.entityKind === 'gradebook'
+                  ? t('aiStudio.scores.openGrades')
+                  : `${isEn ? 'View' : 'Buka'} ${executedResult.title}`}
               </span>
             </button>
           )}

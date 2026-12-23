@@ -1,6 +1,7 @@
 import type { AISourceRef } from '../../data/api';
 import type { ProposalUiStatus } from '../ai/LecturerActionCard';
 import type {
+  AttachedScoreTable,
   ExecutedLecturerActionResult,
   LecturerActionProposal,
   LecturerAssistantToolAction,
@@ -11,6 +12,8 @@ export interface ProposalTurnItem {
   status: ProposalUiStatus;
   executedResult?: ExecutedLecturerActionResult;
   errorMessage?: string;
+  undoing?: boolean;
+  undone?: { skipped: string[] };
 }
 
 export interface StudioChatTurn {
@@ -19,6 +22,8 @@ export interface StudioChatTurn {
   toolAction?: LecturerAssistantToolAction | string;
   text: string;
   attachmentName?: string;
+  /** Table from an attached file, so later messages in this chat can still use it. */
+  attachedTable?: AttachedScoreTable;
   createdAt?: string;
   modelUsed?: string;
   sources?: AISourceRef[];
@@ -59,4 +64,7 @@ export const TOOL_LABEL_MAP: Record<string, string> = {
   propose_create_attendance_session: 'Usulan sesi presensi',
   propose_update_attendance_cells: 'Usulan update presensi',
   propose_update_rps_week: 'Usulan perubahan RPS',
+  get_gradebook: 'Tabel nilai',
+  propose_scores: 'Usulan nilai',
+  propose_grade_table_changes: 'Usulan tabel nilai',
 };

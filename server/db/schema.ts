@@ -842,6 +842,31 @@ export const gradebookChangeSets = pgTable(
   ]
 );
 
+/** What an AI helper action changed, kept for one hour so the lecturer can take it back. */
+export const aiUndos = pgTable(
+  'ai_undos',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    data: jsonb('data').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('ai_undos_course_id_idx').on(table.courseId),
+    index('ai_undos_actor_id_idx').on(table.actorId),
+    index('ai_undos_expires_at_idx').on(table.expiresAt),
+  ]
+);
+
 export const gradebookEvents = pgTable(
   'gradebook_events',
   {
