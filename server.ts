@@ -21,6 +21,7 @@ import {
   validateElementAnswersPayload,
 } from './src/shared/interactiveAssignment.ts';
 import { resolveSafeInlineMimeType } from './src/shared/filePreview.ts';
+import { isAllowedAudioMimeType, normalizeAudioMimeType } from './src/shared/audioRecording.ts';
 import {
   sendAccountReactivatedEmail,
   sendCredentialChangeNoticeEmail,
@@ -6344,7 +6345,37 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
     let attachmentStoragePath: string | undefined;
     let resolvedAttachmentText = attTextCheck.value?.trim() || undefined;
     const cleanAttName = attNameCheck.value;
-    if (attB64Check.value && cleanAttName) {
+    if (cleanMode === 'audio' && attB64Check.value === undefined) {
+      return res.status(400).json({ error: 'No recording was received. Refresh the page and record again.' });
+    }
+    if (cleanMode === 'audio' && attB64Check.value !== undefined) {
+      if (!cleanAttName) {
+        return res.status(400).json({ error: 'attachmentName is required when uploading audio.' });
+      }
+      const cleanB64 = attB64Check.value.replace(/^data:[^;]+;base64,/, '').trim();
+      if (!cleanB64) {
+        return res.status(400).json({ error: 'Audio attachment is empty.' });
+      }
+      const buffer = Buffer.from(cleanB64, 'base64');
+      if (buffer.byteLength === 0) {
+        return res.status(400).json({ error: 'Audio attachment is empty.' });
+      }
+      if (buffer.byteLength > MAX_PAPER_BYTES) {
+        return res.status(400).json({ error: 'Submission attachment exceeds 10 MiB limit.' });
+      }
+      const normalizedAudioMime = normalizeAudioMimeType(attMimeCheck.value);
+      if (!isAllowedAudioMimeType(normalizedAudioMime)) {
+        return res.status(415).json({ error: 'Unsupported audio format.' });
+      }
+      const uploaded = await uploadPrivateFileObject({
+        courseId: asg.courseId,
+        fileId: `sub-${assignmentId}-${targetStudentId}-${Date.now()}`,
+        fileName: cleanAttName,
+        buffer,
+        mimeType: normalizedAudioMime,
+      });
+      attachmentStoragePath = uploaded.storagePath;
+    } else if (attB64Check.value && cleanAttName) {
       const cleanB64 = attB64Check.value.replace(/^data:[^;]+;base64,/, '').trim();
       const buffer = Buffer.from(cleanB64, 'base64');
       if (buffer.byteLength > MAX_PAPER_BYTES) {

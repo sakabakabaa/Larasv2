@@ -22,6 +22,10 @@ import { StudentResultsView } from './live/StudentResultsView';
 import { LecturerLiveMonitor } from './live/LecturerLiveMonitor';
 import { BackButton } from './ui/BackButton';
 import { createAutosaver } from '../utils/autosave';
+import {
+  flushAutosaverBeforeDispose,
+  shouldAdoptServerRevision,
+} from '../shared/liveSessionRevision';
 import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../utils/liveDraft';
 import { classifySaveError } from '../utils/saveError';
 import { liveAnswerIssue } from '../utils/answerCompleteness';
@@ -202,6 +206,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   } | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const autosaverRef = useRef<ReturnType<typeof createAutosaver> | null>(null);
+  const draftAnswersRef = useRef(draftAnswers);
+  draftAnswersRef.current = draftAnswers;
   const offlineSimRef = useRef(offlineSim);
   offlineSimRef.current = offlineSim;
   const draftCheckedKeyRef = useRef<string | null>(null);
@@ -419,7 +425,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     window.addEventListener('offline', onOffline);
     window.addEventListener('storage', onStorage);
     return () => {
-      autosaver.dispose();
+      flushAutosaverBeforeDispose(autosaver);
       autosaverRef.current = null;
       channel?.close();
       window.removeEventListener('online', onOnline);
@@ -431,10 +437,19 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   useEffect(() => {
     if (!myAttempt || myAttempt.submittedAt) return;
     const saver = autosaverRef.current;
-    if (saver && Number.isInteger(myAttempt.revision) && saver.getRevision() !== myAttempt.revision) {
+    if (!saver) return;
+    if (
+      shouldAdoptServerRevision({
+        localRevision: saver.getRevision(),
+        serverRevision: myAttempt.revision,
+        hasPendingSave: Boolean(saver.getPending()),
+        localAnswers: draftAnswersRef.current,
+        serverAnswers: myAttempt.answers ?? {},
+      })
+    ) {
       saver.setRevision(myAttempt.revision ?? 0);
     }
-  }, [myAttempt?.revision, myAttempt?.submittedAt]);
+  }, [myAttempt?.revision, myAttempt?.answers, myAttempt?.submittedAt]);
 
   // ==========================================
   // ACCESS / PRE-CLASS LOADING / ERROR / EMPTY

@@ -28,6 +28,11 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useFilePreview } from '../context/FilePreviewContext';
 import { validateUploadFileSize } from '../shared/filePreview';
+import {
+  MAX_AUDIO_RECORDING_BYTES,
+  validateAudioRecordingSubmit,
+} from '../shared/audioRecording';
+import { readBlobAsBase64, useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useI18n, type TKey } from '../i18n';
 import {
   downloadTextFile,
@@ -175,9 +180,22 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [attachmentContentBase64, setAttachmentContentBase64] = useState<string | undefined>(undefined);
   const [attachmentMimeType, setAttachmentMimeType] = useState<string | undefined>(undefined);
-  const [recording, setRecording] = useState(false);
-  const [audioSec, setAudioSec] = useState(submission?.audioDurationSec ?? 0);
-  const timerRef = useRef<number | null>(null);
+  const audioRecorder = useAudioRecorder({
+    filePrefix: 'oral_recording',
+    maxBytes: MAX_AUDIO_RECORDING_BYTES,
+  });
+  const recording = audioRecorder.recording;
+  const audioSec = audioRecorder.durationSec;
+  const capturedAudio = audioRecorder.captured;
+
+  const audioErrorText = useMemo(() => {
+    if (!audioRecorder.errorKind) return null;
+    if (audioRecorder.errorKind === 'unsupported') return t('assignmentDetail.error.micUnsupported');
+    if (audioRecorder.errorKind === 'denied') return t('assignmentDetail.error.micDenied');
+    if (audioRecorder.errorKind === 'tooLarge') return t('assignmentDetail.error.audioTooLarge');
+    if (audioRecorder.errorKind === 'empty') return t('assignmentDetail.error.audioEmpty');
+    return t('assignmentDetail.error.audioFailed');
+  }, [audioRecorder.errorKind, t]);
 
   // Interactive assignment state
   const [elementAnswers, setElementAnswers] = useState<Record<string, unknown>>({});
@@ -279,13 +297,6 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   draftKeyRef.current = draftKey;
 
   const autosaverRef = useRef<ReturnType<typeof createAutosaver> | null>(null);
-
-  // Clean up audio timer on unmount
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-    };
-  }, []);
 
   // Track if this released grade was newly unseen when the student opened the detail page,
   // and immediately mark the assignment notification seen upon opening.
@@ -558,19 +569,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
   const toggleRecording = () => {
     setSubmitError(null);
-    if (recording) {
-      setRecording(false);
-      if (timerRef.current) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      if (audioSec === 0) setAudioSec(12);
+    if (audioRecorder.recording) {
+      audioRecorder.stop();
     } else {
-      setAudioSec(0);
-      setRecording(true);
-      timerRef.current = window.setInterval(() => {
-        setAudioSec((s) => s + 1);
-      }, 1000);
+      void audioRecorder.start();
     }
   };
 
@@ -590,37 +592,86 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       setSubmitError(t('assignmentDetail.error.missingFile'));
       return;
     }
-    if (mode === 'audio' && audioSec === 0) {
-      setSubmitError(t('assignmentDetail.error.missingAudio'));
-      return;
+    if (mode === 'audio') {
+      const check = validateAudioRecordingSubmit({
+        recording: audioRecorder.recording,
+        byteLength: capturedAudio?.sizeBytes ?? 0,
+        maxBytes: MAX_AUDIO_RECORDING_BYTES,
+      });
+      if (!check.ok) {
+        setSubmitError(
+          check.reason === 'recording'
+            ? t('assignmentDetail.error.audioRecording')
+            : check.reason === 'tooLarge'
+            ? t('assignmentDetail.error.audioTooLarge')
+            : t('assignmentDetail.error.missingAudio')
+        );
+        return;
+      }
     }
 
     setSubmitting(true);
-    await submitAssignment(
+    let audioPayload: {
+      attachmentName: string;
+      attachmentContentBase64: string;
+      attachmentMimeType: string;
+      audioDurationSec: number;
+    } | null = null;
+    if (mode === 'audio' && capturedAudio) {
+      try {
+        const contentBase64 = await readBlobAsBase64(capturedAudio.blob);
+        audioPayload = {
+          attachmentName: capturedAudio.fileName,
+          attachmentContentBase64: contentBase64,
+          attachmentMimeType: capturedAudio.mimeType,
+          audioDurationSec: capturedAudio.durationSec,
+        };
+      } catch {
+        setSubmitting(false);
+        setSubmitError(t('assignmentDetail.error.audioFailed'));
+        return;
+      }
+    }
+
+    const result = await submitAssignment(
       assignment.id,
       {
         mode,
         textResponse:
           mode === 'typed'
             ? textResponse.trim()
-            : mode === 'audio'
-            ? `Audio oral response (${audioSec}s recorded)`
+            : mode === 'audio' && audioPayload
+            ? `Audio oral response (${audioPayload.audioDurationSec}s recorded)`
             : textResponse.trim() || `Uploaded file: ${attachmentName}`,
         attachmentName:
           mode === 'file'
             ? attachmentName
-            : mode === 'audio'
-            ? `oral_recording_${audioSec}s.webm`
+            : mode === 'audio' && audioPayload
+            ? audioPayload.attachmentName
             : undefined,
-        attachmentContentBase64: mode === 'file' ? attachmentContentBase64 : undefined,
-        attachmentMimeType: mode === 'file' ? attachmentMimeType : undefined,
-        audioDurationSec: mode === 'audio' ? audioSec : undefined,
+        attachmentContentBase64:
+          mode === 'file'
+            ? attachmentContentBase64
+            : mode === 'audio' && audioPayload
+            ? audioPayload.attachmentContentBase64
+            : undefined,
+        attachmentMimeType:
+          mode === 'file'
+            ? attachmentMimeType
+            : mode === 'audio' && audioPayload
+            ? audioPayload.attachmentMimeType
+            : undefined,
+        audioDurationSec:
+          mode === 'audio' && audioPayload ? audioPayload.audioDurationSec : undefined,
       },
       {
         onError: (err) => setSubmitError(err.message),
       }
     );
     setSubmitting(false);
+    if (result && mode === 'audio') {
+      audioRecorder.clear();
+    }
   };
 
   const handleInteractiveSubmit = async (e: React.FormEvent) => {
@@ -629,6 +680,11 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
     if (attemptsLeft === 0) {
       setSubmitError(t('assignmentDetail.error.maxAttempts'));
+      return;
+    }
+
+    if (audioRecorder.recording) {
+      setSubmitError(t('assignmentDetail.error.audioRecording'));
       return;
     }
 
@@ -647,13 +703,56 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       return;
     }
 
+    const hasNewFile = Boolean(attachmentFile || attachmentContentBase64);
+    const hasFile = Boolean(attachmentName.trim());
+    const hasAudio = Boolean(capturedAudio);
+    const useAudio = hasAudio && (extraTab === 'audio' || !hasNewFile);
+
+    if (useAudio && capturedAudio) {
+      const check = validateAudioRecordingSubmit({
+        recording: audioRecorder.recording,
+        byteLength: capturedAudio.sizeBytes,
+        maxBytes: MAX_AUDIO_RECORDING_BYTES,
+      });
+      if (!check.ok) {
+        setSubmitError(
+          check.reason === 'recording'
+            ? t('assignmentDetail.error.audioRecording')
+            : check.reason === 'tooLarge'
+            ? t('assignmentDetail.error.audioTooLarge')
+            : t('assignmentDetail.error.missingAudio')
+        );
+        return;
+      }
+    }
+
     setMissingElementIds({});
     setSubmitting(true);
     autosaverRef.current?.hold();
 
-    const hasFile = Boolean(attachmentName.trim());
-    const hasAudio = audioSec > 0;
-    const submitMode: 'typed' | 'file' | 'audio' = hasAudio
+    let audioPayload: {
+      attachmentName: string;
+      attachmentContentBase64: string;
+      attachmentMimeType: string;
+      audioDurationSec: number;
+    } | null = null;
+    if (useAudio && capturedAudio) {
+      try {
+        const contentBase64 = await readBlobAsBase64(capturedAudio.blob);
+        audioPayload = {
+          attachmentName: capturedAudio.fileName,
+          attachmentContentBase64: contentBase64,
+          attachmentMimeType: capturedAudio.mimeType,
+          audioDurationSec: capturedAudio.durationSec,
+        };
+      } catch {
+        setSubmitting(false);
+        setSubmitError(t('assignmentDetail.error.audioFailed'));
+        return;
+      }
+    }
+
+    const submitMode: 'typed' | 'file' | 'audio' = useAudio
       ? 'audio'
       : hasFile
       ? 'file'
@@ -664,14 +763,25 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       {
         mode: submitMode,
         elementAnswers,
-        attachmentName: hasFile
-          ? attachmentName.trim()
-          : hasAudio
-          ? `oral_recording_${audioSec}s.webm`
-          : undefined,
-        attachmentContentBase64: hasFile ? attachmentContentBase64 : undefined,
-        attachmentMimeType: hasFile ? attachmentMimeType : undefined,
-        audioDurationSec: hasAudio ? audioSec : undefined,
+        attachmentName:
+          useAudio && audioPayload
+            ? audioPayload.attachmentName
+            : hasFile
+            ? attachmentName.trim()
+            : undefined,
+        attachmentContentBase64:
+          useAudio && audioPayload
+            ? audioPayload.attachmentContentBase64
+            : hasFile
+            ? attachmentContentBase64
+            : undefined,
+        attachmentMimeType:
+          useAudio && audioPayload
+            ? audioPayload.attachmentMimeType
+            : hasFile
+            ? attachmentMimeType
+            : undefined,
+        audioDurationSec: useAudio && audioPayload ? audioPayload.audioDurationSec : undefined,
       },
       {
         onError: (err) => {
@@ -683,6 +793,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     setSubmitting(false);
 
     if (result) {
+      if (useAudio) {
+        audioRecorder.clear();
+      }
       if (draftKey) {
         clearAssignmentDraft(storageRef.current, draftKey);
       }
@@ -2245,8 +2358,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     <p className="text-xs text-[var(--text-ink-3)] truncate">
                       {attachmentName
                         ? t('assignmentDetail.interactive.attachedSummary', { name: attachmentName })
-                        : audioSec > 0
-                        ? t('assignmentDetail.interactive.recordingSummary', { seconds: audioSec })
+                        : capturedAudio
+                        ? t('assignmentDetail.interactive.recordingSummary', { seconds: capturedAudio.durationSec })
                         : t('assignmentDetail.interactive.optionalExtrasHint')}
                     </p>
                   </div>
@@ -2341,7 +2454,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   {extraTab === 'audio' && (
                     <div className="p-5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-center space-y-3">
                       <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                        00:{String(audioSec).padStart(2, '0')}
+                        {Math.floor(audioSec / 60)}:{String(audioSec % 60).padStart(2, '0')}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         <button
@@ -2360,14 +2473,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                           )}
                           {recording
                             ? t('assignmentDetail.stopRecording')
-                            : audioSec > 0
+                            : capturedAudio
                             ? t('assignmentDetail.reRecord')
                             : t('assignmentDetail.startRecording')}
                         </button>
-                        {audioSec > 0 && !recording && (
+                        {capturedAudio && !recording && (
                           <button
                             type="button"
-                            onClick={() => setAudioSec(0)}
+                            onClick={audioRecorder.clear}
                             className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                           >
                             <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2375,6 +2488,20 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                           </button>
                         )}
                       </div>
+                      {capturedAudio && !recording && capturedAudio.url && (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={capturedAudio.url}
+                          aria-label={t('assignmentDetail.audioPreviewLabel')}
+                          className="w-full max-w-md mx-auto"
+                        />
+                      )}
+                      {audioErrorText && (
+                        <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)]">
+                          {audioErrorText}
+                        </p>
+                      )}
                       <p className="text-[11px] text-[var(--text-ink-3)]">
                         {t('assignmentDetail.recordHint')}
                       </p>
@@ -2466,7 +2593,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 ) : (
                   <button
                     type="submit"
-                    disabled={attemptsLeft === 0 || submitting}
+                    disabled={attemptsLeft === 0 || submitting || recording}
                     className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 transition-colors"
                   >
                     {submitting
@@ -2643,28 +2770,54 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   {mode === 'audio' && (
                     <div className="p-5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-center space-y-3">
                       <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                        00:{String(audioSec).padStart(2, '0')}
+                        {Math.floor(audioSec / 60)}:{String(audioSec % 60).padStart(2, '0')}
                       </p>
-                      <button
-                        type="button"
-                        onClick={toggleRecording}
-                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
-                          recording
-                            ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
-                            : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
-                        }`}
-                      >
-                        {recording ? (
-                          <Square className="w-3.5 h-3.5" />
-                        ) : (
-                          <Mic className="w-3.5 h-3.5" />
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleRecording}
+                          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
+                            recording
+                              ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
+                              : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
+                          }`}
+                        >
+                          {recording ? (
+                            <Square className="w-3.5 h-3.5" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5" />
+                          )}
+                          {recording
+                            ? t('assignmentDetail.stopRecording')
+                            : capturedAudio
+                            ? t('assignmentDetail.reRecord')
+                            : t('assignmentDetail.startRecording')}
+                        </button>
+                        {capturedAudio && !recording && (
+                          <button
+                            type="button"
+                            onClick={audioRecorder.clear}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('assignmentDetail.interactive.clearRecording')}
+                          </button>
                         )}
-                        {recording
-                          ? t('assignmentDetail.stopRecording')
-                          : audioSec > 0
-                          ? t('assignmentDetail.reRecord')
-                          : t('assignmentDetail.startRecording')}
-                      </button>
+                      </div>
+                      {capturedAudio && !recording && capturedAudio.url && (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={capturedAudio.url}
+                          aria-label={t('assignmentDetail.audioPreviewLabel')}
+                          className="w-full max-w-md mx-auto"
+                        />
+                      )}
+                      {audioErrorText && (
+                        <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)]">
+                          {audioErrorText}
+                        </p>
+                      )}
                       <p className="text-[11px] text-[var(--text-ink-3)]">
                         {t('assignmentDetail.recordHint')}
                       </p>
@@ -2683,7 +2836,11 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={attemptsLeft === 0 || submitting}
+                    disabled={
+                      attemptsLeft === 0 ||
+                      submitting ||
+                      (mode === 'audio' && (recording || !capturedAudio || audioRecorder.isOverLimit))
+                    }
                     className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 transition-colors"
                   >
                     {submitting

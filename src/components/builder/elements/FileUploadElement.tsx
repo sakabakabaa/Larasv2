@@ -23,6 +23,8 @@ import {
   resolveActivityMediaUrl,
 } from '../../../shared/activityMedia';
 import { useI18n } from '../../../i18n';
+import { readBlobAsBase64, useAudioRecorder } from '../../../hooks/useAudioRecorder';
+import { MAX_AUDIO_RECORDING_BYTES } from '../../../shared/audioRecording';
 
 interface FileUploadElementProps {
   element: ActivityElement;
@@ -33,19 +35,6 @@ interface FileUploadElementProps {
 }
 
 const ALL_KINDS: ElementMediaKind[] = ['document', 'image', 'audio'];
-
-function readFileAsBase64(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const idx = result.indexOf(',');
-      resolve(idx >= 0 ? result.slice(idx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to read file.'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function parseValue(value: unknown): StudentElementMediaRef | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -88,23 +77,9 @@ export const FileUploadElement: React.FC<FileUploadElementProps> = ({
   const currentMedia = parseValue(value);
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [recordSec, setRecordSec] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const streamRef = useRef<MediaStream | null>(null);
-  const timerRef = useRef<number | null>(null);
-  const recordStartRef = useRef<number>(0);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-      streamRef.current?.getTracks().forEach((tr) => tr.stop());
-    };
-  }, []);
 
   const resolvedCourseId =
     courseId?.trim() ||
@@ -127,7 +102,7 @@ export const FileUploadElement: React.FC<FileUploadElementProps> = ({
     }
     setUploading(true);
     try {
-      const contentBase64 = await readFileAsBase64(blob);
+      const contentBase64 = await readBlobAsBase64(blob);
       const res = await getApi().builder.uploadActivityMedia(
         resolvedCourseId,
         {
@@ -171,62 +146,37 @@ export const FileUploadElement: React.FC<FileUploadElementProps> = ({
     await uploadBlob(file, file.name, inferredKind);
   };
 
+  const audioRecorder = useAudioRecorder({
+    filePrefix: 'voice-note',
+    maxBytes: Math.min(maxBytes, MAX_AUDIO_RECORDING_BYTES * 1.5),
+    onRecorded: async (audio) => {
+      await uploadBlob(audio.blob, audio.fileName, 'audio', audio.durationSec);
+    },
+  });
+  const recording = audioRecorder.recording;
+  const recordSec = audioRecorder.durationSec;
+
+  useEffect(() => {
+    if (!audioRecorder.errorKind) return;
+    if (audioRecorder.errorKind === 'unsupported') {
+      setErrorMsg(t('activity.fileUpload.micUnsupported'));
+    } else if (audioRecorder.errorKind === 'denied') {
+      setErrorMsg(t('activity.fileUpload.micDenied'));
+    } else if (audioRecorder.errorKind === 'tooLarge') {
+      setErrorMsg(t('activity.fileUpload.tooLarge', { maxMb }));
+    } else {
+      setErrorMsg(t('activity.fileUpload.uploadFailed'));
+    }
+  }, [audioRecorder.errorKind, maxMb, t]);
+
   const startRecording = async () => {
     if (readOnly || uploading) return;
     setErrorMsg(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setErrorMsg(t('activity.fileUpload.micUnsupported'));
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      chunksRef.current = [];
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : '';
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      recorderRef.current = recorder;
-      recordStartRef.current = Date.now();
-      setRecordSec(0);
-      setRecording(true);
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        if (timerRef.current) {
-          window.clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-        stream.getTracks().forEach((tr) => tr.stop());
-        streamRef.current = null;
-        setRecording(false);
-        const duration = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
-        const finalType = recorder.mimeType || 'audio/webm';
-        const blob = new Blob(chunksRef.current, { type: finalType });
-        chunksRef.current = [];
-        if (blob.size > 0) {
-          const ext = finalType.includes('ogg') ? 'ogg' : finalType.includes('mp4') ? 'm4a' : 'webm';
-          await uploadBlob(blob, `voice-note-${Date.now()}.${ext}`, 'audio', duration);
-        }
-      };
-
-      recorder.start();
-      timerRef.current = window.setInterval(() => {
-        setRecordSec(Math.floor((Date.now() - recordStartRef.current) / 1000));
-      }, 500);
-    } catch {
-      setErrorMsg(t('activity.fileUpload.micDenied'));
-    }
+    await audioRecorder.start();
   };
 
   const stopRecording = () => {
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
+    audioRecorder.stop();
   };
 
   const acceptString = [
