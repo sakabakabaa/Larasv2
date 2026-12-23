@@ -35,6 +35,11 @@ const MAX_SUBMISSION_TEXT_CHARS = 24_000;
 const syncInFlight = new Map<string, Promise<BatchAiJob | null>>();
 let pollerTimer: ReturnType<typeof setInterval> | null = null;
 
+/** Batches graded one submission at a time in this process. The name is ours, so Gemini must never be asked about it. */
+const PROVIDER_WAVE_PREFIX = 'provider-wave:';
+const activeWaves = new Map<string, AbortController>();
+let shuttingDown = false;
+
 function getGeminiBatchClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -301,6 +306,123 @@ export async function previewBatchPreGrade(params: {
   };
 }
 
+function launchProviderWave(params: {
+  batchId: string;
+  items: { id: string; submissionId: string; text: string }[];
+  submissions: Submission[];
+  assignment: Assignment;
+  actor: batchRepo.BatchActor;
+  estimate: { estimatedInputTokens: number; estimatedOutputTokens: number; estimatedCostUsd: number };
+  /** Set when resuming: drafts saved since then came from this run and are not paid for twice. */
+  resumedFrom?: Date;
+}): void {
+  const { batchId, assignment, actor, estimate } = params;
+  const controller = new AbortController();
+  activeWaves.set(batchId, controller);
+  const submissionById = new Map(params.submissions.map((s) => [s.id, s]));
+
+  void (async () => {
+    const outcomes: batchRepo.BatchItemSyncOutcome[] = [];
+    for (const item of params.items) {
+      if (controller.signal.aborted) return;
+      const submission = submissionById.get(item.submissionId);
+      if (!submission) {
+        outcomes.push({ itemId: item.id, submissionId: item.submissionId, status: 'failed', errorMessage: 'Submission no longer exists.' });
+        continue;
+      }
+      try {
+        const saved = submission.aiDraft;
+        const alreadyDone =
+          params.resumedFrom && saved?.generatedAt && Date.parse(saved.generatedAt) >= params.resumedFrom.getTime();
+        if (!alreadyDone && !item.text) throw new Error('Submission is no longer eligible for AI grading.');
+        const aiDraft = alreadyDone
+          ? saved
+          : (await gradeSubmissionWithContextMatrix({ submission, assignment, lecturer: actor, signal: controller.signal }))
+              .submission.aiDraft;
+        outcomes.push({
+          itemId: item.id,
+          submissionId: item.submissionId,
+          status: 'succeeded',
+          aiDraft,
+          confidenceScore: aiDraft?.confidenceScore ?? 0.7,
+          confidenceLevel: aiDraft?.confidenceLevel ?? 'medium',
+          flags: aiDraft?.flags ?? [],
+          inputTokens: Math.ceil(item.text.length / 4),
+          outputTokens: 320,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        outcomes.push({
+          itemId: item.id,
+          submissionId: item.submissionId,
+          status: 'failed',
+          errorMessage: err instanceof Error ? err.message : 'Provider grading error.',
+        });
+      }
+    }
+    await batchRepo.applyBatchSyncResults({
+      batchId,
+      outcomes,
+      totalInputTokens: estimate.estimatedInputTokens,
+      totalOutputTokens: estimate.estimatedOutputTokens,
+      actualCostUsd: estimate.estimatedCostUsd,
+    });
+  })()
+    .catch(async (err) => {
+      if (shuttingDown) return;
+      console.error(`[BatchPreGrade] Run ${batchId} stopped:`, err instanceof Error ? err.message : 'unknown error');
+      await batchRepo.markBatchFailed(batchId, 'This run stopped unexpectedly. Start it again to grade the rest.');
+    })
+    .catch(() => console.error(`[BatchPreGrade] Could not record that run ${batchId} stopped.`))
+    .finally(() => activeWaves.delete(batchId));
+}
+
+/** Stops in-process runs without recording an outcome, so the next start picks them up where they were. */
+export function pauseBatchPreGrading(): void {
+  shuttingDown = true;
+  for (const controller of activeWaves.values()) controller.abort();
+}
+
+/**
+ * Runs once at startup. In-process runs died with the old process, so continue them; a run that never
+ * reached its provider is failed so it stops blocking new ones. Gemini jobs carry on at Google and are polled.
+ */
+export async function recoverInterruptedBatches(): Promise<void> {
+  for (const batchId of await batchRepo.listActiveBatchIds()) {
+    if (activeWaves.has(batchId)) continue;
+    try {
+      const raw = await batchRepo.getBatchRawWithItems(batchId);
+      if (!raw) continue;
+      const { batch, items } = raw;
+      if (batch.providerBatchName && !batch.providerBatchName.startsWith(PROVIDER_WAVE_PREFIX)) continue;
+      const assignment = await assignmentsRepo.findAssignmentById(batch.assignmentId);
+      if (!batch.providerBatchName || !batch.initiatedById || !assignment) {
+        await batchRepo.markBatchFailed(batchId, 'The server restarted during this run. Start it again to grade the rest.');
+        continue;
+      }
+      const submissions = await submissionsRepo.listSubmissionsForAssignment(batch.assignmentId);
+      const submissionById = new Map(submissions.map((s) => [s.id, s]));
+      launchProviderWave({
+        batchId,
+        items: items
+          .filter((item) => item.status === 'queued' || item.status === 'running')
+          .map((item) => {
+            const sub = submissionById.get(item.submissionId);
+            const verdict = sub ? classifySubmissionEligibility(assignment, sub) : null;
+            return { id: item.id, submissionId: item.submissionId, text: verdict?.eligible ? verdict.text : '' };
+          }),
+        submissions,
+        assignment,
+        actor: { id: batch.initiatedById, name: batch.initiatedByName, role: batch.initiatorRole as batchRepo.BatchActor['role'] },
+        estimate: batch,
+        resumedFrom: batch.startedAt,
+      });
+    } catch (err) {
+      console.error(`[BatchPreGrade] Could not recover run ${batchId}:`, err instanceof Error ? err.message : 'unknown error');
+    }
+  }
+}
+
 export async function startBatchPreGrade(params: {
   courseId: string;
   assignmentId: string;
@@ -474,46 +596,15 @@ export async function startBatchPreGrade(params: {
 
   // If routed to an OpenAI-compatible provider (or non-batch provider), run clean background per-criterion grading waves
   if (useProviderFallback || !ai) {
-    await batchRepo.setBatchProviderInfo(batchId, `provider-wave:${activeProvider.providerId}:${batchId}`, 'running');
-    void (async () => {
-      const outcomes: batchRepo.BatchItemSyncOutcome[] = [];
-      for (const item of itemRecords) {
-        try {
-          const entrySub = eligibleEntries.find((e) => e.submission.id === item.submissionId)?.submission;
-          if (!entrySub) continue;
-          const graded = await gradeSubmissionWithContextMatrix({
-            submission: entrySub,
-            assignment,
-            lecturer: params.actor,
-          });
-          outcomes.push({
-            itemId: item.id,
-            submissionId: item.submissionId,
-            status: 'succeeded',
-            aiDraft: graded.submission.aiDraft,
-            confidenceScore: graded.submission.aiDraft?.confidenceScore ?? 0.7,
-            confidenceLevel: graded.submission.aiDraft?.confidenceLevel ?? 'medium',
-            flags: graded.submission.aiDraft?.flags ?? [],
-            inputTokens: Math.ceil(item.text.length / 4),
-            outputTokens: 320,
-          });
-        } catch (err) {
-          outcomes.push({
-            itemId: item.id,
-            submissionId: item.submissionId,
-            status: 'failed',
-            errorMessage: err instanceof Error ? err.message : 'Provider grading error.',
-          });
-        }
-      }
-      await batchRepo.applyBatchSyncResults({
-        batchId,
-        outcomes,
-        totalInputTokens: estimate.estimatedInputTokens,
-        totalOutputTokens: estimate.estimatedOutputTokens,
-        actualCostUsd: estimate.estimatedCostUsd,
-      });
-    })();
+    await batchRepo.setBatchProviderInfo(batchId, `${PROVIDER_WAVE_PREFIX}${activeProvider.providerId}:${batchId}`, 'running');
+    launchProviderWave({
+      batchId,
+      items: itemRecords,
+      submissions: eligibleEntries.map((e) => e.submission),
+      assignment,
+      actor: params.actor,
+      estimate,
+    });
     const loaded = await batchRepo.getBatchWithItems(batchId);
     return { batch: loaded!, deduplicated: false };
   }
@@ -672,64 +763,62 @@ async function extractBatchResponses(
   // Fallback for file-backed batch responses (JSONL file returned in dest.fileName)
   const fileName = typeof dest.fileName === 'string' ? dest.fileName.trim() : '';
   if (fileName) {
-    try {
-      const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
-      const cleanName = fileName.startsWith('files/') ? fileName : `files/${fileName}`;
-      const downloadUrl = `https://generativelanguage.googleapis.com/download/v1beta/${cleanName}:download?alt=media`;
-      const response = await fetch(downloadUrl, {
-        headers: {
-          'x-goog-api-key': apiKey,
-          'User-Agent': 'aistudio-build',
-        },
-      });
-      if (response.ok) {
-        const jsonl = await response.text();
-        const lines = jsonl
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        return lines.map((line) => {
-          try {
-            const parsed = JSON.parse(line) as Record<string, unknown>;
-            const meta =
-              parsed.metadata && typeof parsed.metadata === 'object'
-                ? (parsed.metadata as Record<string, unknown>)
-                : undefined;
-            const anonymousRef =
-              typeof meta?.anonymousRef === 'string'
-                ? meta.anonymousRef
-                : typeof parsed.key === 'string'
-                ? parsed.key
-                : undefined;
-            if (parsed.error && typeof parsed.error === 'object') {
-              const errObj = parsed.error as Record<string, unknown>;
-              return {
-                inputTokens: 0,
-                outputTokens: 0,
-                anonymousRef,
-                errorMessage:
-                  typeof errObj.message === 'string'
-                    ? errObj.message
-                    : 'Model returned an error for this submission.',
-              };
-            }
-            const extracted = extractTextFromGenerateResponse(parsed.response ?? parsed);
-            return {
-              ...extracted,
-              anonymousRef,
-              ...(extracted.text ? {} : { errorMessage: 'Empty model response.' }),
-            };
-          } catch {
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    const cleanName = fileName.startsWith('files/') ? fileName : `files/${fileName}`;
+    const downloadUrl = `https://generativelanguage.googleapis.com/download/v1beta/${cleanName}:download?alt=media`;
+    const response = await fetch(downloadUrl, {
+      headers: {
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+      },
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (response.status === 429 || response.status >= 500) throw new Error(`HTTP ${response.status}`);
+    if (response.ok) {
+      const jsonl = await response.text();
+      const lines = jsonl
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      return lines.map((line) => {
+        try {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          const meta =
+            parsed.metadata && typeof parsed.metadata === 'object'
+              ? (parsed.metadata as Record<string, unknown>)
+              : undefined;
+          const anonymousRef =
+            typeof meta?.anonymousRef === 'string'
+              ? meta.anonymousRef
+              : typeof parsed.key === 'string'
+              ? parsed.key
+              : undefined;
+          if (parsed.error && typeof parsed.error === 'object') {
+            const errObj = parsed.error as Record<string, unknown>;
             return {
               inputTokens: 0,
               outputTokens: 0,
-              errorMessage: 'Malformed JSONL line returned by Gemini Batch API.',
+              anonymousRef,
+              errorMessage:
+                typeof errObj.message === 'string'
+                  ? errObj.message
+                  : 'Model returned an error for this submission.',
             };
           }
-        });
-      }
-    } catch {
-      // Fall through to empty list handled by caller
+          const extracted = extractTextFromGenerateResponse(parsed.response ?? parsed);
+          return {
+            ...extracted,
+            anonymousRef,
+            ...(extracted.text ? {} : { errorMessage: 'Empty model response.' }),
+          };
+        } catch {
+          return {
+            inputTokens: 0,
+            outputTokens: 0,
+            errorMessage: 'Malformed JSONL line returned by Gemini Batch API.',
+          };
+        }
+      });
     }
   }
 
@@ -759,7 +848,7 @@ export async function syncBatchJob(batchId: string): Promise<BatchAiJob | null> 
       return await batchRepo.getBatchWithItems(batchId);
     }
 
-    if (!batch.providerBatchName) {
+    if (!batch.providerBatchName || batch.providerBatchName.startsWith(PROVIDER_WAVE_PREFIX)) {
       return await batchRepo.getBatchWithItems(batchId);
     }
 
@@ -772,6 +861,10 @@ export async function syncBatchJob(batchId: string): Promise<BatchAiJob | null> 
     try {
       providerJob = await ai.batches.get({ name: batch.providerBatchName });
     } catch (err) {
+      if ((err as { status?: unknown } | null)?.status === 404) {
+        await batchRepo.markBatchFailed(batchId, 'Gemini no longer has this job. Start it again to grade the rest.');
+        return await batchRepo.getBatchWithItems(batchId);
+      }
       // Transient network / slow API failure: do NOT discard the batch; keep it active so polling retries cleanly.
       const msg =
         err instanceof Error ? err.message : 'Temporary error reaching Gemini Batch API.';
@@ -817,7 +910,14 @@ export async function syncBatchJob(batchId: string): Promise<BatchAiJob | null> 
     const rubricHash = computeRubricHash(assignment.rubric ?? []);
     const courseLanguage = batch.courseLanguage === 'en' ? 'en' : 'id';
 
-    const parsedResponses = await extractBatchResponses(ai, providerJob);
+    let parsedResponses: ParsedProviderEntry[];
+    try {
+      parsedResponses = await extractBatchResponses(ai, providerJob);
+    } catch (err) {
+      // The results are still at Google, so leave the batch active and let the next poll try again.
+      console.warn(`[BatchPreGrade] Result download failed for ${batchId}: ${err instanceof Error ? err.message : 'unknown error'}`);
+      return await batchRepo.getBatchWithItems(batchId);
+    }
     const responseByRef = new Map<string, ParsedProviderEntry>();
     for (const r of parsedResponses) {
       if (r.anonymousRef) responseByRef.set(r.anonymousRef, r);
@@ -932,7 +1032,7 @@ export async function cancelBatchJob(
   }
 
   const ai = getGeminiBatchClient();
-  if (ai && raw.batch.providerBatchName) {
+  if (ai && raw.batch.providerBatchName && !raw.batch.providerBatchName.startsWith(PROVIDER_WAVE_PREFIX)) {
     try {
       await ai.batches.cancel({ name: raw.batch.providerBatchName });
     } catch (err) {
@@ -943,6 +1043,7 @@ export async function cancelBatchJob(
     }
   }
 
+  activeWaves.get(batchId)?.abort();
   await batchRepo.markBatchCancelled(batchId, actor);
   return await batchRepo.getBatchWithItems(batchId);
 }
@@ -980,12 +1081,13 @@ export async function retryFailedBatchItems(params: {
     });
   }
 
-  const [courseRow, assignment, allSubmissions, limits, usage] = await Promise.all([
+  const [courseRow, assignment, allSubmissions, limits, usage, { activeProvider }] = await Promise.all([
     coursesRepo.findCourseRowById(raw.batch.courseId),
     assignmentsRepo.findAssignmentById(raw.batch.assignmentId),
     submissionsRepo.listSubmissionsForAssignment(raw.batch.assignmentId),
     batchRepo.getEffectiveBatchLimits(raw.batch.courseId, params.actor.id),
     batchRepo.getDailyBatchUsageCounts(raw.batch.courseId, params.actor.id),
+    matrixRepo.getHydratedContextMatrix(raw.batch.courseId, raw.batch.assignmentId),
   ]);
 
   if (!courseRow || !assignment) {
@@ -1036,8 +1138,8 @@ export async function retryFailedBatchItems(params: {
     );
   }
 
-  const ai = getGeminiBatchClient();
-  if (!ai) {
+  const ai = activeProvider.supportsBatchApi ? getGeminiBatchClient() : null;
+  if (activeProvider.supportsBatchApi && !ai) {
     throw Object.assign(
       new Error('Gemini Batch API is not configured on this server (missing GEMINI_API_KEY).'),
       { status: 503 }
@@ -1101,6 +1203,20 @@ export async function retryFailedBatchItems(params: {
       retryCount: item.retryCount,
     })),
   });
+
+  if (!ai) {
+    await batchRepo.setBatchProviderInfo(newBatchId, `${PROVIDER_WAVE_PREFIX}${activeProvider.providerId}:${newBatchId}`, 'running');
+    launchProviderWave({
+      batchId: newBatchId,
+      items: itemRecords,
+      submissions: retryableEntries.map((e) => e.submission),
+      assignment,
+      actor: params.actor,
+      estimate,
+    });
+    const loaded = await batchRepo.getBatchWithItems(newBatchId);
+    return { batch: loaded!, deduplicated: false };
+  }
 
   const inlinedRequests: InlinedRequest[] = itemRecords.map((item) =>
     buildZeroPiiInlinedRequest({

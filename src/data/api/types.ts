@@ -777,6 +777,8 @@ export interface AdminAccessEntry {
 
 export interface AdminUserEmailResult {
   ok: true;
+  /** False when the change was saved but the email about it could not be sent. */
+  noticeSent?: boolean;
   user: AuthUser;
   sessionsRevoked: number;
 }
@@ -790,6 +792,8 @@ export interface AdminUserPasswordInput {
 
 export interface AdminUserPasswordResult {
   ok: true;
+  /** False when the change was saved but the email about it could not be sent. */
+  noticeSent?: boolean;
   mode: 'temporary' | 'set';
   temporaryPassword?: string;
   mustChangePassword: boolean;
@@ -799,6 +803,8 @@ export interface AdminUserPasswordResult {
 
 export interface AdminUserDeactivateResult {
   ok: true;
+  /** False when the change was saved but the email about it could not be sent. */
+  noticeSent?: boolean;
   user: AuthUser;
   sessionsRevoked: number;
   impersonationsCleared: number;
@@ -811,6 +817,8 @@ export interface AdminUserReactivateResult {
 
 export interface AdminUserRecoveryResetResult {
   ok: true;
+  /** False when the change was saved but the email about it could not be sent. */
+  noticeSent?: boolean;
   user: AuthUser;
 }
 
@@ -1343,7 +1351,7 @@ export interface AuthApi {
   submitRecoveryEmail(
     recoveryEmail: string,
     requestId: string
-  ): Promise<Result<{ user: AuthUser; message: string }>>;
+  ): Promise<Result<{ user: AuthUser; message: string; verificationSent?: boolean }>>;
   sendEmailVerification(
     purpose: 'recovery_email' | 'primary_email',
     requestId: string
@@ -1369,7 +1377,7 @@ export interface AuthApi {
       privacyNoticeVersion?: string;
     },
     requestId: string
-  ): Promise<Result<{ user: AuthUser; verificationSent?: boolean }>>;
+  ): Promise<Result<{ user: AuthUser; verificationSent?: boolean; verificationFailed?: boolean }>>;
   uploadAvatar(
     payload: { contentBase64: string; mimeType: string },
     requestId: string

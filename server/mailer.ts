@@ -27,6 +27,8 @@ class ConsoleDevMailer implements Mailer {
   }
 }
 
+const MAIL_API_TIMEOUT_MS = 20_000;
+
 class ResendApiMailer implements Mailer {
   constructor(
     private readonly apiKey: string,
@@ -37,6 +39,7 @@ class ResendApiMailer implements Mailer {
   async sendMail(message: MailMessage): Promise<void> {
     const res = await fetch(this.endpoint, {
       method: 'POST',
+      signal: AbortSignal.timeout(MAIL_API_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',
@@ -104,6 +107,7 @@ class WebhookMailer implements Mailer {
   async sendMail(message: MailMessage): Promise<void> {
     const res = await fetch(this.webhookUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(MAIL_API_TIMEOUT_MS),
       headers: {
         'Content-Type': 'application/json',
         ...(this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {}),
@@ -310,4 +314,18 @@ export async function sendAccountReactivatedEmail(params: {
     subject: 'LARAS - Akun Anda Telah Diaktifkan Kembali',
     text: lines.join('\n'),
   });
+}
+
+/**
+ * For mail sent after a change is already saved: a mail outage must not turn that success into an error.
+ * Returns whether every message was handed over, so the caller can say so.
+ */
+export async function trySendMail(sending: Promise<void>): Promise<boolean> {
+  try {
+    await sending;
+    return true;
+  } catch (err) {
+    console.error('[mailer] Message not sent.', err instanceof Error ? err.message : 'unknown error');
+    return false;
+  }
 }

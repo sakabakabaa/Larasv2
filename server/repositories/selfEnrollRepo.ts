@@ -296,6 +296,8 @@ export async function selfEnrollStudentInCourse(params: {
 
     // Check section capacity inside the transaction
     if (chosenSection && chosenSection.capacity !== null) {
+      // Lock the class first: two students taking the last seat together would otherwise both count it as free.
+      await tx.select({ id: courseSections.id }).from(courseSections).where(eq(courseSections.id, chosenSection.id)).for('update');
       const [{ count }] = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(enrollments)
@@ -334,16 +336,30 @@ export async function selfEnrollStudentInCourse(params: {
       };
     }
 
-    await tx.insert(enrollments).values({
-      id: newId('enr'),
-      courseId: course.id,
-      studentId: params.studentId,
-      status: 'active',
-      sectionId: chosenSection?.id ?? null,
-      enrolledAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
+    // A double click sends two joins at once; the second finds the row already there.
+    const [inserted] = await tx
+      .insert(enrollments)
+      .values({
+        id: newId('enr'),
+        courseId: course.id,
+        studentId: params.studentId,
+        status: 'active',
+        sectionId: chosenSection?.id ?? null,
+        enrolledAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({ id: enrollments.id });
+    if (!inserted) {
+      const [current] = await tx
+        .select({ sectionId: enrollments.sectionId })
+        .from(enrollments)
+        .where(and(eq(enrollments.courseId, course.id), eq(enrollments.studentId, params.studentId)))
+        .limit(1);
+      const sectionId = current?.sectionId ?? null;
+      return { ok: true, status: 'already_enrolled', sectionId, sectionName: cSections.find((s) => s.id === sectionId)?.name ?? null };
+    }
 
     return {
       ok: true,

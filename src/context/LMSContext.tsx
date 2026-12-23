@@ -2100,6 +2100,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       setAuthUser(data.user);
       clearRecoverySnooze(data.user.id);
+      if (data.verificationSent === false) {
+        pushToast(t('lms.toast.verificationNotSent'), 'error');
+        return;
+      }
       pushToast(
         data.message || t('lms.toast.recoveryVerificationSent'),
         'success'
@@ -2135,7 +2139,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev.map((s) => (s.id === data.user.id ? { ...s, language: patch.language! } : s))
         );
       }
-      if (data.verificationSent) {
+      if (data.verificationFailed) {
+        pushToast(t('lms.toast.verificationNotSent'), 'error');
+      } else if (data.verificationSent) {
         clearRecoverySnooze(data.user.id);
         pushToast(t('lms.toast.recoveryEmailSaved'), 'success');
       } else if (!patch.welcomeTourSeen && !patch.recoveryPromptDismissed) {

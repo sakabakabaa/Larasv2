@@ -36,7 +36,7 @@ APP_URL=https://laraslernen.com
 TRUSTED_PROXY_COUNT=1
 SEED_DB=false
 DATABASE_URL=postgres://laras_app:${LARAS_DB_PASSWORD}@db:5432/laras
-SUPABASE_URL=http://storage:5000
+SUPABASE_URL=http://gateway
 SUPABASE_SERVICE_ROLE_KEY=$(grep '^STORAGE_SERVICE_ROLE_KEY=' .env | cut -d= -f2-)
 SUPABASE_STORAGE_BUCKET=larasv2-files
 SESSION_SECRET=$(hex)

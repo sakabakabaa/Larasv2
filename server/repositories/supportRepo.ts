@@ -288,12 +288,28 @@ async function hydrateThreads(rows: (typeof chatThreads.$inferSelect)[]): Promis
 }
 
 export async function listAccessibleThreadsForUser(user: ServerUser): Promise<ChatThread[]> {
-  if (user.role === 'admin') return [];
+  if (user.role !== 'dosen' && user.role !== 'mahasiswa') return [];
   const db = getDb();
-  const rows = await db.select().from(chatThreads).orderBy(desc(chatThreads.updatedAtMs));
-  const hydrated = await hydrateThreads(rows);
-  const audiences = await Promise.all(hydrated.map((t) => resolveThreadAudience(t)));
-  return hydrated.filter((_, i) => isInThreadAudience(user, audiences[i]!));
+  // Same rule as resolveThreadAudience, applied in SQL so other people's messages are never loaded.
+  const taught = db.select({ id: courses.id }).from(courses).where(eq(courses.lecturerId, user.id));
+  const joined = db
+    .select({ id: enrollments.courseId })
+    .from(enrollments)
+    .where(and(eq(enrollments.studentId, user.id), eq(enrollments.status, 'active')));
+  const rows = await db
+    .select()
+    .from(chatThreads)
+    .where(
+      or(
+        and(eq(chatThreads.kind, 'course'), or(inArray(chatThreads.courseId, taught), inArray(chatThreads.courseId, joined))),
+        and(
+          eq(chatThreads.kind, 'dm'),
+          or(eq(chatThreads.studentId, user.id), sql`${chatThreads.participantIds} @> ${JSON.stringify([user.id])}::jsonb`)
+        )
+      )
+    )
+    .orderBy(desc(chatThreads.updatedAtMs));
+  return hydrateThreads(rows);
 }
 
 export async function findChatThreadById(threadId: string): Promise<ChatThread | null> {
