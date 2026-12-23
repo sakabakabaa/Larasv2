@@ -151,21 +151,12 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     releaseLiveSessionResults,
     navigate,
     goBack,
+    registerNavigationGuard,
     pushToast,
     workspaceLoading,
   } = useLMS();
   const { t, locale } = useI18n();
   const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
-
-  // Students can never access live grading
-  if (role === 'mahasiswa') {
-    return (
-      <ForbiddenState
-        title={t('liveGrading.forbiddenTitle')}
-        description={t('liveGrading.forbiddenDescription')}
-      />
-    );
-  }
 
   const isAdminReadOnly = role === 'admin';
   const course = getCourseById(courseId) ?? courses.find((c) => c.id === courseId);
@@ -176,6 +167,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
   const [loadingSession, setLoadingSession] = useState(false);
 
   useEffect(() => {
+    if (role === 'mahasiswa') return;
     let cancelled = false;
     setFetchedSession(null);
     if (role === 'dosen') {
@@ -637,6 +629,37 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     return scoreChanged || feedbackChanged || overridesChanged;
   }, [selectedAttempt, isLocked, scoreText, initialScoreForDirty, feedbackText, overridesDraft]);
 
+  const dirtyRef = useRef(isDirty);
+  dirtyRef.current = isDirty;
+  const leaveGuardResolverRef = useRef<((allowed: boolean) => void) | null>(null);
+
+  const resolveLeaveGuard = useCallback((allowed: boolean) => {
+    const resolver = leaveGuardResolverRef.current;
+    leaveGuardResolverRef.current = null;
+    resolver?.(allowed);
+  }, []);
+
+  useEffect(() => {
+    const unregister = registerNavigationGuard({
+      isDirty: () => dirtyRef.current,
+      confirmLeave: () =>
+        new Promise<boolean>((resolve) => {
+          if (leaveGuardResolverRef.current) {
+            leaveGuardResolverRef.current(false);
+          }
+          leaveGuardResolverRef.current = resolve;
+          setPendingNavAction(() => () => resolveLeaveGuard(true));
+        }),
+    });
+    return () => {
+      unregister();
+      if (leaveGuardResolverRef.current) {
+        leaveGuardResolverRef.current(false);
+        leaveGuardResolverRef.current = null;
+      }
+    };
+  }, [registerNavigationGuard, resolveLeaveGuard]);
+
   // Parsed 0-100 score validation
   const parsedScore = useMemo(() => {
     const trimmed = scoreText.trim();
@@ -1057,6 +1080,16 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
       }
     });
   };
+
+  // Students can never access live grading (checked after all hooks)
+  if (role === 'mahasiswa') {
+    return (
+      <ForbiddenState
+        title={t('liveGrading.forbiddenTitle')}
+        description={t('liveGrading.forbiddenDescription')}
+      />
+    );
+  }
 
   if (workspaceLoading || (loadingSession && !session)) {
     return (
@@ -2100,7 +2133,10 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
           <UnsavedChangesModal
             open={Boolean(pendingNavAction)}
             saving={saving}
-            onCancel={() => setPendingNavAction(null)}
+            onCancel={() => {
+              setPendingNavAction(null);
+              resolveLeaveGuard(false);
+            }}
             onDiscard={() => {
               const fn = pendingNavAction;
               setPendingNavAction(null);
@@ -2109,6 +2145,8 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                 setFeedbackText(selectedAttempt.feedback ?? '');
                 setOverridesDraft({ ...(selectedAttempt.answerOverrides ?? {}) });
               }
+              // The lecturer already chose; do not let the page guard ask again.
+              dirtyRef.current = false;
               fn?.();
             }}
             onSaveAndSwitch={async () => {
@@ -2116,6 +2154,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
               if (ok) {
                 const fn = pendingNavAction;
                 setPendingNavAction(null);
+                dirtyRef.current = false;
                 fn?.();
               }
             }}

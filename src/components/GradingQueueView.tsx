@@ -179,6 +179,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     sendReminder,
     remindedKeys,
     navigate,
+    registerNavigationGuard,
     pushToast,
     refreshWorkspace,
     exportGradebookCsv,
@@ -790,6 +791,36 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   );
 
   const isDirty = Boolean(selectedSub && savedSnapshot && currentSnapshot !== savedSnapshot);
+  const dirtyRef = useRef(isDirty);
+  dirtyRef.current = isDirty;
+  const leaveGuardResolverRef = useRef<((allowed: boolean) => void) | null>(null);
+
+  const resolveLeaveGuard = useCallback((allowed: boolean) => {
+    const resolver = leaveGuardResolverRef.current;
+    leaveGuardResolverRef.current = null;
+    resolver?.(allowed);
+  }, []);
+
+  useEffect(() => {
+    const unregister = registerNavigationGuard({
+      isDirty: () => dirtyRef.current,
+      confirmLeave: () =>
+        new Promise<boolean>((resolve) => {
+          if (leaveGuardResolverRef.current) {
+            leaveGuardResolverRef.current(false);
+          }
+          leaveGuardResolverRef.current = resolve;
+          setPendingNavAction(() => () => resolveLeaveGuard(true));
+        }),
+    });
+    return () => {
+      unregister();
+      if (leaveGuardResolverRef.current) {
+        leaveGuardResolverRef.current(false);
+        leaveGuardResolverRef.current = null;
+      }
+    };
+  }, [registerNavigationGuard, resolveLeaveGuard]);
 
   // Warn browser tab close when unsaved changes exist
   useEffect(() => {
@@ -2902,11 +2933,16 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           <UnsavedChangesModal
             open={Boolean(pendingNavAction)}
             saving={savingDraft}
-            onCancel={() => setPendingNavAction(null)}
+            onCancel={() => {
+              setPendingNavAction(null);
+              resolveLeaveGuard(false);
+            }}
             onDiscard={() => {
               const fn = pendingNavAction;
               setPendingNavAction(null);
               setSavedSnapshot(currentSnapshot);
+              // The lecturer already chose; do not let the page guard ask again.
+              dirtyRef.current = false;
               fn?.();
             }}
             onSaveAndSwitch={async () => {
@@ -2914,6 +2950,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               if (ok) {
                 const fn = pendingNavAction;
                 setPendingNavAction(null);
+                dirtyRef.current = false;
                 fn?.();
               }
             }}

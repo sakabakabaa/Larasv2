@@ -739,6 +739,9 @@ test('Grading hardening batch 3 (M6, M7, M8, Input validation 400s, Audit atomic
     const roundedAudioRes = await req(sessStu1.token, 'POST', '/api/assignments/ghb3-asg-a/submit', {
       mode: 'audio',
       audioDurationSec: 1.5,
+      attachmentName: 'oral.webm',
+      attachmentMimeType: 'audio/webm',
+      attachmentContentBase64: Buffer.from('audio').toString('base64'),
     });
     assert.equal(roundedAudioRes.status, 200);
     const roundedAudioBody = (await roundedAudioRes.json()) as {
@@ -810,6 +813,9 @@ test('Grading hardening batch 3 (M6, M7, M8, Input validation 400s, Audit atomic
         await req(sessStu1.token, 'POST', '/api/assignments/ghb3-asg-a/submit', {
           mode: 'audio',
           audioDurationSec: 42,
+          attachmentName: 'oral.webm',
+          attachmentMimeType: 'audio/webm',
+          attachmentContentBase64: Buffer.from('audio').toString('base64'),
         })
       ).status,
       200
