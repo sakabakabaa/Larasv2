@@ -6,6 +6,8 @@ import type {
   LessonType,
   RpsPlan,
 } from '../types/lms';
+import type { GradeSetupPayload } from './gradeSetup';
+import type { ScoreBatchPayload } from './scoreBatch';
 
 export type LecturerAssistantToolAction =
   | 'chat'
@@ -19,6 +21,16 @@ export interface LecturerAssistantAttachmentInput {
   mimeType: string;
   contentBase64: string;
 }
+
+/** A table read from an attached Excel, CSV, PDF or photo. */
+export interface AttachedScoreTable {
+  fileName: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export const MAX_ATTACHED_TABLE_ROWS = 300;
+export const MAX_ATTACHED_TABLE_COLUMNS = 30;
 
 export interface LecturerChatHistoryItem {
   role: 'user' | 'assistant';
@@ -47,7 +59,9 @@ export type LecturerActionType =
   | 'create_exam'
   | 'create_attendance_session'
   | 'update_attendance_cells'
-  | 'update_rps_week';
+  | 'update_rps_week'
+  | 'update_scores'
+  | 'update_grade_setup';
 
 export interface CreateCourseWithRpsActionPayload {
   code: string;
@@ -190,7 +204,9 @@ export type LecturerActionPayload =
   | CreateExamActionPayload
   | CreateAttendanceSessionActionPayload
   | UpdateAttendanceCellsActionPayload
-  | UpdateRpsWeekActionPayload;
+  | UpdateRpsWeekActionPayload
+  | ScoreBatchPayload
+  | GradeSetupPayload;
 
 export interface LecturerActionProposal {
   id: string;
@@ -214,8 +230,13 @@ export interface ExecutedLecturerActionResult {
     | 'announcement'
     | 'exam'
     | 'attendance'
-    | 'rps';
+    | 'rps'
+    | 'gradebook';
   draft?: boolean;
+  /** Number of scores saved. */
+  count?: number;
+  /** Set when the action can be taken back, until this moment. */
+  undo?: { id: string; expiresAt: string };
   elementCount?: number;
   builderTarget?: {
     targetType: VisualBuilderTargetType;

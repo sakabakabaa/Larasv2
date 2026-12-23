@@ -121,6 +121,16 @@ export function createRealAiApi(): AiApi {
         return res;
       });
     },
+    undoLecturerAction(undoId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ ok: true; skipped: string[] }>(
+          `/api/ai/lecturer-assistant/undo/${encodeURIComponent(undoId)}`,
+          { method: 'POST', body: {}, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     draftEvaluation(payload, requestId, signal) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>('/api/ai/draft-evaluation', {

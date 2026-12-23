@@ -24,6 +24,7 @@ import type {
   ExecutedLecturerActionResult,
   LecturerActionPayload,
   LecturerActivePageContext,
+  AttachedScoreTable,
   LecturerAssistantAttachmentInput,
   LecturerAssistantToolAction,
   LecturerChatHistoryItem,
@@ -82,6 +83,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
   const [toolAction, setToolAction] = useState<LecturerAssistantToolAction>('chat');
   const [input, setInput] = useState('');
   const [attachedPdf, setAttachedPdf] = useState<LecturerAssistantAttachmentInput | null>(null);
+  /** Sheets of an attached Excel or CSV file; the first one is used unless another is chosen. */
+  const [attachedSheets, setAttachedSheets] = useState<{ tables: AttachedScoreTable[]; index: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<RedactedAiStatus | null>(null);
   const [monthlyUsage, setMonthlyUsage] = useState<LecturerMonthlyUsageSummary | null>(null);
@@ -388,14 +391,18 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       baseTurnsOverride?: StudioChatTurn[]
     ) => {
       const currentAttachment = overrideText ? null : attachedPdf;
+      const currentTable = overrideText ? null : attachedSheets?.tables[attachedSheets.index] ?? null;
+      const attachmentName = currentAttachment?.fileName ?? currentTable?.fileName;
       const rawPrompt = (overrideText ?? input).trim();
       const prompt =
         rawPrompt ||
-        (currentAttachment
-          ? isEn
-            ? 'Create a new course and map the full RPS from this PDF.'
-            : 'Buat mata kuliah baru dan petakan seluruh RPS dari dokumen PDF ini.'
-          : '');
+        (!attachmentName
+          ? ''
+          : selectedCourseId
+            ? t('aiStudio.attach.defaultPrompt')
+            : isEn
+              ? 'Create a new course and map the full RPS from this PDF.'
+              : 'Buat mata kuliah baru dan petakan seluruh RPS dari dokumen PDF ini.');
       const mode = overrideMode ?? toolAction;
       if (!prompt || loading || (!selectedCourseId && !currentAttachment) || !activeThread) return;
 
@@ -406,7 +413,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         role: 'dosen',
         toolAction: mode,
         text: prompt,
-        ...(currentAttachment ? { attachmentName: currentAttachment.fileName } : {}),
+        ...(attachmentName ? { attachmentName } : {}),
+        ...(currentTable ? { attachedTable: currentTable } : {}),
         createdAt: now,
       };
 
@@ -422,7 +430,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
       const shouldAutoTitle = baseTurns.length === 0;
       const nextTitle = shouldAutoTitle
         ? deriveThreadTitleFromPrompt(
-            currentAttachment ? `RPS PDF: ${currentAttachment.fileName}` : prompt
+            attachmentName ?? prompt
           )
         : activeThread.title;
 
@@ -443,6 +451,10 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
 
       if (!overrideText) setInput('');
       if (currentAttachment) setAttachedPdf(null);
+      if (currentTable) setAttachedSheets(null);
+      // A new file replaces the earlier one; otherwise the last table in this chat still counts.
+      const tableForRequest =
+        currentTable ?? (currentAttachment ? null : [...baseTurns].reverse().find((turn) => turn.attachedTable)?.attachedTable ?? null);
       if (overrideMode) setToolAction(overrideMode);
       setLoading(true);
       setMobileLeftOpen(false);
@@ -461,6 +473,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
               agentMode: true,
               activeContext: activePageContext,
               ...(currentAttachment ? { attachment: currentAttachment } : {}),
+              ...(tableForRequest ? { attachedTable: tableForRequest } : {}),
               ...(activeThread.pinnedFileIds.length > 0
                 ? { pinnedFileIds: activeThread.pinnedFileIds }
                 : {}),
@@ -491,6 +504,7 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           sources: data.sources,
           toolsUsed: data.toolsUsed,
           proposals,
+          ...(data.attachedTable ? { attachedTable: data.attachedTable } : {}),
         };
 
         setThreads((prev) =>
@@ -551,6 +565,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
     [
       input,
       attachedPdf,
+      attachedSheets,
+      t,
       toolAction,
       loading,
       selectedCourseId,
@@ -649,7 +665,12 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           status: 'executed',
           executedResult: result,
         }));
-        pushToast(`${isEn ? 'Created' : 'Berhasil'}: ${result.title}`, 'success');
+        pushToast(
+          result.entityKind === 'gradebook'
+            ? t('aiStudio.scores.saved')
+            : `${isEn ? 'Created' : 'Berhasil'}: ${result.title}`,
+          'success'
+        );
         await refreshWorkspace();
         if (result.actionType === 'create_course_with_rps' && result.courseId) {
           setSelectedCourseId(result.courseId);
@@ -670,7 +691,21 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         pushToast(msg, 'error');
       }
     },
-    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace, refreshLecturerUsage, isEn]
+    [activeThread, updateProposalInTurn, pushToast, refreshWorkspace, refreshLecturerUsage, isEn, t]
+  );
+
+  const handleUndoProposal = useCallback(
+    async (turnId: string, proposalId: string, undoId: string) => {
+      updateProposalInTurn(turnId, proposalId, (prev) => ({ ...prev, undoing: true, errorMessage: undefined }));
+      const res = await api.ai.undoLecturerAction(undoId, generateRequestId());
+      updateProposalInTurn(turnId, proposalId, (prev) => ({
+        ...prev,
+        undoing: false,
+        ...(res.ok ? { undone: { skipped: res.data.skipped } } : { errorMessage: res.error.message }),
+      }));
+      if (res.ok) await refreshWorkspace();
+    },
+    [updateProposalInTurn, refreshWorkspace]
   );
 
   const handleCancelProposal = useCallback(
@@ -707,6 +742,8 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
         });
       } else if (result.entityKind === 'rps') {
         navigate({ view: 'rps', courseId: result.courseId });
+      } else if (result.entityKind === 'gradebook') {
+        navigate({ view: 'course', courseId: result.courseId, tab: 'nilai' });
       } else if (result.entityKind === 'attendance') {
         navigate({
           view: 'course',
@@ -1044,7 +1081,16 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
             }
           }}
           attachedPdf={attachedPdf}
-          onAttachPdf={setAttachedPdf}
+          onAttachPdf={(att) => {
+            setAttachedPdf(att);
+            if (att) setAttachedSheets(null);
+          }}
+          attachedSheets={attachedSheets}
+          onAttachSheets={(next) => {
+            setAttachedSheets(next);
+            if (next) setAttachedPdf(null);
+          }}
+          onUndoProposal={handleUndoProposal}
           onAttachmentError={(msg) => pushToast(msg, 'error')}
           ungradedCount={ungradedCount}
           upcomingLiveTitle={upcomingLiveTitle}

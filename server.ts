@@ -104,6 +104,10 @@ import * as enrollmentsRepo from './server/repositories/enrollmentsRepo.ts';
 import * as courseSectionsRepo from './server/repositories/courseSectionsRepo.ts';
 import { NIM_REGEX } from './server/rosterLogic.ts';
 import { normalizeSectionName, SECTION_NAME_MAX, SECTIONS_PER_COURSE_MAX } from './src/shared/courseSections.ts';
+import * as aiUndoRepo from './server/repositories/aiUndoRepo.ts';
+import { undoLecturerAction } from './server/ai/undoAction.ts';
+import { cleanAttachedTable, readAttachment } from './server/ai/readAttachment.ts';
+import { buildAuthoritativeCourseGradebook, resolveGradebookClass } from './server/courseGradebook.ts';
 import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
@@ -139,8 +143,6 @@ import {
 } from './src/shared/aiUsageQuotas.ts';
 import {
   ATTENDANCE_SOURCE_ID,
-  buildCourseGradebook,
-  courseForClass,
   formatGradebookCsv,
   inferRpsComponentCode,
 } from './src/shared/gradebook.ts';
@@ -7355,125 +7357,6 @@ const VALID_GB_BULK_ACTIONS: GradebookBulkAction[] = [
   'excuse_missing',
 ];
 
-/**
- * Reads which class's grade book a request is about. null = students without a class. A course
- * whose classes have their own books must always say which one, so nothing lands in the wrong class.
- */
-async function resolveGradebookClass(
-  courseId: string,
-  raw: unknown
-): Promise<{ ok: true; sectionId: string | null } | { ok: false; status: number; error: string }> {
-  if (raw === undefined || raw === '') {
-    await classGradebooksRepo.openClassGradebooks(courseId, null);
-    const books = await classGradebooksRepo.listClassGradebooks([courseId]);
-    return books.length > 0
-      ? { ok: false, status: 400, error: 'Choose a class: each class has its own grade book.' }
-      : { ok: true, sectionId: null };
-  }
-  if (raw === null || raw === 'unassigned') return { ok: true, sectionId: null };
-  const section =
-    typeof raw === 'string' && raw.length <= 128 ? await courseSectionsRepo.findSectionById(raw.trim()) : null;
-  if (!section || section.courseId !== courseId) {
-    return { ok: false, status: 400, error: 'Class not found in this course.' };
-  }
-  await classGradebooksRepo.openClassGradebooks(courseId, section.id);
-  return { ok: true, sectionId: section.id };
-}
-
-/** One class's grade book, calculated from the database. */
-async function buildAuthoritativeCourseGradebook(
-  courseId: string,
-  viewer: NonNullable<AuthedRequest['authUser']>,
-  bookSectionId: string | null
-) {
-  const coursesList = await coursesRepo.listCoursesByIds([courseId]);
-  if (!coursesList[0]) return null;
-  const classGradebooks = await classGradebooksRepo.listClassGradebooks([courseId]);
-
-  const isStudent = viewer.role === 'mahasiswa';
-  const [
-    assignments,
-    submissions,
-    liveSessions,
-    attendance,
-    persistedColumns,
-    enrolledUsers,
-  ] = await Promise.all([
-    assignmentsRepo.listAssignmentsForCourses([courseId], {
-      includeLecturerInsights: !isStudent,
-      publishedOnly: isStudent,
-    }),
-    submissionsRepo.listSubmissionsForCourses(
-      [courseId],
-      isStudent ? { studentId: viewer.id } : undefined
-    ),
-    liveSessionsRepo.listLiveSessionsForCourses(
-      [courseId],
-      isStudent ? { studentId: viewer.id } : undefined
-    ),
-    enrollmentsRepo.listAttendanceForCourses(
-      [courseId],
-      isStudent ? { forStudentId: viewer.id } : undefined
-    ),
-    gradebookRepo.listGradebookColumnsForCourses([courseId]),
-    isStudent
-      ? Promise.resolve([viewer])
-      : enrollmentsRepo.listStudentsForCourses([courseId]),
-  ]);
-  const gradebookSections = isStudent
-    ? null
-    : await courseSectionsRepo.listSectionAssignmentsForCourse(courseId);
-
-  const persistedEntries = await gradebookRepo.listGradebookEntriesForCourses(
-    [courseId],
-    isStudent ? { studentId: viewer.id } : undefined
-  );
-
-  const students = enrolledUsers
-    .filter((u) => u.role === 'mahasiswa')
-    .map((u) => ({
-      id: u.id,
-      name: u.name,
-      nim: u.nim ?? '',
-      email: u.email,
-      major: u.major ?? 'General Studies',
-      year: u.year ?? 'Semester 1',
-      initials: u.initials,
-      avatarUrl: u.avatarUrl ?? null,
-      language: u.language,
-      mustChangePassword: u.mustChangePassword,
-      activatedBy: u.activatedBy,
-      activatedAt: u.activatedAt,
-      practiceSessionsCount: u.practiceSessionsCount,
-      feedbackUptakeRate: u.feedbackUptakeRate,
-      // Class is lecturer/admin data: never present in the student's own ledger.
-      ...(gradebookSections
-        ? {
-            sectionId: gradebookSections.get(u.id)?.sectionId ?? null,
-            sectionName: gradebookSections.get(u.id)?.sectionName ?? null,
-          }
-        : {}),
-    }));
-
-  const course = courseForClass(coursesList[0], classGradebooks, bookSectionId);
-  const ledger = buildCourseGradebook({
-    course,
-    classGradebooks,
-    bookSectionId,
-    students,
-    assignments,
-    submissions,
-    liveSessions,
-    attendance,
-    persistedColumns,
-    persistedEntries,
-    viewerRole: isStudent ? 'mahasiswa' : 'dosen',
-    viewerStudentId: isStudent ? viewer.id : undefined,
-  });
-
-  return { course, ledger, persistedColumns, persistedEntries, students, assignments, submissions, liveSessions, attendance };
-}
-
 app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const lecturer = req.authUser!;
@@ -8003,7 +7886,7 @@ app.post('/api/courses/:courseId/gradebook/columns/:columnId/bulk', requireAuth,
       return res.status(400).json({ error: 'Invalid bulk action.' });
     }
 
-    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer, column.sectionId ?? null);
+    const built = await buildAuthoritativeCourseGradebook(courseId, column.sectionId ?? null);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
     const studentIds = built.ledger.rows.map((r) => r.student.id);
@@ -8066,7 +7949,7 @@ app.post('/api/courses/:courseId/gradebook/sync-rps', requireAuth, requireDosen,
     // Following the RPS again means dropping the class's own weights.
     if (book.sectionId) await classGradebooksRepo.clearClassWeights(courseId, book.sectionId);
 
-    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer, book.sectionId);
+    const built = await buildAuthoritativeCourseGradebook(courseId, book.sectionId);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
     const weightedComponents = (built.course.assessmentComponents ?? []).filter(
@@ -8358,7 +8241,7 @@ app.get('/api/courses/:courseId/gradebook/export', requireAuth, requireDosen, as
     const book = await resolveGradebookClass(courseId, req.query.section);
     if (!book.ok) return res.status(book.status).json({ error: book.error });
 
-    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer, book.sectionId);
+    const built = await buildAuthoritativeCourseGradebook(courseId, book.sectionId);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
     const csv = formatGradebookCsv(built.ledger, {
@@ -8679,10 +8562,10 @@ app.post(
         action: 'Reverted Gradebook Change Set',
         target: result.changeSet.title,
         targetId: result.changeSet.id,
-        details: `Reverted ${result.changeSet.items.length} grade change(s) to prior values.`,
+        details: `Reverted ${result.changeSet.items.length - result.skipped.length} grade change(s) to prior values.`,
       });
 
-      return res.json({ changeSet: result.changeSet, entries: result.entries });
+      return res.json({ changeSet: result.changeSet, entries: result.entries, skipped: result.skipped });
     } catch (err) {
       next(err);
     }
@@ -11606,6 +11489,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, asyncRoute<Aut
     pinnedFileIds,
     pinnedRpsWeeks,
     attachment,
+    attachedTable: rawTable,
   } = req.body as {
     message?: string;
     toolAction?: 'chat' | 'build_visual' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
@@ -11616,6 +11500,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, asyncRoute<Aut
     pinnedFileIds?: string[];
     pinnedRpsWeeks?: number[];
     attachment?: LecturerAssistantAttachmentInput | null;
+    attachedTable?: unknown;
   };
 
   const hasAttachment = Boolean(attachment && typeof attachment.contentBase64 === 'string' && attachment.contentBase64.trim());
@@ -11631,8 +11516,19 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, asyncRoute<Aut
       if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
     }
 
+    let attachedTable = cleanAttachedTable(rawTable);
+    let attachedText: { fileName: string; text: string } | null = null;
+    // Without a course, or when the message says so, a file can only be the RPS of a new course.
+    let isRps = !courseId || !agentMode || /mata kuliah baru|new course|neuen? kurs/i.test(trimmedMessage);
+    if (hasAttachment && attachment && !isRps) {
+      const reading = await readAttachment({ attachment, lecturerId: lecturer.id, signal: disconnectSignal(res) });
+      if (reading.kind === 'rps') isRps = true;
+      else if (reading.kind === 'table') attachedTable = reading.table;
+      else attachedText = reading.document;
+    }
+
     // Multimodal RPS PDF/image upload -> extract full course + RPS plan and propose create_course_with_rps
-    if (hasAttachment && attachment) {
+    if (hasAttachment && attachment && isRps) {
       const extracted = await extractCourseAndRpsFromPdf({
         fileName: (attachment.fileName || 'RPS.pdf').trim().slice(0, 200),
         mimeType: (attachment.mimeType || 'application/pdf').trim(),
@@ -11694,9 +11590,11 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, asyncRoute<Aut
       const agentResult = await runLecturerAssistantAgent({
         lecturer: { id: lecturer.id, name: lecturer.name },
         courseId,
-        message: trimmedMessage,
+        message: trimmedMessage || 'Look at the attached file.',
         toolAction: actionType,
         history,
+        attachedTable,
+        attachedText,
         activeContext,
         pinnedFileIds,
         pinnedRpsWeeks,
@@ -11724,6 +11622,8 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, asyncRoute<Aut
         sources: agentResult.sources,
         toolsUsed: agentResult.toolsUsed,
         proposedActions: agentResult.proposedActions,
+        // Kept with the chat, so "class B" as a follow-up still knows the file.
+        ...(attachedTable && hasAttachment ? { attachedTable } : {}),
       });
     }
 
@@ -11817,6 +11717,19 @@ app.post('/api/ai/lecturer-assistant/execute-action', requireAuth, requireDosen,
     return res.status(201).json(result);
   } catch (err) {
     return res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to execute action.' });
+  }
+}));
+
+app.post('/api/ai/lecturer-assistant/undo/:undoId', requireAuth, requireDosen, asyncRoute<AuthedRequest>(async (req, res) => {
+  const lecturer = req.authUser!;
+  const undo = await aiUndoRepo.findUndo(String(req.params.undoId));
+  if (!undo || undo.actorId !== lecturer.id) return res.status(404).json({ error: 'This can no longer be undone.' });
+  const ownership = await assertLecturerOwnsCourse(lecturer, undo.courseId);
+  if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+  try {
+    return res.json(await undoLecturerAction({ id: lecturer.id, name: lecturer.name }, undo));
+  } catch (err) {
+    return res.status(409).json({ error: err instanceof Error ? err.message : 'Could not undo.' });
   }
 }));
 
@@ -16009,6 +15922,8 @@ async function startServer() {
     void sessionsRepo.purgeExpiredAuthRows().catch(() => console.error('Expired session cleanup failed.'));
   purgeExpiredRows();
   setInterval(purgeExpiredRows, 24 * 60 * 60 * 1000).unref();
+  // An AI helper deletion can be undone for one hour; after that its copy is removed.
+  setInterval(() => void aiUndoRepo.purgeExpiredUndos().catch(() => console.error('Undo cleanup failed.')), 10 * 60 * 1000).unref();
 
   // Opportunistic 30-day retention cleanup for error_events
   errorEventsRepo.runOpportunisticErrorRetention();

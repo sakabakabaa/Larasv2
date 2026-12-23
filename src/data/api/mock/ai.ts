@@ -468,6 +468,9 @@ export function createMockAiApi(store: MockStore): AiApi {
         };
       });
     },
+    undoLecturerAction(_undoId, requestId) {
+      return store.runMutation('ai.undoLecturerAction', requestId, () => ({ ok: true as const, skipped: [] }));
+    },
     executeLecturerAction(payload, requestId) {
       return store.runMutation('ai.executeLecturerAction', requestId, () => {
         store.assertDosen();

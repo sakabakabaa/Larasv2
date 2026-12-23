@@ -293,6 +293,8 @@ export function extractThreadArtifacts(turns: StudioChatTurn[]): StudioArtifact[
     // 2. Structured lecturer action proposals (visual activities & course drafts)
     for (const item of turn.proposals ?? []) {
       const { title, subtitle } = extractProposalTitle(item);
+      // Grade cards are complete in the chat itself; a second copy beside it would only be out of step.
+      if (item.proposal.actionType === 'update_scores' || item.proposal.actionType === 'update_grade_setup') continue;
       const payload = item.proposal.payload as unknown as
         | CreateLessonActionPayload
         | CreateAssignmentActionPayload
