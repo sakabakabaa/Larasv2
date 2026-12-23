@@ -38,6 +38,7 @@ export function createMockNotificationsApi(store: MockStore): NotificationsApi {
         liveSessions: store.workspace.liveSessions,
         gradebookColumns: store.workspace.gradebookColumns ?? [],
         releaseHistory: store.workspace.releaseHistory ?? [],
+        taskReminders: store.workspace.taskReminders ?? [],
       },
       seenMap
     );

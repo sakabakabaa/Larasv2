@@ -78,6 +78,8 @@ export interface MobileHomeStudentProps {
   greeting: string;
   clockText: string;
   dateText: string;
+  /** Shown right under the greeting. */
+  notice?: React.ReactNode;
   nextAction: StudentActionKind;
   onNextAction: () => void;
   classCard: MobileHomeClassCard | null;
@@ -118,6 +120,7 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
   greeting,
   clockText,
   dateText,
+  notice,
   nextAction,
   onNextAction,
   classCard,
@@ -295,6 +298,8 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
           />
         )}
       </div>
+
+      {notice}
 
       {/* 1. Next-action hero card */}
       <div className="px-4">

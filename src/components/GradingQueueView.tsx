@@ -2204,20 +2204,22 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                           </p>
                         </div>
                         <div className="flex flex-wrap justify-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            disabled={Boolean(
-                              remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
-                            )}
-                            onClick={() =>
-                              void sendReminder(activeAssignment.id, selectedStudent.id)
-                            }
-                            className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45"
-                          >
-                            {remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
-                              ? t('gradingQueue.reminderSent')
-                              : t('gradingQueue.remind')}
-                          </button>
+                          {activeAssignment.published && (
+                            <button
+                              type="button"
+                              disabled={Boolean(
+                                remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
+                              )}
+                              onClick={() =>
+                                void sendReminder(activeAssignment.id, selectedStudent.id)
+                              }
+                              className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45"
+                            >
+                              {remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
+                                ? t('gradingQueue.reminderSent')
+                                : t('gradingQueue.remind')}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setPaperModalOpen(true)}

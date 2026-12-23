@@ -102,6 +102,7 @@ import type {
   TicketPriority,
   TicketSource,
 } from '../../shared/adminCrm';
+import type { TaskReminder } from '../../shared/notifications';
 import type { V1CalendarJsonPayload } from '../../shared/academicSchedule';
 import type {
   ExecutedLecturerActionResult,
@@ -351,6 +352,8 @@ export interface WorkspacePayload {
   classGradebooks?: ClassGradebook[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
+  /** Students only: tasks their lecturer reminded them about. */
+  taskReminders?: TaskReminder[];
   courseSections?: Record<string, WorkspaceCourseSection[]>;
   studentSections?: Record<string, Record<string, StudentSectionAssignment>>;
 }

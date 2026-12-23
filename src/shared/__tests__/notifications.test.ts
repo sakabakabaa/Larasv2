@@ -386,3 +386,38 @@ test('email templates render score-free HTML + plain text, escape HTML, enforce 
   assert.equal(batchEn.text.includes('and 2 more'), true);
   assert.equal(batchEn.html.includes('—'), false);
 });
+
+test('a task reminder shows until the student hands in, and counts as new until it is opened', () => {
+  const base: NotificationWorkspaceSnapshot = {
+    studentId: 'stu-1',
+    courses: [makeCourse('crs-1', 'IF-301', 'Analisis Data')],
+    assignments: [makeAssignment('asg-1', 'crs-1', 'TP6')],
+    submissions: [],
+    liveSessions: [],
+    gradebookColumns: [],
+    releaseHistory: [],
+    taskReminders: [
+      { assignmentId: 'asg-1', remindedAt: '2026-11-29T09:00:00.000Z' },
+      { assignmentId: 'asg-gone', remindedAt: '2026-11-29T09:00:00.000Z' },
+    ],
+  };
+  const [item, ...rest] = deriveStudentNotificationsFromWorkspace(base);
+  assert.equal(rest.length, 0);
+  assert.equal(item.kind, 'task_reminder');
+  assert.equal(item.title, 'TP6');
+  assert.equal(item.seenAt, null);
+  assert.deepEqual(item.route, { view: 'assignment', courseId: 'crs-1', assignmentId: 'asg-1' });
+
+  const seenAt = '2026-11-29T10:00:00.000Z';
+  assert.equal(deriveStudentNotificationsFromWorkspace(base, { [item.id]: seenAt })[0].seenAt, seenAt);
+
+  const withStatus = (status: Submission['status']) =>
+    deriveStudentNotificationsFromWorkspace({
+      ...base,
+      submissions: [makeSubmission({ status, released: false })],
+    }).length;
+  assert.equal(withStatus('not_started'), 1);
+  assert.equal(withStatus('missing'), 1);
+  assert.equal(withStatus('submitted'), 0);
+  assert.equal(withStatus('graded'), 0);
+});
