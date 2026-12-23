@@ -726,7 +726,7 @@ interface LMSContextValue {
     courseId: string,
     columnId: string,
     patch: GradebookColumnPatchInput
-  ) => Promise<Result<{ column: GradebookColumn; releaseCount: number }>>;
+  ) => Promise<Result<{ column: GradebookColumn; releaseCount: number; skipped?: Array<{ submissionId: string; reason: string }> }>>;
   deleteGradebookColumn: (
     courseId: string,
     columnId: string
@@ -4870,7 +4870,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       courseId: string,
       columnId: string,
       patch: GradebookColumnPatchInput
-    ): Promise<Result<{ column: GradebookColumn; releaseCount: number }>> => {
+    ): Promise<Result<{ column: GradebookColumn; releaseCount: number; skipped?: Array<{ submissionId: string; reason: string }> }>> => {
       const prevSnapshot = gradebookColumns;
       setGradebookColumns((prev) =>
         prev.map((c) => (c.id === columnId ? { ...c, ...patch } : c))
@@ -4883,28 +4883,25 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? prev.map((c) => (c.id === updated.id ? updated : c))
             : [...prev, updated]
         );
-        // Sync assignment submissions or live session released status in client state
+        // Sync assignment submissions released status in client state
         if (typeof patch.published === 'boolean') {
           if (updated.sourceType === 'assignment' && updated.sourceId) {
             const nowIso = new Date().toISOString();
+            // Work the server held back stays hidden here too.
+            const heldBack = new Set((res.data.skipped ?? []).map((item) => item.submissionId));
+            if (patch.published && heldBack.size > 0) {
+              pushToast(t('gradebook.toast.publishHeldBack', { count: heldBack.size }), 'info');
+            }
             setSubmissions((prev) =>
               prev.map((s) => {
                 if (s.assignmentId !== updated.sourceId || s.status !== 'graded') return s;
+                if (patch.published && heldBack.has(s.id)) return s;
                 return {
                   ...s,
                   released: patch.published!,
                   releasedAt: patch.published ? s.releasedAt ?? nowIso : undefined,
                 };
               })
-            );
-          } else if (updated.sourceType === 'live_session' && updated.sourceId) {
-            const nowIso = new Date().toISOString();
-            setLiveSessions((prev) =>
-              prev.map((ls) =>
-                ls.id === updated.sourceId
-                  ? { ...ls, resultsReleasedAt: patch.published ? ls.resultsReleasedAt ?? nowIso : undefined }
-                  : ls
-              )
             );
           }
         }

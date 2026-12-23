@@ -4549,6 +4549,7 @@ export const id: Record<TranslationKey, string> = {
   'gradebook.toast.exportFailed': "Gagal mengunduh CSV nilai.",
   'gradebook.toast.exportSuccess': "File CSV nilai terunduh.",
   'gradebook.toast.columnPublished': "\"{title}\" sekarang bisa dilihat mahasiswa.",
+  'gradebook.toast.publishHeldBack': "{count} nilai belum siap dan tetap disembunyikan. Periksa di halaman penilaian.",
   'gradebook.toast.columnHidden': "\"{title}\" sekarang disembunyikan dari mahasiswa.",
   'gradebook.toast.columnLocked': "\"{title}\" dikunci agar tidak bisa diubah.",
   'gradebook.toast.columnUnlocked': "\"{title}\" dibuka kuncinya untuk diedit.",

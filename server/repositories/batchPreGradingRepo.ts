@@ -30,6 +30,10 @@ import {
   DEFAULT_LECTURER_DAILY_LIMIT,
   isHighConfidenceSuggestion,
 } from '../../src/shared/batchPreGrading.ts';
+import {
+  computeSubmissionContentHash,
+  mergeDraftPreservingLecturerDecisions,
+} from '../../src/shared/gradingRules.ts';
 import { mapSubmissionRow } from './submissionsRepo.ts';
 import { resolveSectionStudentScope } from './courseSectionsRepo.ts';
 import { appendAudit } from './auditRepo.ts';
@@ -667,8 +671,72 @@ export async function applyBatchSyncResults(params: {
 
     for (const outcome of params.outcomes) {
       if (outcome.status === 'succeeded' && outcome.aiDraft) {
-        succeededCount += 1;
         const flags = outcome.flags ?? [];
+
+        const [itemRow] = await tx
+          .select({
+            submissionRevision: aiGradingBatchItems.submissionRevision,
+            contentHash: aiGradingBatchItems.contentHash,
+          })
+          .from(aiGradingBatchItems)
+          .where(eq(aiGradingBatchItems.id, outcome.itemId))
+          .limit(1);
+
+        // Lock submission before deciding whether to apply the draft.
+        // Never touches score, feedback, status, or released!
+        const [sub] = await tx
+          .select()
+          .from(submissions)
+          .where(eq(submissions.id, outcome.submissionId))
+          .for('update');
+
+        if (sub && sub.status !== 'graded' && !sub.released && sub.score === null) {
+          const currentRevision = Array.isArray(sub.revisions) ? sub.revisions.length : 0;
+          const currentContentHash = computeSubmissionContentHash({
+            textResponse: sub.textResponse,
+            attachmentText: sub.attachmentText,
+            attachmentName: sub.attachmentName,
+            linkUrl: sub.linkUrl,
+            elementAnswers: (sub.elementAnswers as Record<string, unknown> | null) ?? undefined,
+          });
+          const submissionChanged =
+            Boolean(itemRow) &&
+            (currentRevision !== itemRow.submissionRevision ||
+              (Boolean(itemRow.contentHash) && currentContentHash !== itemRow.contentHash));
+
+          if (submissionChanged) {
+            failedCount += 1;
+            await tx
+              .update(aiGradingBatchItems)
+              .set({
+                status: 'failed',
+                inputTokens: outcome.inputTokens ?? 0,
+                outputTokens: outcome.outputTokens ?? 0,
+                errorMessage: 'Submission changed while batch was running; AI draft was not applied.',
+                processedAt: now,
+                updatedAt: now,
+              })
+              .where(eq(aiGradingBatchItems.id, outcome.itemId));
+            continue;
+          }
+
+          const existingDraft = (sub.aiDraft as AIDraftEvaluation | null) ?? null;
+          const mergedDraft = mergeDraftPreservingLecturerDecisions(existingDraft, outcome.aiDraft, {
+            textResponse: sub.textResponse,
+            attachmentText: sub.attachmentText,
+            elementAnswers: (sub.elementAnswers as Record<string, unknown> | null) ?? undefined,
+          });
+
+          await tx
+            .update(submissions)
+            .set({
+              aiDraft: mergedDraft,
+              updatedAt: now,
+            })
+            .where(eq(submissions.id, sub.id));
+        }
+
+        succeededCount += 1;
         if (flags.length > 0) flaggedCount += 1;
 
         await tx
@@ -685,24 +753,6 @@ export async function applyBatchSyncResults(params: {
             updatedAt: now,
           })
           .where(eq(aiGradingBatchItems.id, outcome.itemId));
-
-        // Write AI suggestion onto submission ONLY if the lecturer hasn't graded or released it in the meantime.
-        // Never touches score, feedback, status, or released!
-        const [sub] = await tx
-          .select()
-          .from(submissions)
-          .where(eq(submissions.id, outcome.submissionId))
-          .for('update');
-
-        if (sub && sub.status !== 'graded' && !sub.released && sub.score === null) {
-          await tx
-            .update(submissions)
-            .set({
-              aiDraft: outcome.aiDraft,
-              updatedAt: now,
-            })
-            .where(eq(submissions.id, sub.id));
-        }
       } else {
         failedCount += 1;
         await tx
@@ -757,11 +807,24 @@ function buildAcceptedGradeFromDraft(
   const safeMax = Math.max(1, maxPoints || 100);
   if (Array.isArray(draft.rubricSuggestions) && draft.rubricSuggestions.length > 0 && rubric.length > 0) {
     const map = new Map(draft.rubricSuggestions.map((s) => [s.criterionId, s.suggestedPoints]));
+    const missing = rubric.filter((c) => {
+      if (!map.has(c.id)) return true;
+      const val = map.get(c.id);
+      return val === null || val === undefined || !Number.isFinite(Number(val));
+    });
+    if (missing.length > 0) {
+      throw Object.assign(
+        new Error(
+          `Cannot accept AI suggestion: missing score for rubric criteria: ${missing.map((c) => c.title).join(', ')}.`
+        ),
+        { status: 409 }
+      );
+    }
     const rubricScores: Record<string, number> = {};
     let total = 0;
     for (const c of rubric) {
-      const raw = Number(map.get(c.id) ?? 0);
-      const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(c.maxPoints, Math.round(raw))) : 0;
+      const raw = Number(map.get(c.id));
+      const clamped = Math.max(0, Math.min(c.maxPoints, Math.round(raw)));
       rubricScores[c.id] = clamped;
       total += clamped;
     }
@@ -992,11 +1055,17 @@ export async function acceptAllHighConfidenceForAssignment(params: {
         continue;
       }
 
-      const { score, rubricScores, feedback } = buildAcceptedGradeFromDraft(
-        draft,
-        rubric,
-        asg.points
-      );
+      let accepted: { score: number; rubricScores: Record<string, number> | null; feedback: string };
+      try {
+        accepted = buildAcceptedGradeFromDraft(draft, rubric, asg.points);
+      } catch (err) {
+        if ((err as { status?: number })?.status === 409) {
+          skippedCount += 1;
+          continue;
+        }
+        throw err;
+      }
+      const { score, rubricScores, feedback } = accepted;
       if (draft.batchId) batchIds.add(draft.batchId);
 
       const updatedDraft: AIDraftEvaluation = {

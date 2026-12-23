@@ -366,6 +366,32 @@ test('regression: default mode keeps the existing row values and shape of the ol
   assert.deepEqual(explicitSkip.rows, ledger.rows);
 });
 
+test('zero mode makes componentSubtotals, coveredWeightPct and configuredWeightPct follow emptyCellMode', () => {
+  // Ani scored tgs1 (80); Bima scored tgs1 (60), tgs2 (40), and uts (80).
+  // Ani has NO score in UTS, so skip covers only 50% (TGS) while zero fills UTS as 0 and covers 100%.
+  const entries = [
+    entry('tgs1', 's1', 80),
+    entry('tgs1', 's2', 60),
+    entry('tgs2', 's2', 40),
+    entry('uts', 's2', 80),
+  ];
+  const skipAni = rowOf(run({ course: makeCourse({ emptyCellMode: 'skip' }), entries }), 's1');
+  assert.equal(skipAni.coveredWeightPct, 50);
+  assert.equal(skipAni.configuredWeightPct, 100);
+  assert.equal(skipAni.componentSubtotals.TGS.percentage, 80);
+  assert.equal(skipAni.componentSubtotals.UTS.percentage, null);
+  assert.equal(skipAni.componentSubtotals.UTS.scoredCount, 0);
+
+  const zeroAni = rowOf(run({ course: makeCourse({ emptyCellMode: 'zero' }), entries }), 's1');
+  assert.equal(zeroAni.finalPercentage, 20);
+  assert.equal(zeroAni.coveredWeightPct, 100);
+  assert.equal(zeroAni.configuredWeightPct, 100);
+  assert.equal(zeroAni.componentSubtotals.TGS.percentage, 40);
+  assert.equal(zeroAni.componentSubtotals.TGS.scoredCount, 2);
+  assert.equal(zeroAni.componentSubtotals.UTS.percentage, 0);
+  assert.equal(zeroAni.componentSubtotals.UTS.scoredCount, 1);
+});
+
 test('a published column nobody has scored zero-fills in the lecturer view and the student view alike', () => {
   const columns = [...baseColumns(), manualCol('uas', 'UTS', { published: true })];
   const lecturer = run({ columns });

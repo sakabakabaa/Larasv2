@@ -7644,18 +7644,26 @@ app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, req
       }
     }
 
-    const updated = await gradebookRepo.updateGradebookColumn(columnId, patch);
-    if (!updated) return res.status(404).json({ error: 'Gradebook column not found.' });
+    const publishChanged = patch.published !== undefined && patch.published !== existing.published;
+    let updated: Awaited<ReturnType<typeof gradebookRepo.updateGradebookColumn>> = null;
+    let publishResult: gradebookRepo.ColumnPublishSyncResult | null = null;
 
-    let releaseCount = 0;
-    if (patch.published !== undefined && patch.published !== existing.published) {
-      releaseCount = await gradebookRepo.syncColumnPublishState({
-        column: updated,
-        published: patch.published,
+    if (publishChanged) {
+      const atomic = await gradebookRepo.updateGradebookColumnWithPublishSync({
+        columnId,
+        patch,
         actorId: lecturer.id,
         actorName: lecturer.name,
       });
+      if (!atomic) return res.status(404).json({ error: 'Gradebook column not found.' });
+      updated = atomic.column;
+      publishResult = atomic.publishResult;
+    } else {
+      updated = await gradebookRepo.updateGradebookColumn(columnId, patch);
+      if (!updated) return res.status(404).json({ error: 'Gradebook column not found.' });
     }
+
+    const releaseCount = publishResult?.affectedCount ?? 0;
 
     await Promise.all([
       auditRepo.appendAudit({
@@ -7665,7 +7673,7 @@ app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, req
         actorRole: 'dosen',
         courseId,
         action:
-          patch.published !== undefined && patch.published !== existing.published
+          publishChanged
             ? patch.published
               ? 'Published Gradebook Column'
               : 'Hidden Gradebook Column'
@@ -7681,7 +7689,7 @@ app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, req
       gradebookRepo.appendGradebookEvent({
         courseId,
         eventType:
-          patch.published !== undefined && patch.published !== existing.published
+          publishChanged
             ? patch.published
               ? 'column.published'
               : 'column.hidden'
@@ -7690,14 +7698,22 @@ app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, req
         actorName: lecturer.name,
         actorRole: 'dosen',
         summary:
-          patch.published !== undefined && patch.published !== existing.published
+          publishChanged
             ? `${patch.published ? 'Published' : 'Hidden'} column "${updated.title}".`
             : `Updated column "${updated.title}".`,
         metadata: { columnId: updated.id, published: updated.published, locked: updated.locked },
       }),
     ]);
 
-    return res.json({ column: updated, releaseCount });
+    return res.json({
+      column: updated,
+      releaseCount,
+      releasedCount: publishResult?.releasedCount ?? 0,
+      skippedCount: publishResult?.skippedCount ?? 0,
+      failedCount: publishResult?.failedCount ?? 0,
+      skipped: publishResult?.skipped ?? [],
+      results: publishResult?.results ?? [],
+    });
   } catch (err) {
     next(err);
   }

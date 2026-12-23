@@ -190,6 +190,7 @@ export async function gradeSubmissionRecord(params: {
           rubricScores: effectiveRubricScores,
           revisions: existing.revisions as unknown[],
           textResponse: existing.textResponse,
+          elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
           attachmentText: existing.attachmentText,
           attachmentName: existing.attachmentName,
           linkUrl: existing.linkUrl,
@@ -487,6 +488,7 @@ export async function releaseSingleSubmissionAtomic(params: {
         rubricScores: (existing.rubricScores as Record<string, number> | null) ?? null,
         revisions: existing.revisions as unknown[],
         textResponse: existing.textResponse,
+        elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
         attachmentText: existing.attachmentText,
         attachmentName: existing.attachmentName,
         linkUrl: existing.linkUrl,
@@ -665,6 +667,493 @@ export interface BatchReleaseItemResult {
   reason?: string;
 }
 
+type GradesDbTx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  if (items.length <= size) return items.length > 0 ? [items] : [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+async function releaseCandidateTargetsInTx(
+  tx: GradesDbTx,
+  params: {
+    targets: (typeof submissions.$inferSelect)[];
+    assignmentById: Map<string, typeof assignments.$inferSelect>;
+    approvePendingFindings?: boolean;
+    continueOnError?: boolean;
+    releasedById: string;
+    releasedByName: string;
+    now: Date;
+    nowIso: string;
+  }
+): Promise<{
+  updatedRows: (typeof submissions.$inferSelect)[];
+  results: BatchReleaseItemResult[];
+  skippedCount: number;
+  failedCount: number;
+}> {
+  const readyTargets: Array<{
+    row: typeof submissions.$inferSelect;
+    nextDraft: AIDraftEvaluation | null;
+  }> = [];
+  const results: BatchReleaseItemResult[] = [];
+  let skippedCount = 0;
+  let failedCount = 0;
+
+  for (const target of params.targets) {
+    const asg = params.assignmentById.get(target.assignmentId);
+    if (!asg) {
+      failedCount++;
+      results.push({
+        submissionId: target.id,
+        studentId: target.studentId,
+        status: 'failed',
+        reason: 'Assignment not found.',
+      });
+      if (!params.continueOnError) {
+        throw Object.assign(new Error('Assignment not found for submission.'), { status: 404 });
+      }
+      continue;
+    }
+
+    const rubric = (asg.rubric as RubricCriterion[]) ?? [];
+    const draft = (target.aiDraft as AIDraftEvaluation | null) ?? null;
+    const readiness = checkSubmissionPublishReadiness({
+      submission: {
+        score: target.score,
+        overrideScore: target.overrideScore,
+        rubricScores: (target.rubricScores as Record<string, number> | null) ?? null,
+        revisions: target.revisions as unknown[],
+        textResponse: target.textResponse,
+        elementAnswers: (target.elementAnswers as Record<string, unknown> | null) ?? undefined,
+        attachmentText: target.attachmentText,
+        attachmentName: target.attachmentName,
+        linkUrl: target.linkUrl,
+        aiDraft: draft,
+      },
+      assignment: {
+        points: asg.points,
+        rubric,
+        updatedAt: asg.updatedAt,
+        rubricHash: computeRubricHash(rubric),
+      },
+      approvePendingFindings: Boolean(params.approvePendingFindings),
+      now: params.now,
+    });
+
+    if (!readiness.ready) {
+      if (!params.continueOnError) {
+        const statusCode = readiness.isStale || readiness.pendingFindingsCount > 0 ? 409 : 400;
+        throw Object.assign(
+          new Error(
+            readiness.isStale
+              ? 'One or more submissions have a stale AI draft because the submission or rubric changed. Regenerate stale drafts before batch releasing.'
+              : readiness.reasons[0] || 'One or more submissions are not ready to publish.'
+          ),
+          { status: statusCode }
+        );
+      }
+      skippedCount++;
+      results.push({
+        submissionId: target.id,
+        studentId: target.studentId,
+        status: 'skipped',
+        reason: readiness.reasons[0] || 'Not ready to publish.',
+      });
+      continue;
+    }
+
+    let nextDraft: AIDraftEvaluation | null = draft;
+    if (draft) {
+      const nextFindings = Array.isArray(draft.findings)
+        ? draft.findings.map((f) =>
+            params.approvePendingFindings && f.status === 'pending'
+              ? { ...f, status: 'approved' as const }
+              : f
+          )
+        : draft.findings;
+      nextDraft = {
+        ...draft,
+        ...(nextFindings ? { findings: nextFindings } : {}),
+        approved: true,
+      };
+    }
+
+    readyTargets.push({ row: target, nextDraft });
+  }
+
+  const updatedRows: (typeof submissions.$inferSelect)[] = [];
+  for (const item of readyTargets) {
+    try {
+      const [updated] = await tx
+        .update(submissions)
+        .set({
+          released: true,
+          releasedAt: params.now,
+          releasedAtLabel: params.nowIso,
+          aiDraft: item.nextDraft,
+          ...getSubmissionAdminStampFields(),
+          updatedAt: params.now,
+        })
+        .where(eq(submissions.id, item.row.id))
+        .returning();
+      if (updated) {
+        updatedRows.push(updated);
+        results.push({
+          submissionId: item.row.id,
+          studentId: item.row.studentId,
+          status: 'released',
+        });
+      }
+    } catch (err) {
+      failedCount++;
+      results.push({
+        submissionId: item.row.id,
+        studentId: item.row.studentId,
+        status: 'failed',
+        reason: err instanceof Error ? err.message : 'Failed to publish.',
+      });
+      if (!params.continueOnError) throw err;
+    }
+  }
+
+  return { updatedRows, results, skippedCount, failedCount };
+}
+
+async function recordReleaseAuditsInTx(
+  tx: GradesDbTx,
+  params: {
+    updatedRows: (typeof submissions.$inferSelect)[];
+    assignmentById: Map<string, typeof assignments.$inferSelect>;
+    assignmentId?: string;
+    courseId?: string;
+    titleOverride?: string;
+    skippedCount: number;
+    failedCount: number;
+    releasedById: string;
+    releasedByName: string;
+    now: Date;
+  }
+): Promise<GradeReleaseRecord | undefined> {
+  if (params.updatedRows.length === 0) return undefined;
+
+  let title = params.titleOverride ?? 'Batch Grade Release';
+  if (!params.titleOverride && params.assignmentId) {
+    const asg = params.assignmentById.get(params.assignmentId);
+    if (asg) title = asg.title;
+  }
+
+  const rowsByCourse = new Map<string, (typeof submissions.$inferSelect)[]>();
+  for (const row of params.updatedRows) {
+    const effective = row.overrideScore ?? row.score ?? null;
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.releasedById,
+        actorName: params.releasedByName,
+        actorRole: 'dosen',
+        action: 'Released Submission Grade',
+        target: `${row.studentId} · ${row.assignmentId}`,
+        targetId: row.id,
+        courseId: row.courseId,
+        details: `Before: {"released":false,"score":${effective ?? 'null'}}. After: {"released":true,"score":${effective ?? 'null'}}.`,
+      },
+      tx
+    );
+    const bucket = rowsByCourse.get(row.courseId) ?? [];
+    bucket.push(row);
+    rowsByCourse.set(row.courseId, bucket);
+  }
+
+  const releaseRecords: GradeReleaseRecord[] = [];
+  let courseIndex = 0;
+  for (const [cid, courseRows] of rowsByCourse.entries()) {
+    const courseRelId = `rel-${Date.now()}-${courseIndex++}-${Math.random().toString(36).slice(2, 5)}`;
+    const courseDetails = `Published ${courseRows.length} submission(s)${
+      params.skippedCount > 0 ? `, skipped ${params.skippedCount}` : ''
+    }${params.failedCount > 0 ? `, failed ${params.failedCount}` : ''}.`;
+
+    const courseReleaseRecord = await insertGradeReleaseRecord(tx, {
+      id: courseRelId,
+      courseId: cid,
+      assignmentId: params.assignmentId ?? null,
+      assignmentTitle: title,
+      count: courseRows.length,
+      releasedById: params.releasedById,
+      releasedBy: params.releasedByName,
+      action: 'publish',
+      details: courseDetails,
+      now: params.now,
+    });
+    releaseRecords.push(courseReleaseRecord);
+
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.releasedById,
+        actorName: params.releasedByName,
+        actorRole: 'dosen',
+        action: 'Released Grade Batch',
+        target: params.assignmentId ? title : cid,
+        targetId: courseRelId,
+        courseId: cid,
+        details: `Published ${courseRows.length} graded submission(s) to students.${
+          params.skippedCount > 0 ? ` Skipped ${params.skippedCount}.` : ''
+        }`,
+      },
+      tx
+    );
+  }
+
+  const primaryCourseId = params.courseId ?? params.updatedRows[0].courseId;
+  return releaseRecords.find((r) => r.courseId === primaryCourseId) ?? releaseRecords[0];
+}
+
+/**
+ * Releases all ready graded, unreleased submissions for an assignment inside an existing
+ * transaction (e.g. publishing a gradebook column). Processes in chunks of BATCH_RELEASE_CAP
+ * so courses with >300 submissions never silently drop any row.
+ */
+export async function releaseAssignmentSubmissionsInTransaction(
+  tx: GradesDbTx,
+  params: {
+    courseId: string;
+    assignmentId: string;
+    titleOverride?: string;
+    approvePendingFindings?: boolean;
+    releasedById: string;
+    releasedByName: string;
+    now?: Date;
+  }
+): Promise<{
+  count: number;
+  releasedIds: string[];
+  releasedAt?: string;
+  skippedCount: number;
+  failedCount: number;
+  results: BatchReleaseItemResult[];
+  releaseRecord?: GradeReleaseRecord;
+}> {
+  const now = params.now ?? new Date();
+  const nowIso = now.toISOString();
+
+  const candidateIds = await tx
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.courseId, params.courseId),
+        eq(submissions.assignmentId, params.assignmentId),
+        eq(submissions.status, 'graded'),
+        eq(submissions.released, false)
+      )
+    )
+    .orderBy(submissions.id);
+
+  if (candidateIds.length === 0) {
+    return {
+      count: 0,
+      releasedIds: [],
+      skippedCount: 0,
+      failedCount: 0,
+      results: [],
+    };
+  }
+
+  const [asg] = await tx
+    .select()
+    .from(assignments)
+    .where(eq(assignments.id, params.assignmentId))
+    .limit(1);
+  const assignmentById = new Map<string, typeof assignments.$inferSelect>();
+  if (asg) assignmentById.set(asg.id, asg);
+
+  const allUpdatedRows: (typeof submissions.$inferSelect)[] = [];
+  const allResults: BatchReleaseItemResult[] = [];
+  let skippedCount = 0;
+  let failedCount = 0;
+
+  for (const idChunk of chunkArray(
+    candidateIds.map((r) => r.id),
+    BATCH_RELEASE_CAP
+  )) {
+    const lockedTargets = await tx
+      .select()
+      .from(submissions)
+      .where(
+        and(
+          inArray(submissions.id, idChunk),
+          eq(submissions.courseId, params.courseId),
+          eq(submissions.assignmentId, params.assignmentId),
+          eq(submissions.status, 'graded'),
+          eq(submissions.released, false)
+        )
+      )
+      .for('update');
+
+    if (lockedTargets.length === 0) continue;
+
+    const outcome = await releaseCandidateTargetsInTx(tx, {
+      targets: lockedTargets,
+      assignmentById,
+      approvePendingFindings: params.approvePendingFindings,
+      continueOnError: true,
+      releasedById: params.releasedById,
+      releasedByName: params.releasedByName,
+      now,
+      nowIso,
+    });
+    allUpdatedRows.push(...outcome.updatedRows);
+    allResults.push(...outcome.results);
+    skippedCount += outcome.skippedCount;
+    failedCount += outcome.failedCount;
+  }
+
+  const releaseRecord = await recordReleaseAuditsInTx(tx, {
+    updatedRows: allUpdatedRows,
+    assignmentById,
+    assignmentId: params.assignmentId,
+    courseId: params.courseId,
+    titleOverride: params.titleOverride,
+    skippedCount,
+    failedCount,
+    releasedById: params.releasedById,
+    releasedByName: params.releasedByName,
+    now,
+  });
+
+  return {
+    count: allUpdatedRows.length,
+    releasedIds: allUpdatedRows.map((r) => r.id),
+    releasedAt: allUpdatedRows.length > 0 ? nowIso : undefined,
+    skippedCount,
+    failedCount,
+    results: allResults,
+    releaseRecord,
+  };
+}
+
+/**
+ * Unreleases every currently released submission for an assignment inside an existing
+ * transaction (e.g. hiding a gradebook column), processing in chunks of BATCH_RELEASE_CAP
+ * and auditing each un-released submission.
+ */
+export async function unreleaseAssignmentSubmissionsInTransaction(
+  tx: GradesDbTx,
+  params: {
+    courseId: string;
+    assignmentId: string;
+    titleOverride?: string;
+    actorId: string;
+    actorName: string;
+    reason?: string;
+    now?: Date;
+  }
+): Promise<{
+  count: number;
+  unreleasedIds: string[];
+  releaseRecord?: GradeReleaseRecord;
+}> {
+  const now = params.now ?? new Date();
+  const candidateIds = await tx
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.courseId, params.courseId),
+        eq(submissions.assignmentId, params.assignmentId),
+        eq(submissions.released, true)
+      )
+    )
+    .orderBy(submissions.id);
+
+  if (candidateIds.length === 0) {
+    return { count: 0, unreleasedIds: [] };
+  }
+
+  const allUpdatedRows: (typeof submissions.$inferSelect)[] = [];
+  for (const idChunk of chunkArray(
+    candidateIds.map((r) => r.id),
+    BATCH_RELEASE_CAP
+  )) {
+    const lockedRows = await tx
+      .select()
+      .from(submissions)
+      .where(
+        and(
+          inArray(submissions.id, idChunk),
+          eq(submissions.courseId, params.courseId),
+          eq(submissions.assignmentId, params.assignmentId),
+          eq(submissions.released, true)
+        )
+      )
+      .for('update');
+
+    if (lockedRows.length === 0) continue;
+
+    const lockedIds = lockedRows.map((r) => r.id);
+    const updatedRows = await tx
+      .update(submissions)
+      .set({
+        released: false,
+        releasedAt: null,
+        releasedAtLabel: null,
+        ...getSubmissionAdminStampFields(),
+        updatedAt: now,
+      })
+      .where(inArray(submissions.id, lockedIds))
+      .returning();
+
+    allUpdatedRows.push(...updatedRows);
+  }
+
+  if (allUpdatedRows.length === 0) {
+    return { count: 0, unreleasedIds: [] };
+  }
+
+  const cleanReason = params.reason?.trim();
+  for (const row of allUpdatedRows) {
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.actorId,
+        actorName: params.actorName,
+        actorRole: 'dosen',
+        action: 'Unreleased Submission Grade',
+        target: `${row.studentId} · ${row.assignmentId}`,
+        targetId: row.id,
+        courseId: row.courseId,
+        details: cleanReason
+          ? `Unreleased grade from student view. Reason: ${cleanReason}`
+          : 'Unreleased grade from student view.',
+      },
+      tx
+    );
+  }
+
+  const releaseRecord = await insertGradeReleaseRecord(tx, {
+    courseId: params.courseId,
+    assignmentId: params.assignmentId,
+    assignmentTitle: params.titleOverride ?? 'Assignment',
+    count: allUpdatedRows.length,
+    releasedById: params.actorId,
+    releasedBy: params.actorName,
+    action: 'unrelease',
+    details: cleanReason || `Unreleased ${allUpdatedRows.length} grade(s) from student view.`,
+    now,
+  });
+
+  return {
+    count: allUpdatedRows.length,
+    unreleasedIds: allUpdatedRows.map((r) => r.id),
+    releaseRecord,
+  };
+}
+
 /**
  * G1 & G4: Batch-releases graded, unreleased submissions within lecturer's owned courses.
  * - Hard cap: 300 submissions per batch.
@@ -784,129 +1273,17 @@ export async function releaseBatchGradesAtomic(params: {
       .where(inArray(assignments.id, assignmentIds));
     const assignmentById = new Map(asgRows.map((a) => [a.id, a]));
 
-    const readyTargets: Array<{
-      row: typeof submissions.$inferSelect;
-      nextDraft: AIDraftEvaluation | null;
-    }> = [];
-    const results: BatchReleaseItemResult[] = [];
-    let skippedCount = 0;
-    let failedCount = 0;
-
-    for (const target of targets) {
-      const asg = assignmentById.get(target.assignmentId);
-      if (!asg) {
-        failedCount++;
-        results.push({
-          submissionId: target.id,
-          studentId: target.studentId,
-          status: 'failed',
-          reason: 'Assignment not found.',
-        });
-        if (!params.continueOnError) {
-          throw Object.assign(new Error('Assignment not found for submission.'), { status: 404 });
-        }
-        continue;
-      }
-
-      const rubric = (asg.rubric as RubricCriterion[]) ?? [];
-      const draft = (target.aiDraft as AIDraftEvaluation | null) ?? null;
-      const readiness = checkSubmissionPublishReadiness({
-        submission: {
-          score: target.score,
-          overrideScore: target.overrideScore,
-          rubricScores: (target.rubricScores as Record<string, number> | null) ?? null,
-          revisions: target.revisions as unknown[],
-          textResponse: target.textResponse,
-          attachmentText: target.attachmentText,
-          attachmentName: target.attachmentName,
-          linkUrl: target.linkUrl,
-          aiDraft: draft,
-        },
-        assignment: {
-          points: asg.points,
-          rubric,
-          updatedAt: asg.updatedAt,
-          rubricHash: computeRubricHash(rubric),
-        },
-        approvePendingFindings: Boolean(params.approvePendingFindings),
+    const { updatedRows, results, skippedCount, failedCount } =
+      await releaseCandidateTargetsInTx(tx, {
+        targets,
+        assignmentById,
+        approvePendingFindings: params.approvePendingFindings,
+        continueOnError: params.continueOnError,
+        releasedById: params.releasedById,
+        releasedByName: params.releasedByName,
         now,
+        nowIso,
       });
-
-      if (!readiness.ready) {
-        if (!params.continueOnError) {
-          const statusCode = readiness.isStale || readiness.pendingFindingsCount > 0 ? 409 : 400;
-          throw Object.assign(
-            new Error(
-              readiness.isStale
-                ? 'One or more submissions have a stale AI draft because the submission or rubric changed. Regenerate stale drafts before batch releasing.'
-                : readiness.reasons[0] || 'One or more submissions are not ready to publish.'
-            ),
-            { status: statusCode }
-          );
-        }
-        skippedCount++;
-        results.push({
-          submissionId: target.id,
-          studentId: target.studentId,
-          status: 'skipped',
-          reason: readiness.reasons[0] || 'Not ready to publish.',
-        });
-        continue;
-      }
-
-      let nextDraft: AIDraftEvaluation | null = draft;
-      if (draft) {
-        const nextFindings = Array.isArray(draft.findings)
-          ? draft.findings.map((f) =>
-              params.approvePendingFindings && f.status === 'pending'
-                ? { ...f, status: 'approved' as const }
-                : f
-            )
-          : draft.findings;
-        nextDraft = {
-          ...draft,
-          ...(nextFindings ? { findings: nextFindings } : {}),
-          approved: true,
-        };
-      }
-
-      readyTargets.push({ row: target, nextDraft });
-    }
-
-    const updatedRows: (typeof submissions.$inferSelect)[] = [];
-    for (const item of readyTargets) {
-      try {
-        const [updated] = await tx
-          .update(submissions)
-          .set({
-            released: true,
-            releasedAt: now,
-            releasedAtLabel: nowIso,
-            aiDraft: item.nextDraft,
-            ...getSubmissionAdminStampFields(),
-            updatedAt: now,
-          })
-          .where(eq(submissions.id, item.row.id))
-          .returning();
-        if (updated) {
-          updatedRows.push(updated);
-          results.push({
-            submissionId: item.row.id,
-            studentId: item.row.studentId,
-            status: 'released',
-          });
-        }
-      } catch (err) {
-        failedCount++;
-        results.push({
-          submissionId: item.row.id,
-          studentId: item.row.studentId,
-          status: 'failed',
-          reason: err instanceof Error ? err.message : 'Failed to publish.',
-        });
-        if (!params.continueOnError) throw err;
-      }
-    }
 
     if (updatedRows.length === 0) {
       return {
@@ -920,77 +1297,17 @@ export async function releaseBatchGradesAtomic(params: {
       };
     }
 
-    let title = 'Batch Grade Release';
-    if (params.assignmentId) {
-      const asg = assignmentById.get(params.assignmentId);
-      if (asg) title = asg.title;
-    }
-
-    const rowsByCourse = new Map<string, (typeof submissions.$inferSelect)[]>();
-    for (const row of updatedRows) {
-      const effective = row.overrideScore ?? row.score ?? null;
-      await appendAudit(
-        {
-          category: 'grades',
-          actorId: params.releasedById,
-          actorName: params.releasedByName,
-          actorRole: 'dosen',
-          action: 'Released Submission Grade',
-          target: `${row.studentId} · ${row.assignmentId}`,
-          targetId: row.id,
-          courseId: row.courseId,
-          details: `Before: {"released":false,"score":${effective ?? 'null'}}. After: {"released":true,"score":${effective ?? 'null'}}.`,
-        },
-        tx
-      );
-      const bucket = rowsByCourse.get(row.courseId) ?? [];
-      bucket.push(row);
-      rowsByCourse.set(row.courseId, bucket);
-    }
-
-    const releaseRecords: GradeReleaseRecord[] = [];
-    let courseIndex = 0;
-    for (const [cid, courseRows] of rowsByCourse.entries()) {
-      const courseRelId = `rel-${Date.now()}-${courseIndex++}-${Math.random().toString(36).slice(2, 5)}`;
-      const courseDetails = `Published ${courseRows.length} submission(s)${
-        skippedCount > 0 ? `, skipped ${skippedCount}` : ''
-      }${failedCount > 0 ? `, failed ${failedCount}` : ''}.`;
-
-      const courseReleaseRecord = await insertGradeReleaseRecord(tx, {
-        id: courseRelId,
-        courseId: cid,
-        assignmentId: params.assignmentId ?? null,
-        assignmentTitle: title,
-        count: courseRows.length,
-        releasedById: params.releasedById,
-        releasedBy: params.releasedByName,
-        action: 'publish',
-        details: courseDetails,
-        now,
-      });
-      releaseRecords.push(courseReleaseRecord);
-
-      await appendAudit(
-        {
-          category: 'grades',
-          actorId: params.releasedById,
-          actorName: params.releasedByName,
-          actorRole: 'dosen',
-          action: 'Released Grade Batch',
-          target: params.assignmentId ? title : cid,
-          targetId: courseRelId,
-          courseId: cid,
-          details: `Published ${courseRows.length} graded submission(s) to students.${
-            skippedCount > 0 ? ` Skipped ${skippedCount}.` : ''
-          }`,
-        },
-        tx
-      );
-    }
-
-    const primaryCourseId = params.courseId ?? updatedRows[0].courseId;
-    const releaseRecord =
-      releaseRecords.find((r) => r.courseId === primaryCourseId) ?? releaseRecords[0];
+    const releaseRecord = await recordReleaseAuditsInTx(tx, {
+      updatedRows,
+      assignmentById,
+      assignmentId: params.assignmentId,
+      courseId: params.courseId,
+      skippedCount,
+      failedCount,
+      releasedById: params.releasedById,
+      releasedByName: params.releasedByName,
+      now,
+    });
 
     const releasedIds = updatedRows.map((r) => r.id);
     return {
