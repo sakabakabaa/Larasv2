@@ -174,7 +174,7 @@ test('live answer writes reject stale revisions and preserve both server and cli
   let mutations = 0;
   const invoke = (path = '/api/live-sessions/live-session/answer', body: unknown = { q: 'one' }, requestId = 'middleware-replay') => new Promise<{ replay: string | undefined; body: unknown; status: number }>((resolve, reject) => {
     let replay: string | undefined;
-    const response = { statusCode: 200, setHeader: (name: string, value: string) => { if (name === 'X-Idempotent-Replay') replay = value; }, status: (code: number) => { response.statusCode = code; return response; }, json: (body: unknown) => { resolve({ replay, body, status: response.statusCode }); return response; } } as unknown as Response;
+    const response = { statusCode: 200, once: () => response, setHeader: (name: string, value: string) => { if (name === 'X-Idempotent-Replay') replay = value; }, status: (code: number) => { response.statusCode = code; return response; }, json: (body: unknown) => { resolve({ replay, body, status: response.statusCode }); return response; } } as unknown as Response;
     const request = { method: 'POST', originalUrl: path, headers: { 'x-request-id': requestId }, body, ip: '127.0.0.1', authUser: { id: 'live-student' } } as unknown as Parameters<typeof idempotencyMiddleware>[0];
     idempotencyMiddleware(request, response, (error?: unknown) => { if (error) { reject(error); return; } mutations++; response.statusCode = 200; response.json({ mutation: mutations }); });
   });
