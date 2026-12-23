@@ -428,8 +428,8 @@ export async function startBatchPreGrade(params: {
   const itemRecords = eligibleEntries.map((entry, idx) => {
     const anonymousRef = `ref_${String(idx + 1).padStart(3, '0')}_${crypto.randomBytes(4).toString('hex')}`;
     const revision = Array.isArray(entry.submission.revisions)
-      ? Math.max(1, entry.submission.revisions.length)
-      : 1;
+      ? entry.submission.revisions.length
+      : 0;
     const contentHash = computeSubmissionContentHash({
       textResponse: entry.submission.textResponse,
       attachmentText: entry.submission.attachmentText,
@@ -1055,8 +1055,8 @@ export async function retryFailedBatchItems(params: {
   const itemRecords = retryableEntries.map((entry, idx) => {
     const anonymousRef = `ref_${String(idx + 1).padStart(3, '0')}_${crypto.randomBytes(4).toString('hex')}`;
     const revision = Array.isArray(entry.submission.revisions)
-      ? Math.max(1, entry.submission.revisions.length)
-      : 1;
+      ? entry.submission.revisions.length
+      : 0;
     const contentHash = computeSubmissionContentHash({
       textResponse: entry.submission.textResponse,
       attachmentText: entry.submission.attachmentText,

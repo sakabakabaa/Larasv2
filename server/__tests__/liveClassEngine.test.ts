@@ -20,7 +20,7 @@ test('client and server share matching scoring, including floored partial credit
   const elements: ActivityElement[] = [{ id: 'match', type: 'pair_match', title: 'Match', points: 10, instruction: '', instructionDe: '', showGerman: true, pairs: [{ left: 'a', right: 'A' }, { left: 'b', right: 'B' }, { left: 'c', right: 'C' }] }];
   assert.equal(scoreLiveAnswers(elements, { match: { a: 'A', b: 'B', c: 'wrong' } }), 6);
   const source = await readFile(new URL('../repositories/liveSessionsRepo.ts', import.meta.url), 'utf8');
-  assert.match(source, /import \{ scoreLiveAnswers \} from .*liveScoring/);
+  assert.match(source, /import \{ autoLiveScore100, .*\} from .*liveScore100/);
 });
 
 test('seeded live-data-w4 interactive explainer is read-only and does not block submit', () => {
@@ -43,7 +43,7 @@ test('closed-choice scoring never awards open-ended credit for wrong structured 
     { ...base, id: 'write', type: 'writing', title: 'Q', points: 10 },
   ];
   assert.equal(scoreLiveAnswers(elements, { mcq: 1, short: 'wrong', pair: { a: 'wrong' }, sort: ['b', 'a'], write: '   ' }), 0);
-  assert.equal(scoreLiveAnswers(elements, { mcq: 0, short: 'right', pair: { a: 'A' }, sort: ['a', 'b'], write: 'written' }), 49);
+  assert.equal(scoreLiveAnswers(elements, { mcq: 0, short: 'right', pair: { a: 'A' }, sort: ['a', 'b'], write: 'written' }), 40);
   assert.equal(scoreLiveAnswers([{ ...base, id: 'w', type: 'writing', title: 'Q', points: 10 }], { w: [] }), 0);
   assert.equal(scoreLiveAnswers([{ ...base, id: 'w', type: 'writing', title: 'Q', points: 10 }], { w: {} }), 0);
 });

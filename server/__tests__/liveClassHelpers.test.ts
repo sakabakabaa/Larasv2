@@ -229,14 +229,14 @@ test('open-ended elements show awaiting_grading before lecturer grades and real 
   assert.equal(writingStatBefore.awaitingGrading, true);
   assert.equal(writingStatBefore.averageScore, null);
 
-  // After lecturer grades attempt (total score = 22: 10 auto + 12 open-ended across 15 pts -> 8 + 4)
+  // After lecturer grades attempt (score 88 of 100 = 22 of 25 points: 10 auto + 12 open-ended across 15 pts -> 8 + 4)
   const gradedAttempt = {
     studentId: 'stu-1',
     checkedInAt: '2026-11-25T03:00:00.000Z',
     lastSavedAt: '2026-11-25T03:10:00.000Z',
     submittedAt: '2026-11-25T03:15:00.000Z',
     answers,
-    score: 22,
+    score: 88,
     gradedAt: '2026-11-25T04:05:00.000Z',
   };
   const openMap = computeOpenEndedElementScores(elements, gradedAttempt);

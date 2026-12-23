@@ -52,6 +52,12 @@ import {
   WorkspaceCourseSection,
 } from '../types/lms';
 import { applyAttendanceChangesLocally } from '../shared/attendanceMatrix';
+import {
+  rollbackGradebookColumnDelete,
+  rollbackGradebookColumnUpdate,
+  rollbackGradebookEntriesDelete,
+  rollbackGradebookEntryUpsert,
+} from '../shared/gradebookRollback';
 import type { FileUsageReference } from '../shared/fileVisibility';
 import { resolvePathDeepLink, resolveRouteRedirect, type NavUserRole } from '../shared/navigation';
 import {
@@ -726,7 +732,7 @@ interface LMSContextValue {
     courseId: string,
     columnId: string,
     patch: GradebookColumnPatchInput
-  ) => Promise<Result<{ column: GradebookColumn; releaseCount: number }>>;
+  ) => Promise<Result<{ column: GradebookColumn; releaseCount: number; skipped?: Array<{ submissionId: string; reason: string }> }>>;
   deleteGradebookColumn: (
     courseId: string,
     columnId: string
@@ -4870,8 +4876,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       courseId: string,
       columnId: string,
       patch: GradebookColumnPatchInput
-    ): Promise<Result<{ column: GradebookColumn; releaseCount: number }>> => {
-      const prevSnapshot = gradebookColumns;
+    ): Promise<Result<{ column: GradebookColumn; releaseCount: number; skipped?: Array<{ submissionId: string; reason: string }> }>> => {
+      const prevColumn = gradebookColumns.find((c) => c.id === columnId);
+      const patchKeys = Object.keys(patch) as Array<keyof GradebookColumn>;
       setGradebookColumns((prev) =>
         prev.map((c) => (c.id === columnId ? { ...c, ...patch } : c))
       );
@@ -4883,13 +4890,19 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? prev.map((c) => (c.id === updated.id ? updated : c))
             : [...prev, updated]
         );
-        // Sync assignment submissions or live session released status in client state
+        // Sync assignment submissions released status in client state
         if (typeof patch.published === 'boolean') {
           if (updated.sourceType === 'assignment' && updated.sourceId) {
             const nowIso = new Date().toISOString();
+            // Work the server held back stays hidden here too.
+            const heldBack = new Set((res.data.skipped ?? []).map((item) => item.submissionId));
+            if (patch.published && heldBack.size > 0) {
+              pushToast(t('gradebook.toast.publishHeldBack', { count: heldBack.size }), 'info');
+            }
             setSubmissions((prev) =>
               prev.map((s) => {
                 if (s.assignmentId !== updated.sourceId || s.status !== 'graded') return s;
+                if (patch.published && heldBack.has(s.id)) return s;
                 return {
                   ...s,
                   released: patch.published!,
@@ -4897,20 +4910,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 };
               })
             );
-          } else if (updated.sourceType === 'live_session' && updated.sourceId) {
-            const nowIso = new Date().toISOString();
-            setLiveSessions((prev) =>
-              prev.map((ls) =>
-                ls.id === updated.sourceId
-                  ? { ...ls, resultsReleasedAt: patch.published ? ls.resultsReleasedAt ?? nowIso : undefined }
-                  : ls
-              )
-            );
           }
         }
         return res;
       }
-      setGradebookColumns(prevSnapshot);
+      setGradebookColumns((prev) =>
+        rollbackGradebookColumnUpdate(prev, columnId, prevColumn, patchKeys)
+      );
       reportApiError(res.error);
       pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
       return res;
@@ -4923,8 +4929,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       courseId: string,
       columnId: string
     ): Promise<Result<{ deleted: boolean; columnId: string }>> => {
-      const prevCols = gradebookColumns;
-      const prevEntries = gradebookEntries;
+      const removedIndex = gradebookColumns.findIndex((c) => c.id === columnId);
+      const removedColumn = removedIndex >= 0 ? gradebookColumns[removedIndex] : undefined;
+      const removedEntries = gradebookEntries.filter((e) => e.columnId === columnId);
       setGradebookColumns((prev) => prev.filter((c) => c.id !== columnId));
       setGradebookEntries((prev) => prev.filter((e) => e.columnId !== columnId));
       const res = await api.gradebook.deleteColumn(courseId, columnId, generateRequestId());
@@ -4932,8 +4939,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(t('gradebook.toast.columnDeleted'), 'success');
         return res;
       }
-      setGradebookColumns(prevCols);
-      setGradebookEntries(prevEntries);
+      setGradebookColumns((prev) =>
+        rollbackGradebookColumnDelete(prev, removedColumn, removedIndex)
+      );
+      setGradebookEntries((prev) => rollbackGradebookEntriesDelete(prev, removedEntries));
       reportApiError(res.error);
       pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.deleteFailed')), 'error');
       return res;
@@ -4948,8 +4957,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       studentId: string,
       payload: GradebookEntryUpsertInput
     ): Promise<Result<{ entry: GradebookEntry }>> => {
-      const prevEntries = gradebookEntries;
-      const optimisticId = `gb-opt-${columnId}-${studentId}`;
+      const prevEntry = gradebookEntries.find(
+        (e) => e.columnId === columnId && e.studentId === studentId
+      );
+      const requestId = generateRequestId();
+      const optimisticId = prevEntry ? prevEntry.id : `gb-opt-${columnId}-${studentId}-${requestId}`;
+      const optimisticUpdatedAt = new Date().toISOString();
       setGradebookEntries((prev) => {
         const existingIdx = prev.findIndex(
           (e) => e.columnId === columnId && e.studentId === studentId
@@ -4964,7 +4977,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           note: payload.note ?? null,
           updatedById: authUser?.id ?? null,
           updatedByName: authUser?.name ?? null,
-          updatedAt: new Date().toISOString(),
+          updatedAt: optimisticUpdatedAt,
         };
         if (existingIdx >= 0) {
           const next = [...prev];
@@ -4979,7 +4992,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         columnId,
         studentId,
         payload,
-        generateRequestId()
+        requestId
       );
       if (res.ok) {
         const saved = res.data.entry;
@@ -4996,12 +5009,20 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
         return res;
       }
-      setGradebookEntries(prevEntries);
+      setGradebookEntries((prev) =>
+        rollbackGradebookEntryUpsert(prev, {
+          columnId,
+          studentId,
+          previousEntry: prevEntry,
+          optimisticId,
+          optimisticUpdatedAt,
+        })
+      );
       reportApiError(res.error);
       pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
       return res;
     },
-    [gradebookEntries, authUser?.name, pushToast, reportApiError]
+    [gradebookEntries, authUser?.id, authUser?.name, pushToast, reportApiError]
   );
 
   const applyGradebookBulkAction = useCallback(

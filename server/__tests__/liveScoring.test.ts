@@ -19,5 +19,5 @@ test('structured answer types receive credit only through their own answer key',
 test('open-ended credit requires non-empty trimmed content', () => {
   const writing: ActivityElement[] = [{ ...base, id: 'write', type: 'writing', title: 'Q', points: 10 }];
   assert.equal(scoreLiveAnswers(writing, { write: '   ' }), 0);
-  assert.equal(scoreLiveAnswers(writing, { write: 'answer' }), 9);
+  assert.equal(scoreLiveAnswers(writing, { write: 'answer' }), 0);
 });

@@ -19,9 +19,11 @@ function finalize(plan: RpsPlan): RpsPlan {
  * saving never replaces what the lecturer is typing.
  */
 export function useRpsDraft(course: Course) {
-  const { saveCourseRpsPlan } = useLMS();
+  const { saveCourseRpsPlan, registerNavigationGuard } = useLMS();
   const [plan, setPlan] = useState<RpsPlan>(() => finalize(planFromCourse(course)));
   const [status, setStatus] = useState<RpsSaveStatus>('saved');
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const leaveConfirmResolverRef = useRef<((allowed: boolean) => void) | null>(null);
   const planRef = useRef(plan);
   const savedRef = useRef(serialize(plan));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -71,6 +73,38 @@ export function useRpsDraft(course: Course) {
     [flush]
   );
 
+  const resolveLeaveConfirm = useCallback((allowed: boolean) => {
+    setLeaveConfirmOpen(false);
+    const resolver = leaveConfirmResolverRef.current;
+    leaveConfirmResolverRef.current = null;
+    resolver?.(allowed);
+  }, []);
+
+  useEffect(() => {
+    const unregister = registerNavigationGuard({
+      isDirty: () => serialize(planRef.current) !== savedRef.current,
+      confirmLeave: async () => {
+        // This page saves by itself, so save now and only ask when that did not work.
+        await flush();
+        if (serialize(planRef.current) === savedRef.current) return true;
+        return new Promise<boolean>((resolve) => {
+          if (leaveConfirmResolverRef.current) {
+            leaveConfirmResolverRef.current(false);
+          }
+          leaveConfirmResolverRef.current = resolve;
+          setLeaveConfirmOpen(true);
+        });
+      },
+    });
+    return () => {
+      unregister();
+      if (leaveConfirmResolverRef.current) {
+        leaveConfirmResolverRef.current(false);
+        leaveConfirmResolverRef.current = null;
+      }
+    };
+  }, [registerNavigationGuard, flush]);
+
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (serialize(planRef.current) !== savedRef.current) {
@@ -85,5 +119,8 @@ export function useRpsDraft(course: Course) {
     };
   }, [flush]);
 
-  return useMemo(() => ({ plan, status, update, flush }), [plan, status, update, flush]);
+  return useMemo(
+    () => ({ plan, status, update, flush, leaveConfirmOpen, resolveLeaveConfirm }),
+    [plan, status, update, flush, leaveConfirmOpen, resolveLeaveConfirm]
+  );
 }

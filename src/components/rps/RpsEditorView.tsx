@@ -5,7 +5,7 @@ import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
 import { computePlanCoverage, validateRpsPlan, type RpsIssue } from '../../shared/rpsPlan';
 import { applyOutlineRows, type OutlineRow } from '../../shared/rpsPlanEdit';
-import { LogoLoader, NotFoundState } from '../states';
+import { ConfirmDialog, LogoLoader, NotFoundState } from '../states';
 import { BackButton } from '../ui/BackButton';
 import {
   InspectorTabs,
@@ -72,7 +72,7 @@ export const RpsEditorView: React.FC<RpsEditorViewProps> = ({ courseId }) => {
 const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
   const { academicTerms, academicCalendarEvents, setCourseTerm, setCourseCurriculumSemester } = useLMS();
   const { t } = useI18n();
-  const { plan, status, update, flush } = useRpsDraft(course);
+  const { plan, status, update, flush, leaveConfirmOpen, resolveLeaveConfirm } = useRpsDraft(course);
   const [tab, setTab] = useState<RpsTab>('plan');
   const [panelTab, setPanelTab] = useState<PanelTab>('details');
   const [importOpen, setImportOpen] = useState(false);
@@ -301,6 +301,18 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
           update((previous) => applyOutlineRows(previous, rows));
           setTab('plan');
         }}
+      />
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        title={t('rps.leaveGuard.title')}
+        itemName={course.title}
+        description={t('rps.leaveGuard.description')}
+        confirmLabel={t('rps.leaveGuard.confirm')}
+        cancelLabel={t('rps.leaveGuard.cancel')}
+        destructive={false}
+        onCancel={() => resolveLeaveConfirm(false)}
+        onConfirm={() => resolveLeaveConfirm(true)}
       />
     </div>
   );

@@ -196,11 +196,6 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     }
   }, [tab, studentId]);
 
-  const totalPoints = useMemo(
-    () => session.elements.reduce((acc, el) => acc + el.points, 0),
-    [session.elements]
-  );
-
   const groupedRows = useMemo(
     () =>
       computeGroupedPerActivityStats(
@@ -795,7 +790,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
 
                       <td hidden={isAttendanceTab} className="py-3 px-2.5 font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap">
                         {attempt?.score != null
-                          ? `${formatNumber(attempt.score)} / ${formatNumber(totalPoints)}`
+                          ? `${formatNumber(attempt.score)} / 100`
                           : '—'}
                       </td>
 

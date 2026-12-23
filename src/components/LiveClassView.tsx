@@ -22,11 +22,14 @@ import { StudentResultsView } from './live/StudentResultsView';
 import { LecturerLiveMonitor } from './live/LecturerLiveMonitor';
 import { BackButton } from './ui/BackButton';
 import { createAutosaver } from '../utils/autosave';
+import {
+  flushAutosaverBeforeDispose,
+  shouldAdoptServerRevision,
+} from '../shared/liveSessionRevision';
 import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../utils/liveDraft';
 import { classifySaveError } from '../utils/saveError';
 import { liveAnswerIssue } from '../utils/answerCompleteness';
 import { getActiveMockMode, subscribeAuthSync } from '../data/api';
-import { scoreLiveAnswers } from '../shared/liveScoring';
 import { groupIntoActivities, isActivityDone, type ActivityGroup } from '../shared/activities';
 import {
   READING_FOLD_DEFAULT_OPEN_TYPES,
@@ -203,6 +206,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   } | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const autosaverRef = useRef<ReturnType<typeof createAutosaver> | null>(null);
+  const draftAnswersRef = useRef(draftAnswers);
+  draftAnswersRef.current = draftAnswers;
   const offlineSimRef = useRef(offlineSim);
   offlineSimRef.current = offlineSim;
   const draftCheckedKeyRef = useRef<string | null>(null);
@@ -420,7 +425,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     window.addEventListener('offline', onOffline);
     window.addEventListener('storage', onStorage);
     return () => {
-      autosaver.dispose();
+      flushAutosaverBeforeDispose(autosaver);
       autosaverRef.current = null;
       channel?.close();
       window.removeEventListener('online', onOnline);
@@ -432,10 +437,19 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   useEffect(() => {
     if (!myAttempt || myAttempt.submittedAt) return;
     const saver = autosaverRef.current;
-    if (saver && Number.isInteger(myAttempt.revision) && saver.getRevision() !== myAttempt.revision) {
+    if (!saver) return;
+    if (
+      shouldAdoptServerRevision({
+        localRevision: saver.getRevision(),
+        serverRevision: myAttempt.revision,
+        hasPendingSave: Boolean(saver.getPending()),
+        localAnswers: draftAnswersRef.current,
+        serverAnswers: myAttempt.answers ?? {},
+      })
+    ) {
       saver.setRevision(myAttempt.revision ?? 0);
     }
-  }, [myAttempt?.revision, myAttempt?.submittedAt]);
+  }, [myAttempt?.revision, myAttempt?.answers, myAttempt?.submittedAt]);
 
   // ==========================================
   // ACCESS / PRE-CLASS LOADING / ERROR / EMPTY
@@ -613,10 +627,6 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
   const showPlannedTime = session.elements.some((el) => (el.plannedMinutes ?? 0) > 0);
   const resultsReleased = isLiveResultsReleased(session, myAttempt);
-
-  // Reference scoreLiveAnswers to ensure shared scoring consistency
-  const _previewAutoScore = myAttempt ? scoreLiveAnswers(session.elements, mergedAnswers) : 0;
-  void _previewAutoScore;
 
   // Cancelled class state (always shown for students — never show check-in, editor, or results)
   if (session.status === 'cancelled') {

@@ -632,10 +632,8 @@ export function splitBilingualOption(option: string): { german: string; indonesi
 }
 
 export const OPEN_ENDED_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new Set([
-  'short_answer',
   'writing',
   'reflection',
-  'passage',
   'file_upload',
 ]);
 
@@ -643,6 +641,8 @@ export function isOpenEndedElement(
   element: Pick<ActivityElement, 'type'> & { allowStudentResponse?: boolean; points?: number }
 ): boolean {
   if (OPEN_ENDED_ELEMENT_TYPES.has(element.type)) return true;
+  // A short answer with a key is auto-graded; without one it waits for the lecturer.
+  if (element.type === 'short_answer') return isManualLiveElement(element as ActivityElement);
   if (element.type === 'code_math') {
     return Boolean(element.allowStudentResponse || (typeof element.points === 'number' && element.points > 0));
   }
@@ -657,7 +657,8 @@ export function isAttemptLecturerGraded(
 
 /**
  * Derive per-element scores for open-ended elements once a lecturer has graded the attempt.
- * Distributes `attempt.score - autoOnlyScore` across open-ended elements with points > 0.
+ * `attempt.score` is 0-100, so it is converted to points first; what the keyed answers did not earn is
+ * distributed across open-ended elements with points > 0.
  */
 export function computeOpenEndedElementScores(
   elements: ActivityElement[],
@@ -672,7 +673,9 @@ export function computeOpenEndedElementScores(
   const autoElements = elements.filter((el) => el.points > 0 && !isOpenEndedElement(el));
   const autoScore = scoreLiveAnswers(autoElements, attempt.answers);
   const openTotalMax = openElements.reduce((sum, el) => sum + el.points, 0);
-  const openEarnedTotal = Math.max(0, Math.min(openTotalMax, attempt.score - autoScore));
+  const totalMax = elements.reduce((sum, el) => sum + Math.max(0, el.points), 0);
+  const earnedPoints = Math.round((attempt.score * totalMax) / 100);
+  const openEarnedTotal = Math.max(0, Math.min(openTotalMax, earnedPoints - autoScore));
 
   if (openElements.length === 1) {
     return { [openElements[0].id]: openEarnedTotal };
@@ -1010,7 +1013,7 @@ export function buildLiveClassCsv(params: {
       : att.submittedAt
       ? submissionLabels.submitted
       : submissionLabels.saved;
-    const scoreText = att?.score !== undefined ? `${att.score}/${totalPoints}` : '';
+    const scoreText = att?.score !== undefined ? `${att.score}/100` : '';
     const activitySummary = groups
       .map((g) => {
         if (!att) return `${g.index + 1}. ${g.title}`;

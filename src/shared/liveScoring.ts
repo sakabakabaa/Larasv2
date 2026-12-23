@@ -1,4 +1,5 @@
 import type { ActivityElement, ActivityElementType } from '../types/lms';
+import { evaluateClosedTokenAnswer, getElementClosedTokenKey } from './liveClosedToken';
 
 /** Objective activity element types that can be deterministically auto-scored. */
 export const AUTO_GRADABLE_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new Set([
@@ -133,7 +134,18 @@ export function evaluateLiveAnswerKey(element: ActivityElement, answer: unknown)
   return exact(false);
 }
 
-/** The shared deterministic score used by live class submission in both runtimes. */
+/** Lists such as "1. JA, 2. NEIN" earn partial credit; any other keyed short answer is all or nothing. */
+function scoreKeyedShortAnswer(element: ActivityElement, answer: unknown): number {
+  const lines = getElementClosedTokenKey(element);
+  if (!lines) return evaluateLiveAnswerKey(element, answer).correct ? element.points : 0;
+  const { matchedCount, totalCount } = evaluateClosedTokenAnswer(lines, answer);
+  return totalCount > 0 ? Math.round((element.points * matchedCount) / totalCount) : 0;
+}
+
+/**
+ * Points earned on answers that have a key, plus poll participation. Written work, code and uploads earn nothing
+ * here: a lecturer scores them.
+ */
 export function scoreLiveAnswers(elements: ActivityElement[], answers: Record<string, unknown>): number {
   let score = 0;
   for (const element of elements) {
@@ -144,48 +156,13 @@ export function scoreLiveAnswers(elements: ActivityElement[], answers: Record<st
     }
     switch (element.type) {
       case 'short_answer':
-        if (evaluateLiveAnswerKey(element, answer).correct) {
-          score += element.points;
-        }
+        score += scoreKeyedShortAnswer(element, answer);
         break;
       case 'likert_poll': {
         const hasVote =
           (typeof answer === 'number' && Number.isFinite(answer)) ||
           (Array.isArray(answer) && answer.length > 0 && answer.every((v) => typeof v === 'number' && Number.isFinite(v)));
         if (element.points > 0 && hasVote) score += element.points;
-        break;
-      }
-      case 'code_math': {
-        const hasCode = typeof answer === 'string' && Boolean(answer.trim());
-        if (element.points > 0 && hasCode) score += Math.round(element.points * 0.85);
-        break;
-      }
-      case 'file_upload': {
-        const hasMedia = Boolean(
-          answer &&
-            typeof answer === 'object' &&
-            !Array.isArray(answer) &&
-            typeof (answer as Record<string, unknown>).mediaId === 'string' &&
-            String((answer as Record<string, unknown>).mediaId).trim()
-        );
-        if (element.points > 0 && hasMedia) score += Math.round(element.points * 0.85);
-        break;
-      }
-      case 'writing':
-      case 'reflection': {
-        const hasContent = typeof answer === 'string'
-          ? Boolean(answer.trim())
-          : Array.isArray(answer)
-            ? answer.some((part) => typeof part === 'string' && Boolean(part.trim()))
-            : Boolean(
-                answer &&
-                  typeof answer === 'object' &&
-                  !Array.isArray(answer) &&
-                  Object.values(answer as Record<string, unknown>).some(
-                    (part) => typeof part === 'string' && Boolean(part.trim())
-                  )
-              );
-        if (element.points > 0 && hasContent) score += Math.round(element.points * 0.85);
         break;
       }
       default:

@@ -138,7 +138,7 @@ export function createRealGradebookApi(): GradebookApi {
     },
     updateColumn(courseId, columnId, patch: GradebookColumnPatchInput, requestId) {
       return safeApiCall(async () => {
-        const res = await rawApiRequest<{ column: GradebookColumn; releaseCount: number }>(
+        const res = await rawApiRequest<{ column: GradebookColumn; releaseCount: number; skipped?: Array<{ submissionId: string; reason: string }> }>(
           `/api/courses/${encodeURIComponent(courseId)}/gradebook/columns/${encodeURIComponent(columnId)}`,
           { method: 'PATCH', body: patch, requestId }
         );
