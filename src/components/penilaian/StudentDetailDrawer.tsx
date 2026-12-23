@@ -672,17 +672,6 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                 )}
 
                 {/* Alternate empty-cell mode comparison (single quiet line) */}
-                {model.alternateEmptyMode && (
-                  <p className="text-xs text-[var(--text-ink-3)] font-mono tabular-nums">
-                    {model.alternateEmptyMode.mode === 'zero'
-                      ? t('penilaian.reportCard.altIfZero', {
-                          score: model.alternateEmptyMode.score.toFixed(1),
-                        })
-                      : t('penilaian.reportCard.altIfSkip', {
-                          score: model.alternateEmptyMode.score.toFixed(1),
-                        })}
-                  </p>
-                )}
 
                 {/* Slim covered weight progress bar */}
                 {model.coverage.total > 0 && (

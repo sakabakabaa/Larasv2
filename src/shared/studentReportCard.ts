@@ -107,11 +107,6 @@ export interface StudentReportCardModel {
   /** True when effective.finalPercentage >= PASS_LINE_PCT, false when below, null when ungraded or provisional in student mode. */
   passed: boolean | null;
   passLinePct: number;
-  /** Alternate empty-cell mode comparison line (null when overridden, equal, or student audience). */
-  alternateEmptyMode: {
-    mode: 'skip' | 'zero';
-    score: number;
-  } | null;
   coverage: ReportCardCoverage;
   groups: ReportCardGroup[];
   /** Lecturer only: graded items whose scores are not published to the student yet. */
@@ -456,23 +451,6 @@ export function buildStudentReportCardModel(params: {
     : rawEffective;
 
   const status = classifyStudentGradeStatus(row, columns, isStudent ? null : override);
-
-  // Alternate empty-cell mode comparison (lecturer only; hidden when overridden or equal)
-  const activeEmptyMode: 'skip' | 'zero' = course.emptyCellMode ?? 'skip';
-  const skipPct = isStudent
-    ? null
-    : computeEffectiveFinalGrade(row, override, 'skip').finalPercentage;
-  const zeroPct = isStudent
-    ? null
-    : computeEffectiveFinalGrade(row, override, 'zero').finalPercentage;
-  let alternateEmptyMode: StudentReportCardModel['alternateEmptyMode'] = null;
-  if (!isStudent && !effective.isOverridden && skipPct !== zeroPct) {
-    if (activeEmptyMode === 'skip' && zeroPct !== null) {
-      alternateEmptyMode = { mode: 'zero', score: zeroPct };
-    } else if (activeEmptyMode === 'zero' && skipPct !== null) {
-      alternateEmptyMode = { mode: 'skip', score: skipPct };
-    }
-  }
 
   // Hide other-class (notApplicable) items; for student audience also strictly strip unpublished columns.
   const hasHiddenUnpublishedColumn =
@@ -832,7 +810,6 @@ export function buildStudentReportCardModel(params: {
     hasUnpublishedNotice,
     passed,
     passLinePct: PASS_LINE_PCT,
-    alternateEmptyMode,
     coverage,
     groups,
     unpublishedCount,

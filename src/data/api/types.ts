@@ -48,6 +48,7 @@ import {
   CourseSection,
   RpsPlan,
   FileTagColor,
+  ClassGradebook,
   GradebookBulkAction,
   GradebookChangeSet,
   GradebookColumn,
@@ -57,6 +58,7 @@ import {
   GradebookEntry,
   GradebookEntryStatus,
   GradebookEvent,
+  HeldClassScore,
   GradeReleaseRecord,
   AdminAgreementReport,
   AssignmentGradingRule,
@@ -345,6 +347,7 @@ export interface WorkspacePayload {
   academicCalendarEvents?: AcademicCalendarEvent[];
   gradebookColumns?: GradebookColumn[];
   gradebookEntries?: GradebookEntry[];
+  classGradebooks?: ClassGradebook[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
   courseSections?: Record<string, WorkspaceCourseSection[]>;
@@ -1418,7 +1421,6 @@ export interface CoursesApi {
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
   setCourseCurriculumSemester(courseId: string, curriculumSemester: number | null, requestId: string): Promise<Result<{ course: Course }>>;
-  setEmptyCellMode(courseId: string, mode: 'skip' | 'zero', requestId: string): Promise<Result<{ course: Course }>>;
   setCourseArchived(courseId: string, archived: boolean, requestId: string): Promise<Result<{ course: Course }>>;
   setCourseMeeting(
     courseId: string,
@@ -2112,6 +2114,8 @@ export interface GradingApi {
 }
 
 export interface GradebookColumnUpsertInput {
+  /** Class whose grade book gets the column; null = students without a class. */
+  sectionId?: string | null;
   sourceType: GradebookColumnSourceType;
   sourceId?: string | null;
   kind?: GradebookColumnKind;
@@ -2162,17 +2166,6 @@ export interface GradebookChangeSetCreateInput {
   }>;
 }
 
-export interface GradebookCourseSummary {
-  courseId: string;
-  code: string;
-  title: string;
-  semester: string;
-  studentCount: number;
-  ungradedCount: number;
-  unreleasedCount: number;
-  averagePct: number | null;
-}
-
 export interface GradebookFinalOverride {
   courseId: string;
   studentId: string;
@@ -2200,12 +2193,13 @@ export interface GradebookComponentSyncColumnInput {
 }
 
 export interface GradebookComponentsSyncInput {
+  /** Class whose weights and columns are saved; null = students without a class. */
+  sectionId?: string | null;
   columns: GradebookComponentSyncColumnInput[];
   assessmentComponents: AssessmentComponent[];
 }
 
 export interface GradebookApi {
-  listCourseSummaries(): Promise<Result<{ summaries: GradebookCourseSummary[] }>>;
   listFinalOverrides(
     courseId: string
   ): Promise<Result<{ overrides: GradebookFinalOverride[] }>>;
@@ -2252,8 +2246,10 @@ export interface GradebookApi {
     action: GradebookBulkAction,
     requestId?: string
   ): Promise<Result<{ affectedCount: number; entries: GradebookEntry[] }>>;
+  /** Makes the grade book follow the RPS weights again (one class when sectionId is given). */
   syncRpsWeights(
     courseId: string,
+    sectionId: string | null | undefined,
     requestId?: string
   ): Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
   syncComponentsAndRps(
@@ -3064,12 +3060,20 @@ export interface CourseSectionsApi {
     courseId: string,
     input: { studentIds: string[]; sectionId: string | null },
     requestId: string
-  ): Promise<Result<CourseSectionsListing & { updated: number; sectionId: string | null }>>;
+  ): Promise<
+    Result<CourseSectionsListing & { updated: number; sectionId: string | null; heldScores?: HeldClassScore[] }>
+  >;
+  /** Brings manual scores that stayed in the previous class along to the new one. */
+  moveClassScores(
+    courseId: string,
+    studentIds: string[],
+    requestId: string
+  ): Promise<Result<{ moved: number; heldScores: HeldClassScore[] }>>;
   addStudent(
     courseId: string,
     input: { nim: string; sectionId?: string | null },
     requestId: string
-  ): Promise<Result<{ status: EnrollStudentStatus; student: AuthUser | null }>>;
+  ): Promise<Result<{ status: EnrollStudentStatus; student: AuthUser | null; heldScores?: HeldClassScore[] }>>;
   /** Drops (does not delete) the student from the course. */
   removeStudent(
     courseId: string,

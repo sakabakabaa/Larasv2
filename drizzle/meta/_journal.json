@@ -337,6 +337,13 @@
       "when": 1798012800000,
       "tag": "0047_foreign_key_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798099200000,
+      "tag": "0048_class_gradebooks",
+      "breakpoints": true
     }
   ]
 }

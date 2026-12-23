@@ -925,6 +925,8 @@ export async function releaseAssignmentSubmissionsInTransaction(
     assignmentId: string;
     titleOverride?: string;
     approvePendingFindings?: boolean;
+    /** Only these students' work (one class's grade book). Absent = everyone. */
+    studentIds?: string[];
     releasedById: string;
     releasedByName: string;
     now?: Date;
@@ -949,7 +951,8 @@ export async function releaseAssignmentSubmissionsInTransaction(
         eq(submissions.courseId, params.courseId),
         eq(submissions.assignmentId, params.assignmentId),
         eq(submissions.status, 'graded'),
-        eq(submissions.released, false)
+        eq(submissions.released, false),
+        params.studentIds ? inArray(submissions.studentId, params.studentIds) : undefined
       )
     )
     .orderBy(submissions.id);
@@ -1048,6 +1051,8 @@ export async function unreleaseAssignmentSubmissionsInTransaction(
     courseId: string;
     assignmentId: string;
     titleOverride?: string;
+    /** Only these students' work (one class's grade book). Absent = everyone. */
+    studentIds?: string[];
     actorId: string;
     actorName: string;
     reason?: string;
@@ -1066,7 +1071,8 @@ export async function unreleaseAssignmentSubmissionsInTransaction(
       and(
         eq(submissions.courseId, params.courseId),
         eq(submissions.assignmentId, params.assignmentId),
-        eq(submissions.released, true)
+        eq(submissions.released, true),
+        params.studentIds ? inArray(submissions.studentId, params.studentIds) : undefined
       )
     )
     .orderBy(submissions.id);

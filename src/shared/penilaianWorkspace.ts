@@ -320,25 +320,10 @@ export function resolveColumnKindGroup(col: Pick<ResolvedGradebookColumn, 'kind'
   return 'manual';
 }
 
-/**
- * Final grade shown for a student. 'official' (default) is the course's mode ('skip' or 'zero');
- * 'skip' and 'zero' pick one version for comparison. A lecturer override wins in every case.
- */
+/** Final grade shown for a student. A lecturer override wins. */
 export function computeEffectiveFinalGrade(
-  row: Pick<
-    ResolvedStudentRow,
-    | 'finalPercentage'
-    | 'letterGrade'
-    | 'mutu'
-    | 'finalPercentageSkip'
-    | 'letterGradeSkip'
-    | 'mutuSkip'
-    | 'finalPercentageZero'
-    | 'letterGradeZero'
-    | 'mutuZero'
-  >,
-  override?: FinalGradeOverrideRecord | null,
-  which: 'official' | 'skip' | 'zero' = 'official'
+  row: Pick<ResolvedStudentRow, 'finalPercentage' | 'letterGrade' | 'mutu'>,
+  override?: FinalGradeOverrideRecord | null
 ): EffectiveFinalGrade {
   if (override && Number.isFinite(override.score)) {
     const pct = roundOneDecimal(Math.max(0, Math.min(100, override.score)));
@@ -349,24 +334,6 @@ export function computeEffectiveFinalGrade(
       mutu: tier.mutu,
       isOverridden: true,
       overrideNote: override.note?.trim() || null,
-    };
-  }
-  if (which === 'skip') {
-    return {
-      finalPercentage: row.finalPercentageSkip,
-      letterGrade: row.letterGradeSkip,
-      mutu: row.mutuSkip,
-      isOverridden: false,
-      overrideNote: null,
-    };
-  }
-  if (which === 'zero') {
-    return {
-      finalPercentage: row.finalPercentageZero,
-      letterGrade: row.letterGradeZero,
-      mutu: row.mutuZero,
-      isOverridden: false,
-      overrideNote: null,
     };
   }
   return {
@@ -430,22 +397,6 @@ export function isEmptyCountedCell(
   if (cell.status === 'excused') return false;
   if (cell.needsGrading) return false;
   return zeroFillColumnIds.includes(columnId);
-}
-
-/**
- * Number of students whose final grade changes when the course switches between 'skip' and 'zero'.
- * Students with a lecturer final override are not counted: the override wins in both modes.
- */
-export function countStudentsAffectedByEmptyMode(
-  rows: readonly Pick<ResolvedStudentRow, 'finalPercentageSkip' | 'finalPercentageZero' | 'student'>[],
-  overridesByStudentId: ReadonlyMap<string, unknown>
-): number {
-  let count = 0;
-  for (const row of rows) {
-    if (overridesByStudentId.has(row.student.id)) continue;
-    if (row.finalPercentageSkip !== row.finalPercentageZero) count += 1;
-  }
-  return count;
 }
 
 export function classifyStudentGradeStatus(

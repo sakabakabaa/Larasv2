@@ -6,7 +6,6 @@ import {
   GradebookColumnPatchInput,
   GradebookColumnUpsertInput,
   GradebookComponentsSyncInput,
-  GradebookCourseSummary,
   GradebookEntryUpsertInput,
   GradebookFinalOverride,
   paginateArray,
@@ -20,7 +19,6 @@ import type {
   GradebookEntry,
   GradebookEvent,
 } from '../../../types/lms';
-import { buildCourseGradebook } from '../../../shared/gradebook';
 import { fetchWorkspaceCached } from './courses';
 
 const OVERRIDES_KEY_PREFIX = 'laras:penilaian:overrides:';
@@ -55,36 +53,6 @@ function writeLocalOverrides(courseId: string, list: GradebookFinalOverride[]): 
 
 export function createRealGradebookApi(): GradebookApi {
   return {
-    listCourseSummaries() {
-      return safeApiCall(async () => {
-        const ws = await fetchWorkspaceCached();
-        const summaries: GradebookCourseSummary[] = (ws.courses ?? []).map((course) => {
-          const ledger = buildCourseGradebook({
-            course,
-            students: ws.students ?? [],
-            assignments: ws.assignments ?? [],
-            submissions: ws.submissions ?? [],
-            liveSessions: ws.liveSessions ?? [],
-            attendance: ws.attendance ?? [],
-            persistedColumns: ws.gradebookColumns ?? [],
-            persistedEntries: ws.gradebookEntries ?? [],
-            viewerRole: 'dosen',
-          });
-          const ungradedCount = ledger.rows.filter((r) => r.finalPercentage === null).length;
-          return {
-            courseId: course.id,
-            code: course.code,
-            title: course.title,
-            semester: course.semester,
-            studentCount: ledger.rows.length,
-            ungradedCount,
-            unreleasedCount: ledger.totalUnreleasedCount,
-            averagePct: ledger.classAveragePct,
-          };
-        });
-        return { summaries };
-      });
-    },
     listFinalOverrides(courseId) {
       return safeApiCall(async () => ({
         overrides: readLocalOverrides(courseId),
@@ -176,11 +144,11 @@ export function createRealGradebookApi(): GradebookApi {
         return res;
       });
     },
-    syncRpsWeights(courseId, requestId) {
+    syncRpsWeights(courseId, sectionId, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<{ columns: GradebookColumn[]; syncedCount: number }>(
           `/api/courses/${encodeURIComponent(courseId)}/gradebook/sync-rps`,
-          { method: 'POST', requestId }
+          { method: 'POST', body: { sectionId }, requestId }
         );
         swrCache.invalidate('workspace');
         return res;

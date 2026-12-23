@@ -269,18 +269,12 @@ test('accept high-confidence for unassigned then without a class covers the rest
   assert.equal(rest.acceptedCount, 1, 'whole-assignment call still reaches the remaining class B student');
 });
 
-test('gradebook CSV export follows the class view and adds a Class column for All', async () => {
+test('gradebook CSV export holds one class and asks which class when none is named', async () => {
   const url = '/api/courses/bps-c1/gradebook/export?scope=summary';
-  const all = await req('bps-lec', 'GET', url);
-  assert.equal(all.status, 200);
-  const bytes = new Uint8Array(await all.arrayBuffer());
+  assert.equal((await req('bps-lec', 'GET', url)).status, 400);
+
+  const bytes = new Uint8Array(await (await req('bps-lec', 'GET', `${url}&section=${secA}`)).arrayBuffer());
   assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM is kept');
-  const allText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes).slice(1);
-  assert.ok(allText.startsWith('NIM,Nama Mahasiswa,Class,'));
-  const allLines = allText.split('\r\n');
-  assert.equal(allLines.length, 5, 'header plus four students');
-  assert.ok(allLines.some((l) => l.startsWith('BP0001,Siswa 1,A,')));
-  assert.ok(allLines.some((l) => l.startsWith('BP0004,Siswa 4,,')), 'unassigned has an empty class');
 
   const a = await (await req('bps-lec', 'GET', `${url}&section=${secA}`)).text();
   const aLines = a.split('\r\n');

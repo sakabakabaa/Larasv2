@@ -24,6 +24,7 @@ export const GlobalGradesView: React.FC = () => {
     attendance,
     gradebookColumns,
     gradebookEntries,
+    classGradebooks,
     studentSectionsByCourse,
     currentStudent,
     getCourseStudentAverage,
@@ -72,6 +73,7 @@ export const GlobalGradesView: React.FC = () => {
         attendance,
         persistedColumns: gradebookColumns,
         persistedEntries: gradebookEntries,
+        classGradebooks,
         viewerRole: 'mahasiswa',
         viewerStudentId: currentStudent.id,
       });
@@ -91,6 +93,7 @@ export const GlobalGradesView: React.FC = () => {
     attendance,
     gradebookColumns,
     gradebookEntries,
+    classGradebooks,
   ]);
 
   if (role !== 'mahasiswa') {

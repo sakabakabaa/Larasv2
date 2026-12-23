@@ -155,37 +155,29 @@ function rowOf(ledger: CourseGradebookLedger, studentId: string): ResolvedStuden
   return row;
 }
 
-test('an empty graded-by-others cell lowers the zero version below the skip version', () => {
-  // Ani: TGS 80 of 100 (tgs2 empty, but Bima scored tgs2), UTS 60. Skip: (80 + 60) / 2 = 70. Zero: TGS 80 of 200 = 40, (40 + 60) / 2 = 50.
+test('a missing score counts as 0 once somebody has a score in that column', () => {
+  // Ani: TGS 80 of 200 (no tgs2) = 40, UTS 60 -> 50.
   const ani = rowOf(run(), 's1');
-  assert.equal(ani.finalPercentageSkip, 70);
-  assert.equal(ani.finalPercentageZero, 50);
-  assert.ok(ani.finalPercentageZero! < ani.finalPercentageSkip!);
-  assert.equal(ani.letterGradeZero, percentToIndonesianGrade(50).letter);
-  assert.equal(ani.mutuZero, percentToIndonesianGrade(50).mutu);
-  assert.equal(ani.letterGradeSkip, percentToIndonesianGrade(70).letter);
-  assert.equal(ani.mutuSkip, percentToIndonesianGrade(70).mutu);
-
-  // A student with every cell filled has the same value in both versions.
-  const bima = rowOf(run(), 's2');
-  assert.equal(bima.finalPercentageSkip, 65);
-  assert.equal(bima.finalPercentageZero, 65);
+  assert.equal(ani.finalPercentage, 50);
+  assert.equal(ani.letterGrade, percentToIndonesianGrade(50).letter);
+  assert.equal(ani.mutu, percentToIndonesianGrade(50).mutu);
+  // Bima has every score.
+  assert.equal(rowOf(run(), 's2').finalPercentage, 65);
 });
+
 
 test('points fallback (no RPS weights) also zero-fills the empty cell', () => {
   const ledger = run({ course: makeCourse({}, false) });
-  // Ani: earned 80 + 60 = 140 of 200 (skip) or 300 (zero, tgs2 counted as 0).
+  // Ani: earned 80 + 60 = 140 of 300 (tgs2 counts as 0).
   const ani = rowOf(ledger, 's1');
-  assert.equal(ani.finalPercentageSkip, 70);
-  assert.equal(ani.finalPercentageZero, 46.7);
+  assert.equal(ani.finalPercentage, 46.7);
 });
 
 test('an excused cell is not zero-filled', () => {
   const entries = [...baseEntries(), entry('tgs2', 's1', null, 'excused')];
   const ani = rowOf(run({ entries }), 's1');
-  // Skip: TGS 80 of 100 = 80, UTS 60 -> 70. Zero must match because tgs2 is excused.
-  assert.equal(ani.finalPercentageSkip, 70);
-  assert.equal(ani.finalPercentageZero, 70);
+  // TGS 80 of 100 (tgs2 is excused), UTS 60 -> 70.
+  assert.equal(ani.finalPercentage, 70);
   assert.equal(ani.cellsByColumnId['tgs2'].status, 'excused');
   assert.equal(ani.cellsByColumnId['tgs2'].score, null);
 });
@@ -219,9 +211,7 @@ test('a submitted but ungraded assignment (needsGrading) is not zero-filled', ()
   assert.equal(ani.cellsByColumnId['c-asg'].needsGrading, true);
   assert.equal(ani.cellsByColumnId['c-asg'].score, null);
   // Column is in the zero-fill set (Bima scored it), but Ani's cell is waiting for grading, so it stays out.
-  assert.equal(ani.finalPercentageZero, ani.finalPercentageSkip);
-  assert.equal(ani.finalPercentageSkip, 70);
-  assert.equal(ani.finalPercentageZero, 70);
+  assert.equal(ani.finalPercentage, 70);
 });
 
 test('a column nobody has scored and that is unpublished is never zero-filled', () => {
@@ -230,10 +220,9 @@ test('a column nobody has scored and that is unpublished is never zero-filled', 
     entries: baseEntries(),
   });
   const without = run();
-  // Adding an unpublished UTS column that no student has scored must not change anyone's zero version.
+  // Adding an unpublished UTS column that no student has scored must not change anyone's final.
   for (const studentId of ['s1', 's2', 's3']) {
-    assert.equal(rowOf(withEmptyUas, studentId).finalPercentageZero, rowOf(without, studentId).finalPercentageZero, studentId);
-    assert.equal(rowOf(withEmptyUas, studentId).finalPercentageSkip, rowOf(without, studentId).finalPercentageSkip, studentId);
+    assert.equal(rowOf(withEmptyUas, studentId).finalPercentage, rowOf(without, studentId).finalPercentage, studentId);
   }
 });
 
@@ -256,11 +245,10 @@ test('an attendance column is never zero-filled', () => {
   const withAtt = run({ columns: [...baseColumns(), attendanceCol], entries });
   const without = run({ entries: baseEntries() });
   assert.equal(rowOf(withAtt, 's1').cellsByColumnId['c-att'].score, null);
-  assert.equal(rowOf(withAtt, 's1').finalPercentageZero, rowOf(without, 's1').finalPercentageZero);
-  assert.equal(rowOf(withAtt, 's1').finalPercentageSkip, rowOf(without, 's1').finalPercentageSkip);
+  assert.equal(rowOf(withAtt, 's1').finalPercentage, rowOf(without, 's1').finalPercentage);
 });
 
-test('lecturer override wins over both versions in every mode', () => {
+test('a lecturer override wins', () => {
   const row = rowOf(run(), 's1');
   const override: FinalGradeOverrideRecord = {
     courseId: 'c1',
@@ -270,24 +258,12 @@ test('lecturer override wins over both versions in every mode', () => {
     updatedAt: new Date(0).toISOString(),
   };
   const expected = percentToIndonesianGrade(93);
-  for (const which of [undefined, 'official', 'skip', 'zero'] as const) {
-    const eff = computeEffectiveFinalGrade(row, override, which);
-    assert.equal(eff.finalPercentage, 93, String(which));
-    assert.equal(eff.letterGrade, expected.letter, String(which));
-    assert.equal(eff.mutu, expected.mutu, String(which));
-    assert.equal(eff.isOverridden, true, String(which));
-    assert.equal(eff.overrideNote, 'Remedial exam', String(which));
-  }
-});
-
-test('which selects the skip or zero version when there is no override', () => {
-  const row = rowOf(run(), 's1');
-  assert.equal(computeEffectiveFinalGrade(row, null, 'skip').finalPercentage, 70);
-  assert.equal(computeEffectiveFinalGrade(row, null, 'zero').finalPercentage, 50);
-  assert.equal(computeEffectiveFinalGrade(row, null, 'zero').letterGrade, percentToIndonesianGrade(50).letter);
-  assert.equal(computeEffectiveFinalGrade(row, null, 'zero').isOverridden, false);
-  // Default (official) follows the course mode, which is 'skip' here.
-  assert.equal(computeEffectiveFinalGrade(row, null).finalPercentage, 70);
+  const eff = computeEffectiveFinalGrade(row, override);
+  assert.equal(eff.finalPercentage, 93);
+  assert.equal(eff.letterGrade, expected.letter);
+  assert.equal(eff.mutu, expected.mutu);
+  assert.equal(eff.isOverridden, true);
+  assert.equal(eff.overrideNote, 'Remedial exam');
 });
 
 test('student view never zero-fills a hidden placeholder (graded but unreleased)', () => {
@@ -321,68 +297,20 @@ test('student view never zero-fills a hidden placeholder (graded but unreleased)
   const bima = ledger.rows[0];
   assert.equal(bima.cellsByColumnId['c-asg'].published, false);
   assert.equal(bima.cellsByColumnId['c-asg'].score, null);
-  // Skip: TGS = tgs1 60 + tgs2 40 of 200 = 50 (hidden cell ignored), UTS 80 -> 65.
-  assert.equal(bima.finalPercentageSkip, 65);
-  // Zero: the hidden cell must not count as 0 (it would pull TGS to 50 of 300).
-  assert.equal(bima.finalPercentageZero, 65);
+  // TGS = tgs1 60 + tgs2 40 of 200 = 50 (hidden cell ignored), UTS 80 -> 65.
+  assert.equal(bima.finalPercentage, 65);
 });
 
-test('course mode zero makes the official final equal the zero version', () => {
-  const row = rowOf(run({ course: makeCourse({ emptyCellMode: 'zero' }) }), 's1');
-  assert.equal(row.finalPercentage, 50);
-  assert.equal(row.finalPercentage, row.finalPercentageZero);
-  assert.equal(row.letterGrade, row.letterGradeZero);
-  assert.equal(row.mutu, row.mutuZero);
-  // The skip version stays available for comparison.
-  assert.equal(row.finalPercentageSkip, 70);
-});
-
-test('default mode (undefined or skip) makes the official final equal the skip version', () => {
-  for (const course of [makeCourse(), makeCourse({ emptyCellMode: 'skip' })]) {
-    const row = rowOf(run({ course }), 's1');
-    assert.equal(row.finalPercentage, 70);
-    assert.equal(row.finalPercentage, row.finalPercentageSkip);
-    assert.equal(row.letterGrade, row.letterGradeSkip);
-    assert.equal(row.mutu, row.mutuSkip);
-  }
-});
-
-test('regression: default mode keeps the existing row values and shape of the old resolver', () => {
-  const ledger = run();
-  const ani = rowOf(ledger, 's1');
-  // Values the resolver returned before the zero version existed.
-  assert.equal(ani.finalPercentage, 70);
-  assert.equal(ani.letterGrade, percentToIndonesianGrade(70).letter);
-  assert.equal(ani.mutu, percentToIndonesianGrade(70).mutu);
-  assert.equal(ani.coveredWeightPct, 100);
-  assert.equal(ani.configuredWeightPct, 100);
-  assert.equal(ani.componentSubtotals.TGS.percentage, 80);
-  assert.equal(ani.componentSubtotals.TGS.scoredCount, 1);
-  assert.equal(ani.missingCount, 0);
-  assert.equal(ani.hasHiddenGraded, false);
-
-  // Explicit 'skip' and an absent setting produce the same rows.
-  const explicitSkip = run({ course: makeCourse({ emptyCellMode: 'skip' }) });
-  assert.deepEqual(explicitSkip.rows, ledger.rows);
-});
-
-test('zero mode makes componentSubtotals, coveredWeightPct and configuredWeightPct follow emptyCellMode', () => {
+test('component subtotals and covered weight include the missing scores', () => {
   // Ani scored tgs1 (80); Bima scored tgs1 (60), tgs2 (40), and uts (80).
-  // Ani has NO score in UTS, so skip covers only 50% (TGS) while zero fills UTS as 0 and covers 100%.
+  // Ani has NO score in UTS, so UTS counts as 0 and is covered.
   const entries = [
     entry('tgs1', 's1', 80),
     entry('tgs1', 's2', 60),
     entry('tgs2', 's2', 40),
     entry('uts', 's2', 80),
   ];
-  const skipAni = rowOf(run({ course: makeCourse({ emptyCellMode: 'skip' }), entries }), 's1');
-  assert.equal(skipAni.coveredWeightPct, 50);
-  assert.equal(skipAni.configuredWeightPct, 100);
-  assert.equal(skipAni.componentSubtotals.TGS.percentage, 80);
-  assert.equal(skipAni.componentSubtotals.UTS.percentage, null);
-  assert.equal(skipAni.componentSubtotals.UTS.scoredCount, 0);
-
-  const zeroAni = rowOf(run({ course: makeCourse({ emptyCellMode: 'zero' }), entries }), 's1');
+  const zeroAni = rowOf(run({ entries }), 's1');
   assert.equal(zeroAni.finalPercentage, 20);
   assert.equal(zeroAni.coveredWeightPct, 100);
   assert.equal(zeroAni.configuredWeightPct, 100);
@@ -396,9 +324,9 @@ test('a published column nobody has scored zero-fills in the lecturer view and t
   const columns = [...baseColumns(), manualCol('uas', 'UTS', { published: true })];
   const lecturer = run({ columns });
   const student = run({ columns, viewerRole: 'mahasiswa', viewerStudentId: 's1' });
-  // Same student, same data: the official zero version must agree between the two views.
-  assert.equal(rowOf(student, 's1').finalPercentageZero, rowOf(lecturer, 's1').finalPercentageZero);
-  assert.ok((rowOf(lecturer, 's1').finalPercentageZero ?? 0) < (rowOf(lecturer, 's1').finalPercentageSkip ?? 0));
+  // Same student, same data: the final must agree between the two views.
+  assert.equal(rowOf(student, 's1').finalPercentage, rowOf(lecturer, 's1').finalPercentage);
+  assert.ok((rowOf(lecturer, 's1').finalPercentage ?? 0) < rowOf(run(), 's1').finalPercentage!);
 });
 
 test('student view zero-fill does not need classmates data (single-student input)', () => {
@@ -415,7 +343,37 @@ test('student view zero-fill does not need classmates data (single-student input
     viewerRole: 'mahasiswa',
     viewerStudentId: 's1',
   });
-  assert.equal(rowOf(single, 's1').finalPercentageZero, rowOf(full, 's1').finalPercentageZero);
+  assert.equal(rowOf(single, 's1').finalPercentage, rowOf(full, 's1').finalPercentage);
+});
+
+const taskColumn = {
+  id: 'c-asg', courseId: 'c1', sourceType: 'assignment', sourceId: 'a1', title: 'Tugas Besar', componentCode: 'TGS',
+  maxPoints: 100, sortOrder: 20, published: false, locked: false, includeInTotal: true,
+} as GradebookColumn;
+
+test('a missed task counts as 0 from its deadline on, even when nobody has been graded', () => {
+  const at = (now: string, task: Partial<Assignment> = {}, submissions: Submission[] = []) =>
+    buildCourseGradebook({
+      course: makeCourse(),
+      students: studentProfiles,
+      assignments: [{ ...assignment, dueDate: '2026-03-10', dueTime: '12:00', ...task }],
+      submissions,
+      liveSessions: [],
+      attendance: [],
+      persistedColumns: [...baseColumns(), taskColumn],
+      persistedEntries: baseEntries(),
+      viewerRole: 'dosen',
+      now: new Date(now),
+    });
+  // Bima: TGS 60 + 40 of 200 = 50, UTS 80 -> 65. With the task as 0: 100 of 300 = 33.3 -> 56.7 (deadline 12:00 WIB = 05:00 UTC).
+  assert.equal(rowOf(at('2026-03-10T04:59:00Z'), 's2').finalPercentage, 65);
+  assert.equal(rowOf(at('2026-03-10T05:02:00Z'), 's2').finalPercentage, 56.7);
+  // Handed in, waiting for grading: not a 0.
+  assert.equal(rowOf(at('2026-03-11T00:00:00Z', {}, [sub('s2', 'submitted', undefined, false)]), 's2').finalPercentage, 65);
+  // A classmate graded early does not turn a task that is still open into a 0.
+  assert.equal(rowOf(at('2026-03-09T00:00:00Z', {}, [sub('s1', 'graded', 90, false)]), 's2').finalPercentage, 65);
+  // A task students never saw does not count.
+  assert.equal(rowOf(at('2026-03-11T00:00:00Z', { published: false }), 's2').finalPercentage, 65);
 });
 
 // ==========================================
@@ -472,7 +430,7 @@ const SINGLE_COMPONENT = [
   { code: 'LIVE', title: 'Live Class', weight: 100, kind: 'component' },
 ] as unknown as AssessmentComponent[];
 
-test('explicit sectionId on a live session skips other classes under emptyCellMode = zero while zero-filling absent students in the owning class', () => {
+test('explicit sectionId on a live session skips other classes while zero-filling absent students in the owning class', () => {
   const verstehen = makeLiveSession('live-v', 'Verstehen', {
     sectionId: 'sec-a',
     scheduledDate: '2026-03-09',
@@ -491,7 +449,7 @@ test('explicit sectionId on a live session skips other classes under emptyCellMo
   });
 
   const ledger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: multiClassStudents,
     assignments: [],
     submissions: [],
@@ -510,7 +468,7 @@ test('explicit sectionId on a live session skips other classes under emptyCellMo
   assert.equal(alya.cellsByColumnId[colS].notApplicable, true);
   assert.equal(alya.cellsByColumnId[colV].notApplicable, undefined);
   assert.equal(alya.finalPercentage, 100);
-  assert.equal(alya.finalPercentageZero, 100);
+  assert.equal(alya.finalPercentage, 100);
   assert.equal(isEmptyCountedCell(alya.cellsByColumnId[colS], colS, ledger.zeroFillColumnIds), false);
 
   // Kelas B: Verstehen is notApplicable, Schreiben counted; absent b2 gets 0 for Schreiben
@@ -522,11 +480,11 @@ test('explicit sectionId on a live session skips other classes under emptyCellMo
   assert.equal(dito.cellsByColumnId[colV].notApplicable, true);
   assert.equal(dito.cellsByColumnId[colS].notApplicable, undefined);
   assert.equal(dito.finalPercentage, 0);
-  assert.equal(dito.finalPercentageZero, 0);
+  assert.equal(dito.finalPercentage, 0);
   assert.equal(isEmptyCountedCell(dito.cellsByColumnId[colS], colS, ledger.zeroFillColumnIds), true);
 });
 
-test('auto-detected unscoped live_session skips non-participating class under emptyCellMode = zero while zero-filling absent classmates', () => {
+test('auto-detected unscoped live_session skips non-participating class while zero-filling absent classmates', () => {
   // Both sessions have sectionId: null
   const verstehen = makeLiveSession('live-v', 'Verstehen', {
     sectionId: null,
@@ -546,7 +504,7 @@ test('auto-detected unscoped live_session skips non-participating class under em
   });
 
   const ledger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: multiClassStudents,
     assignments: [],
     submissions: [],
@@ -564,15 +522,14 @@ test('auto-detected unscoped live_session skips non-participating class under em
   const alya = rowOf(ledger, 'a1');
   assert.equal(alya.cellsByColumnId[colS].notApplicable, true);
   assert.equal(alya.finalPercentage, 100);
-  assert.equal(alya.finalPercentageZero, 100);
-  assert.equal(alya.finalPercentageSkip, 100);
+  assert.equal(alya.finalPercentage, 100);
 
   // Kelas B: absent b2 still gets 0 for Schreiben, and Verstehen is skipped for Kelas B
   const dito = rowOf(ledger, 'b2');
   assert.equal(dito.cellsByColumnId[colV].notApplicable, true);
   assert.equal(dito.cellsByColumnId[colS].notApplicable, undefined);
   assert.equal(dito.finalPercentage, 0);
-  assert.equal(dito.finalPercentageZero, 0);
+  assert.equal(dito.finalPercentage, 0);
 
   // cici has 84 on Schreiben and is not penalized by Kelas A's Verstehen
   const cici = rowOf(ledger, 'b1');
@@ -605,7 +562,7 @@ test('auto-detection also recognizes participation via needsGrading attempt or l
   };
 
   const ledger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: multiClassStudents,
     assignments: [],
     submissions: [],
@@ -638,7 +595,7 @@ test('single-class course and brand-new live session never suppress zero-fill vi
   });
 
   const singleLedger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: singleClassStudents,
     assignments: [],
     submissions: [],
@@ -650,7 +607,7 @@ test('single-class course and brand-new live session never suppress zero-fill vi
   });
   const col1 = makeVirtualColumnId('live_session', 'live-1');
   assert.equal(rowOf(singleLedger, 'a2').cellsByColumnId[col1].notApplicable, undefined);
-  assert.equal(rowOf(singleLedger, 'a2').finalPercentageZero, 0);
+  assert.equal(rowOf(singleLedger, 'a2').finalPercentage, 0);
 
   // Brand-new unpublished session with 0 participants across all classes: nobody is marked notApplicable or zero-filled
   const brandNew = makeLiveSession('live-new', 'Upcoming Quiz', {
@@ -659,7 +616,7 @@ test('single-class course and brand-new live session never suppress zero-fill vi
     attempts: {},
   });
   const multiLedger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: multiClassStudents,
     assignments: [],
     submissions: [],
@@ -672,7 +629,7 @@ test('single-class course and brand-new live session never suppress zero-fill vi
   const colNew = makeVirtualColumnId('live_session', 'live-new');
   for (const s of multiClassStudents) {
     assert.equal(rowOf(multiLedger, s.id).cellsByColumnId[colNew].notApplicable, undefined);
-    assert.equal(rowOf(multiLedger, s.id).finalPercentageZero, null);
+    assert.equal(rowOf(multiLedger, s.id).finalPercentage, null);
   }
 
   // Direct pure helper check: single-class course always returns true
@@ -687,7 +644,7 @@ test('single-class course and brand-new live session never suppress zero-fill vi
   );
 });
 
-test('student view parity: activeSectionIds skips non-held live session for Kelas A even under emptyCellMode = zero', () => {
+test('student view parity: activeSectionIds skips non-held live session for Kelas A', () => {
   const verstehen = makeLiveSession('live-v', 'Verstehen', {
     sectionId: null,
     activeSectionIds: ['sec-a'],
@@ -707,7 +664,7 @@ test('student view parity: activeSectionIds skips non-held live session for Kela
   // Single-student payload (mirrors real student /api/workspace payload)
   const studentOnly = [makeSectionStudent('a1', 'Alya', 'sec-a', 'Kelas A')];
   const studentLedger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: studentOnly,
     assignments: [],
     submissions: [],
@@ -721,7 +678,7 @@ test('student view parity: activeSectionIds skips non-held live session for Kela
 
   // Lecturer full ledger for parity comparison
   const lecturerLedger = buildCourseGradebook({
-    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    course: makeCourse({ assessmentComponents: SINGLE_COMPONENT }),
     students: multiClassStudents,
     assignments: [],
     submissions: [],
@@ -746,6 +703,6 @@ test('student view parity: activeSectionIds skips non-held live session for Kela
 
   assert.equal(studentRow.cellsByColumnId[colS].notApplicable, true);
   assert.equal(studentRow.finalPercentage, 100);
-  assert.equal(studentRow.finalPercentageZero, 100);
+  assert.equal(studentRow.finalPercentage, 100);
   assert.equal(studentRow.finalPercentage, lecturerRow.finalPercentage);
 });

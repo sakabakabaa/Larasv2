@@ -2,6 +2,7 @@ import type {
   AssessmentComponent,
   Assignment,
   AttendanceSession,
+  ClassGradebook,
   Course,
   GradebookColumn,
   GradebookColumnKind,
@@ -13,14 +14,12 @@ import type {
   StudentProfile,
   Submission,
 } from '../types/lms';
+import { parseAssignmentDeadline } from './gradingRules';
 import { filterBySection, type SectionSelection } from './penilaianSort';
 
 // ==========================================
 // 1. INDONESIAN UNIVERSITY GRADING SCALE (UPI / DIKTI 9-TIER)
 // ==========================================
-/** How an empty score cell counts in the final grade. Course setting, default 'skip'. */
-export type EmptyCellMode = 'skip' | 'zero';
-
 export type IndonesianLetterGrade =
   | 'A'
   | 'A-'
@@ -68,6 +67,8 @@ export interface ResolvedGradebookColumn {
   id: string;
   persistedId: string | null;
   courseId: string;
+  /** Class whose grade book this column is in; null = students without a class, absent = whole course. */
+  bookSectionId?: string | null;
   sourceType: GradebookColumnSourceType;
   sourceId: string | null;
   title: string;
@@ -144,14 +145,6 @@ export interface ResolvedStudentRow {
   missingCount: number;
   /** True when student has graded scores not yet published (safe boolean for student notice). */
   hasHiddenGraded: boolean;
-  /** Final with empty cells ignored ('skip'). Same value as finalPercentage when the course mode is 'skip'. */
-  finalPercentageSkip: number | null;
-  letterGradeSkip: IndonesianLetterGrade | null;
-  mutuSkip: number | null;
-  /** Final with empty cells counted as 0 ('zero'), for columns somebody has scored. */
-  finalPercentageZero: number | null;
-  letterGradeZero: IndonesianLetterGrade | null;
-  mutuZero: number | null;
 }
 
 export interface ResolvedComponentGroup {
@@ -178,7 +171,7 @@ export interface CourseGradebookLedger {
   totalUnreleasedCount: number;
   /** Class average final percentage across students with a final score. */
   classAveragePct: number | null;
-  /** Column ids where an empty, counted cell is zero-filled in the 'zero' final version. */
+  /** Column ids where a missing score counts as 0 in the final grade. */
   zeroFillColumnIds: string[];
   /** Per-section list of column IDs that are not applicable to that section. */
   notApplicableColumnIdsBySection?: Record<string, string[]>;
@@ -195,6 +188,15 @@ export interface BuildCourseGradebookInput {
   persistedEntries: GradebookEntry[];
   viewerRole: 'dosen' | 'mahasiswa';
   viewerStudentId?: string;
+  /** Classes that have their own grade book. Empty or absent = one book for the whole course. */
+  classGradebooks?: readonly ClassGradebook[];
+  /**
+   * Which class's book to build; null = students without a class. When absent it follows the
+   * viewer (student view) or the only student given.
+   */
+  bookSectionId?: string | null;
+  /** Moment the deadlines are compared with. Defaults to now. */
+  now?: Date;
 }
 
 // ==========================================
@@ -389,9 +391,102 @@ function findLinkedAttendanceSessions(
 // ==========================================
 // 4. MAIN PURE LEDGER BUILDER
 // ==========================================
+/** The course as one class grades it: its own weights where it has them. */
+export function courseForClass(
+  course: Course,
+  classGradebooks: readonly ClassGradebook[] | undefined,
+  sectionId: string | null | undefined
+): Course {
+  const book = sectionId
+    ? classGradebooks?.find((b) => b.courseId === course.id && b.sectionId === sectionId)
+    : undefined;
+  if (!book || !book.assessmentComponents) return course;
+  return {
+    ...course,
+    assessmentComponents: book.assessmentComponents,
+  };
+}
+
+/** Classes whose students took part in a live session, from every signal the input holds. */
+function liveSessionClasses(
+  session: LiveClassSession,
+  input: BuildCourseGradebookInput,
+  attendance: readonly AttendanceSession[],
+  live: readonly LiveClassSession[]
+): Set<string> {
+  const out = new Set<string>((session.activeSectionIds ?? []).filter(Boolean));
+  const columnIds = new Set(
+    input.persistedColumns
+      .filter((c) => c.sourceType === 'live_session' && c.sourceId === session.id)
+      .map((c) => c.id)
+  );
+  const scored = new Set(
+    input.persistedEntries
+      .filter((e) => columnIds.has(e.columnId) && e.score !== null && e.status !== 'excused')
+      .map((e) => e.studentId)
+  );
+  const linked = findLinkedAttendanceSessions(session, live, attendance);
+  for (const student of input.students) {
+    if (!student.sectionId || out.has(student.sectionId)) continue;
+    const attended = linked.some(
+      ({ records }) => records[student.id] === 'present' || records[student.id] === 'late'
+    );
+    if (session.attempts[student.id] || scored.has(student.id) || attended) out.add(student.sectionId);
+  }
+  return out;
+}
+
+/**
+ * Narrows the input to one class's grade book: its students, its columns, its live sessions and
+ * its settings. Everything after this only ever sees that class, so classes cannot affect each other.
+ */
+function narrowToClassBook(input: BuildCourseGradebookInput): BuildCourseGradebookInput {
+  const { course } = input;
+  const books = (input.classGradebooks ?? []).filter((b) => b.courseId === course.id);
+  let sectionId = input.bookSectionId;
+  if (sectionId === undefined) {
+    if (books.length === 0) return input;
+    const only =
+      input.viewerRole === 'mahasiswa'
+        ? input.students.find((s) => s.id === input.viewerStudentId)
+        : input.students.length === 1
+        ? input.students[0]
+        : undefined;
+    if (!only) throw new Error('This course has one grade book per class; choose a class.');
+    sectionId = only.sectionId ?? null;
+  }
+  // A class without its own columns yet still reads the shared ones.
+  const columnSection = books.some((b) => b.sectionId === sectionId) ? sectionId : null;
+
+  const live = input.liveSessions.filter((s) => s.courseId === course.id);
+  const attendance = input.attendance.filter((a) => a.courseId === course.id);
+  const students = input.students.filter((s) => (s.sectionId ?? null) === sectionId);
+  return {
+    ...input,
+    bookSectionId: sectionId,
+    course: courseForClass(course, books, sectionId),
+    students,
+    assignments: input.assignments.filter((a) => !a.sectionId || a.sectionId === sectionId),
+    liveSessions: live.filter((session) => {
+      if (sectionId === null) return !session.sectionId;
+      if (session.sectionId) return session.sectionId === sectionId;
+      const classes = liveSessionClasses(session, input, attendance, live);
+      return classes.size === 0 || classes.has(sectionId);
+    }),
+    // Kept whole when it holds a record of one of these students (they may have changed class).
+    attendance: attendance.filter(
+      (a) => !a.sectionId || a.sectionId === sectionId || students.some((s) => a.records[s.id])
+    ),
+    persistedColumns: input.persistedColumns.filter(
+      (c) => c.courseId === course.id && (c.sectionId ?? null) === columnSection
+    ),
+  };
+}
+
 export function buildCourseGradebook(
-  input: BuildCourseGradebookInput
+  rawInput: BuildCourseGradebookInput
 ): CourseGradebookLedger {
+  const input = narrowToClassBook(rawInput);
   const {
     course,
     assignments,
@@ -609,6 +704,9 @@ export function buildCourseGradebook(
     });
   }
 
+  if (!isStudentView && input.bookSectionId !== undefined) {
+    for (const col of allColumns) col.bookSectionId = input.bookSectionId;
+  }
   allColumns.sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
 
   // Student privacy: strip unpublished columns completely from visible columns
@@ -869,18 +967,26 @@ export function buildCourseGradebook(
     }
   }
 
-  // 3) Final grades. Two versions: 'skip' (empty cells ignored) and 'zero' (empty cells count as 0).
+  // 3) Final grades
   const includedCols = visibleColumns.filter((c) => c.includeInTotal);
   const regularCols = includedCols.filter((c) => c.kind !== 'bonus');
   const bonusCols = includedCols.filter((c) => c.kind === 'bonus');
 
-  // Columns where an empty cell counts as 0 in the zero version: regular, in the total, not attendance,
-  // and either published or scored by at least one student. A column that is neither (e.g. UAS before the exam)
-  // is never zero-filled. A student's own view only holds that student's data, so it cannot see classmates'
-  // scores: there the rule is simply "the column is published" (students only see published columns).
+  // Columns where a missing score counts as 0. A task: once its deadline has passed, whether or not anyone
+  // has been graded, and never before. Anything without a deadline (UTS, UAS, live session): once it is
+  // published or somebody in the class has a score, so a UAS that has not taken place never counts.
+  // A student's own view cannot see classmates' scores, but it only holds published columns.
+  const now = (input.now ?? new Date()).getTime();
+  const assignmentById = new Map(courseAsgs.map((a) => [a.id, a]));
   const zeroFillColIds = new Set<string>();
   for (const col of regularCols) {
     if (col.sourceType === 'attendance') continue;
+    const task = col.sourceType === 'assignment' ? assignmentById.get(col.sourceId ?? '') : undefined;
+    const deadline = task?.published ? parseAssignmentDeadline(task.dueDate, task.dueTime) : null;
+    if (deadline) {
+      if (deadline.getTime() < now) zeroFillColIds.add(col.id);
+      continue;
+    }
     if (isStudentView || col.published) {
       zeroFillColIds.add(col.id);
       continue;
@@ -921,18 +1027,18 @@ export function buildCourseGradebook(
     }
 
     // Score that feeds the final for one column, or null when it does not count.
-    // zeroFill: an empty cell counts as 0 (never notApplicable, never excused, never waiting for grading, never a hidden placeholder).
-    const scoreForFinal = (col: ResolvedGradebookColumn, zeroFill: boolean): number | null => {
+    // A missing score counts as 0, but never when not applicable, excused, waiting for grading or a hidden placeholder.
+    const scoreForFinal = (col: ResolvedGradebookColumn): number | null => {
       const cell = cellsByColumnId[col.id];
       if (!cell || cell.notApplicable || cell.status === 'excused') return null;
       if (isStudentView && !cell.published) return null;
       if (cell.score !== null) return cell.score;
-      if (!zeroFill || !zeroFillColIds.has(col.id) || cell.needsGrading) return null;
+      if (!zeroFillColIds.has(col.id) || cell.needsGrading) return null;
       if (isStudentView && hiddenColIds.has(col.id)) return null;
       return 0;
     };
 
-    const computeFinal = (zeroFill: boolean) => {
+    const computeFinal = () => {
       const componentSubtotals: Record<string, ResolvedComponentSubtotal> = {};
 
       if (calculationMode === 'rps_weighted') {
@@ -946,7 +1052,7 @@ export function buildCourseGradebook(
           let scoredCount = 0;
 
           for (const col of compCols) {
-            const score = scoreForFinal(col, zeroFill);
+            const score = scoreForFinal(col);
             if (score === null) continue;
             const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
             const cappedScore = Math.max(0, Math.min(score, maxWithBonus));
@@ -1006,7 +1112,7 @@ export function buildCourseGradebook(
       let possiblePoints = 0;
       const anyExplicitWeight = regularCols.some((c) => typeof c.weight === 'number' && c.weight > 0);
       for (const col of regularCols) {
-        const score = scoreForFinal(col, zeroFill);
+        const score = scoreForFinal(col);
         if (score === null) continue;
         const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
         const cappedScore = Math.max(0, Math.min(score, maxWithBonus));
@@ -1035,27 +1141,19 @@ export function buildCourseGradebook(
       };
     };
 
-    const skip = computeFinal(false);
-    const zero = computeFinal(true);
-    const official = course.emptyCellMode === 'zero' ? zero : skip;
+    const final = computeFinal();
 
     return {
       student,
       cellsByColumnId,
-      componentSubtotals: official.componentSubtotals,
-      finalPercentage: official.finalPercentage,
-      letterGrade: official.letterGrade,
-      mutu: official.mutu,
-      coveredWeightPct: official.coveredWeightPct,
-      configuredWeightPct: official.configuredWeightPct,
+      componentSubtotals: final.componentSubtotals,
+      finalPercentage: final.finalPercentage,
+      letterGrade: final.letterGrade,
+      mutu: final.mutu,
+      coveredWeightPct: final.coveredWeightPct,
+      configuredWeightPct: final.configuredWeightPct,
       missingCount,
       hasHiddenGraded,
-      finalPercentageSkip: skip.finalPercentage,
-      letterGradeSkip: skip.letterGrade,
-      mutuSkip: skip.mutu,
-      finalPercentageZero: zero.finalPercentage,
-      letterGradeZero: zero.letterGrade,
-      mutuZero: zero.mutu,
     };
   });
 

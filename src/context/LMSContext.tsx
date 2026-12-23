@@ -31,6 +31,7 @@ import {
   GradebookColumn,
   GradebookCsvScope,
   GradebookEntry,
+  ClassGradebook,
   GradeReleaseRecord,
   LanguageCode,
   LegacyRoute,
@@ -215,6 +216,7 @@ interface WorkspacePayload {
   academicCalendarEvents?: AcademicCalendarEvent[];
   gradebookColumns?: GradebookColumn[];
   gradebookEntries?: GradebookEntry[];
+  classGradebooks?: ClassGradebook[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
   courseSections?: Record<string, WorkspaceCourseSection[]>;
@@ -348,6 +350,8 @@ interface LMSContextValue {
   academicCalendarEvents: AcademicCalendarEvent[];
   gradebookColumns: GradebookColumn[];
   gradebookEntries: GradebookEntry[];
+  /** Settings of the classes that have their own grade book. */
+  classGradebooks: ClassGradebook[];
   students: StudentProfile[];
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
@@ -382,7 +386,6 @@ interface LMSContextValue {
   saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
   setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
   setCourseCurriculumSemester: (courseId: string, curriculumSemester: number | null) => Promise<Course | null>;
-  setEmptyCellMode: (courseId: string, mode: 'skip' | 'zero', requestId?: string) => Promise<Result<void>>;
   setCourseArchived: (courseId: string, archived: boolean, requestId?: string) => Promise<Result<Course>>;
   setCourseMeeting: (
     courseId: string,
@@ -747,7 +750,8 @@ interface LMSContextValue {
     action: GradebookBulkAction
   ) => Promise<Result<{ affectedCount: number; entries: GradebookEntry[] }>>;
   syncGradebookWithRps: (
-    courseId: string
+    courseId: string,
+    sectionId?: string | null
   ) => Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
   syncGradebookComponentsAndRps: (
     courseId: string,
@@ -760,7 +764,7 @@ interface LMSContextValue {
   >;
   exportGradebookCsv: (
     courseId: string,
-    options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
+    options: { scope: GradebookCsvScope; delimiter?: ',' | ';'; sectionId?: string }
   ) => Promise<Result<{ csv: string; filename: string }>>;
 
   // Files & Folders (Berkas — Finder)
@@ -1131,6 +1135,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [academicCalendarEvents, setAcademicCalendarEvents] = useState<AcademicCalendarEvent[]>([]);
   const [gradebookColumns, setGradebookColumns] = useState<GradebookColumn[]>([]);
   const [gradebookEntries, setGradebookEntries] = useState<GradebookEntry[]>([]);
+  const [classGradebooks, setClassGradebooks] = useState<ClassGradebook[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [courseSectionsByCourse, setCourseSectionsByCourse] = useState<
@@ -1386,6 +1391,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAcademicCalendarEvents(data.academicCalendarEvents ?? []);
       setGradebookColumns(data.gradebookColumns ?? []);
       setGradebookEntries(data.gradebookEntries ?? []);
+      setClassGradebooks(data.classGradebooks ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
       setCourseSectionsByCourse(data.courseSections ?? {});
@@ -1410,6 +1416,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           academicCalendarEvents: data.academicCalendarEvents ?? [],
           gradebookColumns: data.gradebookColumns ?? [],
           gradebookEntries: data.gradebookEntries ?? [],
+          classGradebooks: data.classGradebooks ?? [],
           students: data.students ?? [],
           courseSections: data.courseSections ?? {},
           studentSections: data.studentSections ?? {},
@@ -1439,6 +1446,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAcademicCalendarEvents(cached.data.academicCalendarEvents ?? []);
           setGradebookColumns(cached.data.gradebookColumns ?? []);
           setGradebookEntries(cached.data.gradebookEntries ?? []);
+          setClassGradebooks(cached.data.classGradebooks ?? []);
           setStudents(cached.data.students ?? []);
           setCourseSectionsByCourse(cached.data.courseSections ?? {});
           setStudentSectionsByCourse(cached.data.studentSections ?? {});
@@ -2614,6 +2622,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           attendance,
           persistedColumns: gradebookColumns,
           persistedEntries: gradebookEntries,
+          classGradebooks,
           viewerRole: includeUnreleased ? 'dosen' : 'mahasiswa',
           viewerStudentId: targetStudent.id,
         });
@@ -2645,6 +2654,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       attendance,
       gradebookColumns,
       gradebookEntries,
+      classGradebooks,
     ]
   );
 
@@ -2787,19 +2797,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [pushToast]
   );
 
-  const setEmptyCellMode = useCallback(
-    async (courseId: string, mode: 'skip' | 'zero', requestId?: string): Promise<Result<void>> => {
-      try {
-        const data = unwrapResult(
-          await api.courses.setEmptyCellMode(courseId, mode, requestId ?? generateRequestId())
-        );
-        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
-        return { ok: true, data: undefined };
-      } catch (err) {
-        return { ok: false, error: reportApiError(err) };
-      }
+  const updateClassGradebook = useCallback(
+    (courseId: string, sectionId: string, patch: Partial<ClassGradebook>) => {
+      setClassGradebooks((prev) => {
+        const current = prev.find((b) => b.sectionId === sectionId) ?? {
+          courseId,
+          sectionId,
+          assessmentComponents: null,
+        };
+        return [...prev.filter((b) => b.sectionId !== sectionId), { ...current, ...patch }];
+      });
     },
-    [reportApiError]
+    []
   );
 
   const setCourseArchived = useCallback(
@@ -4843,6 +4852,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
       return createOrUpsertGradebookColumn(courseId, {
+        sectionId: col.bookSectionId,
         sourceType: col.sourceType,
         sourceId: col.sourceId,
         kind: col.kind,
@@ -4893,6 +4903,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setSubmissions((prev) =>
               prev.map((s) => {
                 if (s.assignmentId !== updated.sourceId || s.status !== 'graded') return s;
+                // Publishing in one class leaves the other classes' work as it is.
+                const studentClass = studentSectionsByCourse[courseId]?.[s.studentId]?.sectionId ?? null;
+                const inThisBook = updated.sectionId
+                  ? studentClass === updated.sectionId
+                  : !classGradebooks.some((b) => b.sectionId === studentClass);
+                if (!inThisBook) return s;
                 if (patch.published && heldBack.has(s.id)) return s;
                 return {
                   ...s,
@@ -4912,7 +4928,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
       return res;
     },
-    [gradebookColumns, pushToast, reportApiError]
+    [gradebookColumns, classGradebooks, studentSectionsByCourse, pushToast, reportApiError]
   );
 
   const deleteGradebookColumn = useCallback(
@@ -5052,10 +5068,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const syncGradebookWithRps = useCallback(
     async (
-      courseId: string
+      courseId: string,
+      sectionId?: string | null
     ): Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>> => {
-      const res = await api.gradebook.syncRpsWeights(courseId, generateRequestId());
+      const res = await api.gradebook.syncRpsWeights(courseId, sectionId, generateRequestId());
       if (res.ok) {
+        if (sectionId) updateClassGradebook(courseId, sectionId, { assessmentComponents: null });
         setGradebookColumns((prev) => [
           ...prev.filter((c) => c.courseId !== courseId),
           ...res.data.columns,
@@ -5093,6 +5111,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...prev.filter((c) => c.courseId !== courseId),
           ...res.data.columns,
         ]);
+        if (payload.sectionId) {
+          updateClassGradebook(courseId, payload.sectionId, {
+            assessmentComponents: res.data.assessmentComponents,
+          });
+          return res;
+        }
         setCourses((prev) =>
           prev.map((course) =>
             course.id === courseId
@@ -5112,7 +5136,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const exportGradebookCsv = useCallback(
     async (
       courseId: string,
-      options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
+      options: { scope: GradebookCsvScope; delimiter?: ',' | ';'; sectionId?: string }
     ): Promise<Result<{ csv: string; filename: string }>> => {
       const res = await api.gradebook.exportCsv(courseId, options);
       if (!res.ok) {
@@ -5753,6 +5777,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     academicCalendarEvents,
     gradebookColumns,
     gradebookEntries,
+    classGradebooks,
     students,
     currentStudent,
     remindedKeys,
@@ -5778,7 +5803,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveCourseRpsPlan,
     setCourseTerm,
     setCourseCurriculumSemester,
-    setEmptyCellMode,
     setCourseArchived,
     setCourseMeeting,
     setSectionMeeting,

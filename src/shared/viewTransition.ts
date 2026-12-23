@@ -3,7 +3,8 @@ export interface ViewTransitionOrigin {
   y: number;
 }
 
-export type ViewTransitionKind = 'reveal' | 'fade';
+/** `expand` also morphs the element marked `data-vt="grade-table"` (see index.css). */
+export type ViewTransitionKind = 'reveal' | 'fade' | 'expand';
 
 export interface ViewTransitionHandle {
   ready: Promise<void>;
@@ -217,7 +218,7 @@ export async function runWithViewTransition(
             pseudoElement: '::view-transition-new(root)',
           }
         );
-      } else {
+      } else if (kind === 'fade') {
         root.animate(
           {
             opacity: [0, 1],

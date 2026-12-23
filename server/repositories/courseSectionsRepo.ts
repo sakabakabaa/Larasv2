@@ -12,9 +12,11 @@ import {
   normalizeSectionName,
 } from '../../src/shared/courseSections.ts';
 import { formatCourseScheduleLabel } from '../../src/shared/calendarLayout.ts';
-import type { ClassMeeting } from '../../src/types/lms.ts';
+import type { ClassMeeting, HeldClassScore } from '../../src/types/lms.ts';
 import { normalizeOptionalMeetingRow } from './coursesRepo.ts';
 import { appendAudit } from './auditRepo.ts';
+import { gradebookColumns, gradebookEntries } from '../db/schema.ts';
+import { ensureClassGradebook, moveStudentsToTheirBook } from './classGradebooksRepo.ts';
 
 /** Any drizzle executor that can select/insert/update (the db itself or a transaction). */
 type Executor = Pick<ReturnType<typeof getDb>, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
@@ -282,6 +284,16 @@ export async function deleteSectionIfEmpty(
       .limit(1);
     if (attUse || liveUse) return { ok: false as const, code: 'in_use' as const };
 
+    // Scores of students who left stay in the class's book; never delete them along with the class.
+    const [scoreUse] = await tx
+      .select({ id: gradebookEntries.id })
+      .from(gradebookEntries)
+      .innerJoin(gradebookColumns, eq(gradebookColumns.id, gradebookEntries.columnId))
+      .where(eq(gradebookColumns.sectionId, sectionId))
+      .limit(1);
+    if (scoreUse) return { ok: false as const, code: 'in_use' as const };
+    await tx.delete(gradebookColumns).where(eq(gradebookColumns.sectionId, sectionId));
+
     // Dropped enrollments may still point at the section; the FK clears them (ON DELETE SET NULL).
     await tx.delete(courseSections).where(eq(courseSections.id, sectionId));
     return { ok: true as const, section: mapSection(current) };
@@ -289,7 +301,7 @@ export async function deleteSectionIfEmpty(
 }
 
 export type AssignStudentsResult =
-  | { ok: true; updated: number; section: CourseSectionRecord | null }
+  | { ok: true; updated: number; section: CourseSectionRecord | null; heldScores: HeldClassScore[] }
   | { ok: false; code: 'section_not_found' }
   | { ok: false; code: 'not_enrolled'; invalidStudentIds: string[] };
 
@@ -343,7 +355,9 @@ export async function assignStudentsToSection(
           inArray(enrollments.studentId, uniqueIds)
         )
       );
-    return { ok: true as const, updated: uniqueIds.length, section };
+    if (sectionId) await ensureClassGradebook(tx, courseId, sectionId);
+    const { held } = await moveStudentsToTheirBook(tx, courseId, uniqueIds);
+    return { ok: true as const, updated: uniqueIds.length, section, heldScores: held };
   });
 }
 
@@ -354,6 +368,7 @@ export type EnrollByNimResult =
       studentId: string;
       studentName: string;
       sectionId: string | null;
+      heldScores?: HeldClassScore[];
     }
   | { ok: false; code: 'no_account' }
   | { ok: false; code: 'section_not_found' };
@@ -411,6 +426,7 @@ export async function enrollStudentByNim(params: {
           updatedAt: now,
         })
         .onConflictDoNothing();
+      if (sectionId) await ensureClassGradebook(tx, params.courseId, sectionId);
       return {
         ok: true as const,
         status: 'enrolled' as const,
@@ -426,8 +442,11 @@ export async function enrollStudentByNim(params: {
           .update(enrollments)
           .set({ sectionId: params.sectionId!, updatedAt: now })
           .where(eq(enrollments.id, existing.id));
+        await ensureClassGradebook(tx, params.courseId, params.sectionId!);
+        const { held } = await moveStudentsToTheirBook(tx, params.courseId, [student.id]);
         return {
           ok: true as const,
+          heldScores: held,
           status: 'already_enrolled' as const,
           studentId: student.id,
           studentName: student.name,
@@ -448,8 +467,11 @@ export async function enrollStudentByNim(params: {
       .update(enrollments)
       .set({ status: 'active', sectionId, enrolledAt: now, updatedAt: now })
       .where(eq(enrollments.id, existing.id));
+    if (sectionId) await ensureClassGradebook(tx, params.courseId, sectionId);
+    const { held } = await moveStudentsToTheirBook(tx, params.courseId, [student.id]);
     return {
       ok: true as const,
+      heldScores: held,
       status: 'reactivated' as const,
       studentId: student.id,
       studentName: student.name,

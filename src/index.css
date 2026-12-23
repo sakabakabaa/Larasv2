@@ -518,6 +518,38 @@
   z-index: 2;
 }
 
+/* Full-screen grade table: lift the page column above the sidebar and top bar (z-30). */
+:has(> main [data-vt="grade-table"][aria-modal="true"]),
+main:has([data-vt="grade-table"][aria-modal="true"]) {
+  z-index: 40;
+}
+
+/* Grade table growing into full screen and back. Named only during that change, so theme switches ignore it. */
+:root[data-vt-kind="expand"] [data-vt="grade-table"] {
+  view-transition-name: grade-table;
+}
+
+::view-transition-group(grade-table) {
+  z-index: 3;
+  overflow: clip;
+  background: var(--bg-canvas);
+  animation-duration: var(--vt-duration, 320ms);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Only the frame moves: one table is visible, at its real size, never two overlapping. */
+::view-transition-old(grade-table) {
+  display: none;
+}
+
+::view-transition-new(grade-table) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: top left;
+  animation: none;
+}
+
 /* Honor in-app Reduced Motion override immediately */
 :root[data-reduced-motion="true"] *,
 :root[data-reduced-motion="true"] *::before,

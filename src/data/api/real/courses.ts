@@ -91,16 +91,6 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
-    setEmptyCellMode(courseId, mode, requestId) {
-      return safeApiCall(async () => {
-        const res = await rawApiRequest<any>(
-          `/api/courses/${encodeURIComponent(courseId)}/empty-cell-mode`,
-          { method: 'PATCH', body: { mode }, requestId }
-        );
-        swrCache.invalidate('workspace');
-        return res;
-      });
-    },
     setCourseArchived(courseId, archived, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

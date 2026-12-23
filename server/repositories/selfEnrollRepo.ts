@@ -21,6 +21,7 @@ import type {
   SelfEnrollMode,
 } from '../../src/types/lms';
 import { normalizeOptionalMeetingRow } from './coursesRepo.ts';
+import { ensureClassGradebook, moveStudentsToTheirBook } from './classGradebooksRepo.ts';
 
 const VALID_MODES = new Set<SelfEnrollMode>(['closed', 'open', 'code_required']);
 
@@ -328,6 +329,8 @@ export async function selfEnrollStudentInCourse(params: {
           updatedAt: now,
         })
         .where(eq(enrollments.id, existing.id));
+      if (chosenSection) await ensureClassGradebook(tx, course.id, chosenSection.id);
+      await moveStudentsToTheirBook(tx, course.id, [params.studentId]);
       return {
         ok: true,
         status: existing.status === 'dropped' ? 'reactivated' : 'enrolled',
@@ -360,6 +363,7 @@ export async function selfEnrollStudentInCourse(params: {
       const sectionId = current?.sectionId ?? null;
       return { ok: true, status: 'already_enrolled', sectionId, sectionName: cSections.find((s) => s.id === sectionId)?.name ?? null };
     }
+    if (chosenSection) await ensureClassGradebook(tx, course.id, chosenSection.id);
 
     return {
       ok: true,

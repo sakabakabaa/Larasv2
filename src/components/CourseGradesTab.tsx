@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { useLMS } from '../context/LMSContext';
 import { Course } from '../types/lms';
-import { buildCourseGradebook } from '../shared/gradebook';
+import { buildCourseGradebook, courseForClass } from '../shared/gradebook';
 import { useT } from '../i18n';
 import { DesktopOnlyGate } from './workspace';
 import { PenilaianWorkspace } from './penilaian';
@@ -16,6 +16,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     attendance,
     gradebookColumns,
     gradebookEntries,
+    classGradebooks,
     students,
     currentStudent,
     studentSectionsByCourse,
@@ -50,6 +51,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
       attendance,
       persistedColumns: gradebookColumns,
       persistedEntries: gradebookEntries,
+      classGradebooks,
       viewerRole: 'mahasiswa',
       viewerStudentId: currentStudent.id,
     });
@@ -65,6 +67,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     attendance,
     gradebookColumns,
     gradebookEntries,
+    classGradebooks,
   ]);
 
   const courseAssignments = useMemo(
@@ -94,7 +97,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     if (!studentLedger) return null;
     return (
       <GradebookStudentView
-        course={course}
+        course={courseForClass(course, classGradebooks, classGradebooks.find((b) => b.courseId === course.id)?.sectionId)}
         ledger={studentLedger}
         assignments={courseAssignments}
         submissions={studentSubmissions}

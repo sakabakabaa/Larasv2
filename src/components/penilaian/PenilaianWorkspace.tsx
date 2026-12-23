@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -19,6 +20,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type {
+  AssessmentComponent,
   Course,
   GradebookColumnKind,
   GradeReleaseAction,
@@ -35,6 +37,7 @@ import { LogoLoader } from '../states';
 import { AnimatedPopover } from '../motion';
 import {
   buildCourseGradebook,
+  courseForClass,
   type ResolvedGradebookColumn,
   type ResolvedStudentRow,
 } from '../../shared/gradebook';
@@ -44,15 +47,13 @@ import {
   type GradebookImportPlan,
 } from '../../shared/gradebookSpreadsheet';
 import {
-  scopeGradebookLedger,
-  withStudentSections,
+  type StudentSectionMap,
 } from '../../shared/gradebookClassView';
 import {
   type SectionSelection,
 } from '../../shared/penilaianSort';
 import {
   computePenilaianKpis,
-  countStudentsAffectedByEmptyMode,
   getCoursePublishState,
   isUasGradebookColumn,
   loadLastPenilaianCourseId,
@@ -80,6 +81,7 @@ import {
 import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
 import { useCourseSections } from '../course/useCourseSections';
 import { useStudentClassesState } from '../course/useStudentClasses';
+import { runWithViewTransition } from '../../shared/viewTransition';
 import { ClassScopeControl } from './ClassScopeControl';
 import {
   GradebookExportModal,
@@ -137,6 +139,14 @@ interface ConflictPromptState {
   attemptedScore: number | null;
 }
 
+/** Weights that count, in a comparable form. */
+const weightSignature = (components: readonly AssessmentComponent[] | null | undefined): string =>
+  (components ?? [])
+    .filter((c) => Number(c.weight) > 0)
+    .map((c) => `${c.code}|${c.title}|${c.weight}`)
+    .sort()
+    .join('\n');
+
 export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   embeddedCourseId,
   initialCourseId,
@@ -155,6 +165,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     attendance,
     gradebookColumns,
     gradebookEntries,
+    classGradebooks,
+    studentSectionsByCourse,
     releaseHistory,
     isOffline,
     navigate,
@@ -166,7 +178,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     deleteGradebookColumn,
     upsertGradebookEntry,
     syncGradebookComponentsAndRps,
-    setEmptyCellMode,
+    syncGradebookWithRps,
   } = useLMS();
   const t = useT();
   const { locale } = useI18n();
@@ -204,21 +216,94 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     });
   }, [embeddedCourseId, initialCourseId, courses]);
 
-  const activeCourse: Course | null = useMemo(() => {
+  const baseCourse: Course | null = useMemo(() => {
     if (mockMode === 'empty') return null;
     return courses.find((c) => c.id === selectedCourseId) ?? courses[0] ?? null;
   }, [courses, selectedCourseId, mockMode]);
 
   const courseHistory = useMemo(
-    () => (activeCourse ? releaseHistory.filter((h) => h.courseId === activeCourse.id) : []),
-    [releaseHistory, activeCourse]
+    () => (baseCourse ? releaseHistory.filter((h) => h.courseId === baseCourse.id) : []),
+    [releaseHistory, baseCourse]
   );
 
   const lecturerId = authUser?.id ?? 'lecturer';
   const [activeTab, setActiveTab] = useState<PenilaianTab>(initialTab);
-  const [selectedSection, setSelectedSection] = useState<SectionSelection>(
-    initialSectionId || 'all'
+  const [pickedSection, setPickedSection] = useState<SectionSelection>(initialSectionId || 'all');
+  // Class sections & student section membership
+  const { sections, ready: sectionsReady } = useCourseSections(baseCourse?.id ?? '', Boolean(baseCourse));
+  const { map: rosterClasses, status: rosterStatus } = useStudentClassesState(
+    baseCourse?.id ?? '',
+    Boolean(baseCourse)
   );
+  // Only the students enrolled in this course (the LMS list holds every student in the system).
+  // If the roster could not be loaded, fall back to the full list instead of showing nothing.
+  const rosterLoading = Boolean(baseCourse) && rosterStatus === 'loading';
+  const courseId = baseCourse?.id ?? '';
+  const studentClasses: StudentSectionMap = useMemo(
+    () =>
+      rosterStatus === 'ok' ? rosterClasses : new Map(Object.entries(studentSectionsByCourse[courseId] ?? {})),
+    [rosterStatus, rosterClasses, studentSectionsByCourse, courseId]
+  );
+  const courseStudents = useMemo(
+    () =>
+      (rosterStatus === 'ok' ? students.filter((s) => studentClasses.has(s.id)) : students).map((s) => {
+        const found = studentClasses.get(s.id);
+        return found ? { ...s, sectionId: found.sectionId, sectionName: found.sectionName } : s;
+      }),
+    [rosterStatus, students, studentClasses]
+  );
+
+  // One grade book per class. Classes without students have no grades to show yet.
+  const sectionCounts = useMemo(() => {
+    const bySectionId: Record<string, number> = {};
+    let unassigned = 0;
+    for (const s of courseStudents) {
+      if (s.sectionId) bySectionId[s.sectionId] = (bySectionId[s.sectionId] ?? 0) + 1;
+      else unassigned += 1;
+    }
+    return { total: courseStudents.length, unassigned, bySectionId };
+  }, [courseStudents]);
+  const gradedClasses = useMemo(() => {
+    const listed = sections.filter((s) => (sectionCounts.bySectionId[s.id] ?? 0) > 0);
+    if (listed.length > 0) return listed;
+    // The class list failed to load; the students still carry their class.
+    const names = new Map<string, string>();
+    for (const s of courseStudents) if (s.sectionId) names.set(s.sectionId, s.sectionName ?? s.sectionId);
+    return [...names].map(([id, name], sortOrder) => ({
+      id,
+      name,
+      sortOrder,
+      studentCount: sectionCounts.bySectionId[id] ?? 0,
+    }));
+  }, [sections, sectionCounts, courseStudents]);
+  const selectedSection: SectionSelection =
+    gradedClasses.length === 0
+      ? 'all'
+      : gradedClasses.some((s) => s.id === pickedSection) ||
+        (pickedSection === 'unassigned' && sectionCounts.unassigned > 0)
+      ? pickedSection
+      : gradedClasses[0].id;
+  const hasClassBooks = classGradebooks.some((b) => b.courseId === courseId);
+  const bookSectionId: string | null | undefined =
+    selectedSection === 'all'
+      ? hasClassBooks
+        ? null
+        : undefined
+      : selectedSection === 'unassigned'
+      ? null
+      : selectedSection;
+  const classBook = classGradebooks.find((b) => b.courseId === courseId && b.sectionId === bookSectionId);
+  // The course as this class grades it. RPS itself stays in baseCourse.
+  const activeCourse: Course | null = useMemo(
+    () => (baseCourse ? courseForClass(baseCourse, classGradebooks, bookSectionId) : null),
+    [baseCourse, classGradebooks, bookSectionId]
+  );
+  const weightsDifferFromRps = Boolean(
+    classBook?.assessmentComponents &&
+      weightSignature(classBook.assessmentComponents) !== weightSignature(baseCourse?.assessmentComponents)
+  );
+
+
   const [isExpanded, setIsExpanded] = useState<boolean>(() =>
     resolveInitialExpandedState({
       urlExpanded: initialExpanded,
@@ -233,7 +318,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   useEffect(() => {
     if (initialSectionId) {
-      setSelectedSection(initialSectionId);
+      setPickedSection(initialSectionId);
     }
   }, [initialSectionId]);
 
@@ -270,11 +355,19 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   const setExpandedMode = useCallback(
     (nextExpanded: boolean) => {
-      setIsExpanded(nextExpanded);
       saveExpandedPref(lecturerId, nextExpanded);
-      syncRoute(activeCourse?.id ?? '', selectedSection, activeTab, nextExpanded, true);
+      // The table grows from its place on the page into full screen, and shrinks back.
+      void runWithViewTransition(
+        () => {
+          flushSync(() => {
+            setIsExpanded(nextExpanded);
+            syncRoute(baseCourse?.id ?? '', selectedSection, activeTab, nextExpanded, true);
+          });
+        },
+        { kind: 'expand', durationMs: 320 }
+      );
     },
-    [lecturerId, syncRoute, activeCourse?.id, selectedSection, activeTab]
+    [lecturerId, syncRoute, baseCourse?.id, selectedSection, activeTab]
   );
 
   const handleToggleExpanded = useCallback(() => {
@@ -286,22 +379,24 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   useEffect(() => {
     if (didSyncInitialExpandedUrlRef.current) return;
     didSyncInitialExpandedUrlRef.current = true;
-    if (!isEmbedded && isExpanded && initialExpanded === undefined && activeTab === 'nilai' && activeCourse) {
-      syncRoute(activeCourse.id, selectedSection, activeTab, true, true);
+    if (!isEmbedded && isExpanded && initialExpanded === undefined && activeTab === 'nilai' && baseCourse) {
+      syncRoute(baseCourse.id, selectedSection, activeTab, true, true);
     }
-  }, [isEmbedded, isExpanded, initialExpanded, activeTab, activeCourse, selectedSection, syncRoute]);
+  }, [isEmbedded, isExpanded, initialExpanded, activeTab, baseCourse, selectedSection, syncRoute]);
 
   const handleCourseChange = (nextCourseId: string) => {
     setSelectedCourseId(nextCourseId);
-    setSelectedSection('all');
+    setPickedSection('all');
     setUnlockedPublishedEdits(false);
     setDrawerStudentId(null);
     syncRoute(nextCourseId, 'all', activeTab, isExpanded);
   };
 
   const handleSectionChange = (nextSection: SectionSelection) => {
-    setSelectedSection(nextSection);
-    syncRoute(activeCourse?.id ?? '', nextSection, activeTab, isExpanded);
+    setUnlockedPublishedEdits(false);
+    setDrawerStudentId(null);
+    setPickedSection(nextSection);
+    syncRoute(baseCourse?.id ?? '', nextSection, activeTab, isExpanded);
   };
 
   const handleTabChange = (nextTab: PenilaianTab) => {
@@ -310,22 +405,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     if (nextTab !== 'nilai' && isExpanded) {
       setIsExpanded(false);
     }
-    syncRoute(activeCourse?.id ?? '', selectedSection, nextTab, nextExpanded);
+    syncRoute(baseCourse?.id ?? '', selectedSection, nextTab, nextExpanded);
   };
-
-  // Class sections & student section membership
-  const { sections, ready: sectionsReady } = useCourseSections(activeCourse?.id ?? '', Boolean(activeCourse));
-  const { map: studentClasses, status: rosterStatus } = useStudentClassesState(
-    activeCourse?.id ?? '',
-    Boolean(activeCourse)
-  );
-  // Only the students enrolled in this course (the LMS list holds every student in the system).
-  // If the roster could not be loaded, fall back to the full list instead of showing nothing.
-  const rosterLoading = Boolean(activeCourse) && rosterStatus === 'loading';
-  const courseStudents = useMemo(
-    () => (rosterStatus === 'ok' ? students.filter((s) => studentClasses.has(s.id)) : students),
-    [rosterStatus, students, studentClasses]
-  );
 
   // Overrides state (loaded via GradebookApi with local persistence fallback)
   const [overrides, setOverrides] = useState<FinalGradeOverrideRecord[]>([]);
@@ -359,32 +440,24 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return map;
   }, [overrides]);
 
-  // Build gradebook ledger + class scoping
-  const fullLedger = useMemo(() => {
-    if (!activeCourse || rosterLoading) return null;
-    const studentsWithSections =
-      studentClasses.size > 0
-        ? courseStudents.map((s) => {
-            const found = studentClasses.get(s.id);
-            return found
-              ? { ...s, sectionId: found.sectionId, sectionName: found.sectionName }
-              : s;
-          })
-        : courseStudents;
-    const raw = buildCourseGradebook({
-      course: activeCourse,
-      students: studentsWithSections,
+  // The grade book of the chosen class: only its students, columns, live sessions and weights.
+  const classLedger = useMemo(() => {
+    if (!baseCourse || rosterLoading) return null;
+    return buildCourseGradebook({
+      course: baseCourse,
+      students: courseStudents,
       assignments,
       submissions,
       liveSessions,
       attendance,
       persistedColumns: gradebookColumns,
       persistedEntries: gradebookEntries,
-      viewerRole: role === 'mahasiswa' ? 'mahasiswa' : 'dosen',
+      classGradebooks,
+      bookSectionId,
+      viewerRole: 'dosen',
     });
-    return withStudentSections(raw, studentClasses);
   }, [
-    activeCourse,
+    baseCourse,
     rosterLoading,
     courseStudents,
     assignments,
@@ -393,78 +466,24 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     attendance,
     gradebookColumns,
     gradebookEntries,
-    role,
-    studentClasses,
+    classGradebooks,
+    bookSectionId,
   ]);
 
-  const scopedLedger = useMemo(() => {
-    if (!fullLedger) return null;
-    return scopeGradebookLedger(fullLedger, selectedSection);
-  }, [fullLedger, selectedSection]);
-
-  // Full course (not class-scoped): the confirm dialog counts every student who would change.
-  const emptyModeAffectedCount = useMemo(
-    () => (fullLedger ? countStudentsAffectedByEmptyMode(fullLedger.rows, overridesByStudentId) : 0),
-    [fullLedger, overridesByStudentId]
-  );
-
-  const handleEmptyCellModeChange = (next: 'skip' | 'zero') => {
-    if (next === emptyCellMode) return;
-    setEmptyModeTarget(next);
-  };
-
-  const handleConfirmEmptyMode = async () => {
-    if (!activeCourse || !emptyModeTarget) return;
-    setEmptyModeSaving(true);
-    const res = await setEmptyCellMode(activeCourse.id, emptyModeTarget);
-    setEmptyModeSaving(false);
-    if (res.ok) {
-      pushToast(
-        t(emptyModeTarget === 'zero' ? 'penilaian.emptyMode.successZero' : 'penilaian.emptyMode.successSkip'),
-        'success'
-      );
-      setEmptyModeTarget(null);
-    } else {
-      pushToast(t('penilaian.emptyMode.error'), 'error');
-    }
-  };
-
-  const sectionCounts = useMemo(() => {
-    const bySectionId: Record<string, number> = {};
-    for (const sec of sections) bySectionId[sec.id] = 0;
-    if (!fullLedger) {
-      return { total: 0, unassigned: 0, bySectionId };
-    }
-    let unassigned = 0;
-    for (const r of fullLedger.rows) {
-      const sid = r.student.sectionId;
-      if (sid && sid in bySectionId) {
-        bySectionId[sid] += 1;
-      } else if (!sid) {
-        unassigned += 1;
-      }
-    }
-    return {
-      total: fullLedger.rows.length,
-      unassigned,
-      bySectionId,
-    };
-  }, [fullLedger, sections]);
-
   const kpis = useMemo(() => {
-    if (!scopedLedger) return null;
-    return computePenilaianKpis(scopedLedger.rows, scopedLedger.columns, overridesByStudentId);
-  }, [scopedLedger, overridesByStudentId]);
+    if (!classLedger) return null;
+    return computePenilaianKpis(classLedger.rows, classLedger.columns, overridesByStudentId);
+  }, [classLedger, overridesByStudentId]);
 
   const komponenModel = useMemo(() => {
-    if (!activeCourse || !fullLedger) return null;
-    return buildKomponenModel(activeCourse, fullLedger);
-  }, [activeCourse, fullLedger]);
+    if (!activeCourse || !classLedger) return null;
+    return buildKomponenModel(activeCourse, classLedger);
+  }, [activeCourse, classLedger]);
 
   // Published status & post-release edit lock (Pre-UAS interim release stays unlocked)
   const publishState = useMemo(
-    () => (fullLedger ? getCoursePublishState(fullLedger.columns) : 'unpublished'),
-    [fullLedger]
+    () => (classLedger ? getCoursePublishState(classLedger.columns) : 'unpublished'),
+    [classLedger]
   );
   const isCoursePublished = publishState === 'published';
   const isPreUasPublished = publishState === 'pre_uas';
@@ -508,15 +527,12 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [publishMode, setPublishMode] = useState<'pre_uas' | 'final'>('pre_uas');
   const [selectedPublishColIds, setSelectedPublishColIds] = useState<Set<string>>(() => new Set());
-  // Empty-cell rule: the target mode waits in the confirm dialog until Apply.
-  const [emptyModeTarget, setEmptyModeTarget] = useState<'skip' | 'zero' | null>(null);
-  const [emptyModeSaving, setEmptyModeSaving] = useState(false);
-  const emptyCellMode: 'skip' | 'zero' = activeCourse?.emptyCellMode ?? 'skip';
   const [publishing, setPublishing] = useState(false);
   const [clearConfirmCol, setClearConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
   const [deleteConfirmCol, setDeleteConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
   const [deleteConfirmMainItem, setDeleteConfirmMainItem] = useState<KomponenMainItem | null>(null);
   const [savingColumn, setSavingColumn] = useState(false);
+  const [followRpsOpen, setFollowRpsOpen] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [rpsSyncState, setRpsSyncState] = useState<'synced' | 'saving' | 'error'>('synced');
   const rpsPulseTimerRef = useRef<number | null>(null);
@@ -552,9 +568,9 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   }, []);
 
   const drawerRow = useMemo(() => {
-    if (!drawerStudentId || !fullLedger) return null;
-    return fullLedger.rows.find((r) => r.student.id === drawerStudentId) ?? null;
-  }, [drawerStudentId, fullLedger]);
+    if (!drawerStudentId || !classLedger) return null;
+    return classLedger.rows.find((r) => r.student.id === drawerStudentId) ?? null;
+  }, [drawerStudentId, classLedger]);
 
   const courseAssignments = useMemo(
     () => (activeCourse ? assignments.filter((a) => a.courseId === activeCourse.id) : []),
@@ -727,6 +743,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       setSavingColumn(true);
       const ok = await runWithRpsPulse(async () => {
         const res = await syncGradebookComponentsAndRps(activeCourse.id, {
+          sectionId: bookSectionId,
           columns: syncColumns,
           assessmentComponents,
         });
@@ -739,7 +756,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       setSavingColumn(false);
       return ok;
     },
-    [activeCourse, runWithRpsPulse, syncGradebookComponentsAndRps, pushToast]
+    [activeCourse, bookSectionId, runWithRpsPulse, syncGradebookComponentsAndRps, pushToast]
   );
 
   const closeComponentModal = useCallback(() => {
@@ -926,7 +943,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
       const linkedAsgId = payload.source === 'assignment' ? payload.assignment?.id ?? null : null;
       const existingAsgCol = linkedAsgId
-        ? fullLedger?.columns.find(
+        ? classLedger?.columns.find(
             (c) => c.sourceType === 'assignment' && c.sourceId === linkedAsgId
           ) ?? null
         : null;
@@ -1003,6 +1020,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       setSavingColumn(true);
       const ok = await runWithRpsPulse(async () => {
         const res = await syncGradebookComponentsAndRps(activeCourse.id, {
+          sectionId: bookSectionId,
           columns: syncColumns,
           assessmentComponents,
         });
@@ -1020,7 +1038,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     },
     [
       activeCourse,
-      fullLedger,
+      bookSectionId,
+      classLedger,
       komponenModel,
       persistKomponenMutation,
       closeComponentModal,
@@ -1085,6 +1104,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
     const ok = await runWithRpsPulse(async () => {
       const res = await syncGradebookComponentsAndRps(activeCourse.id, {
+        sectionId: bookSectionId,
         columns: syncColumns,
         assessmentComponents,
       });
@@ -1101,7 +1121,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   };
 
   const handleConfirmClearColumn = async () => {
-    if (!activeCourse || !clearConfirmCol || !fullLedger) return;
+    if (!activeCourse || !clearConfirmCol || !classLedger) return;
     setSavingColumn(true);
     let colId = clearConfirmCol.persistedId ?? clearConfirmCol.id;
     if (!clearConfirmCol.persistedId) {
@@ -1113,7 +1133,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       }
       colId = ensured.data.column.id;
     }
-    for (const row of fullLedger.rows) {
+    for (const row of classLedger.rows) {
       const cell = row.cellsByColumnId[clearConfirmCol.id];
       if (cell && (cell.score !== null || cell.status !== 'normal')) {
         await upsertGradebookEntry(activeCourse.id, colId, row.student.id, {
@@ -1170,8 +1190,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   };
 
   const openPublishModal = () => {
-    if (!fullLedger) return;
-    const cols = fullLedger.columns;
+    if (!classLedger) return;
+    const cols = classLedger.columns;
     const hasUas = cols.some(isUasGradebookColumn);
     const nonUasIds = cols.filter((c) => !isUasGradebookColumn(c)).map((c) => c.id);
     const currentlyPublishedIds = cols.filter((c) => c.published).map((c) => c.id);
@@ -1193,16 +1213,16 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   // Publish course columns (either Pre-UAS selective release or Final all-column release)
   const handleConfirmPublish = async () => {
-    if (!activeCourse || !fullLedger || !scopedLedger) return;
-    const wasPublishedBefore = fullLedger.columns.some((c) => c.published);
+    if (!activeCourse || !classLedger) return;
+    const wasPublishedBefore = classLedger.columns.some((c) => c.published);
     const targetIds =
       publishMode === 'final'
-        ? new Set(fullLedger.columns.map((c) => c.id))
+        ? new Set(classLedger.columns.map((c) => c.id))
         : selectedPublishColIds;
 
     setPublishing(true);
     let publishedColsCount = 0;
-    for (const col of fullLedger.columns) {
+    for (const col of classLedger.columns) {
       const desiredPublished = targetIds.has(col.id);
       if (desiredPublished) publishedColsCount += 1;
       if (col.persistedId && col.published === desiredPublished) continue;
@@ -1218,7 +1238,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     setPublishing(false);
     setPublishConfirmOpen(false);
     setUnlockedPublishedEdits(false);
-    const studentCount = scopedLedger.rows.length;
+    const studentCount = classLedger.rows.length;
     pushToast(
       publishMode === 'pre_uas'
         ? t('penilaian.release.preUasToast', {
@@ -1238,10 +1258,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   // Multi-format Export (.xlsx and .csv) with 4 presets
   const handleExportRequest = async (req: GradebookExportRequest) => {
-    if (!activeCourse || !fullLedger) return;
+    if (!activeCourse || !classLedger) return;
     setExportingCsv(true);
     try {
-      const model = buildGradebookExportModel(fullLedger, {
+      const model = buildGradebookExportModel(classLedger, {
         preset: req.preset,
         section: req.section,
         overridesByStudentId,
@@ -1278,8 +1298,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   // One-click Import Template download from Import Wizard Step 1
   const handleDownloadImportTemplate = async () => {
-    if (!activeCourse || !fullLedger) return;
-    const model = buildGradebookExportModel(fullLedger, {
+    if (!activeCourse || !classLedger) return;
+    const model = buildGradebookExportModel(classLedger, {
       preset: 'template',
       section: selectedSection,
       templatePrefill: false,
@@ -1307,7 +1327,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       onProgress: (p: GradebookImportApplyProgress) => void;
     }
   ): Promise<GradebookImportApplyResult> => {
-    if (!activeCourse || !fullLedger) {
+    if (!activeCourse || !classLedger) {
       return { createdColumns: 0, savedEntries: 0, failedEntries: 0 };
     }
     if (options.unlockConfirmed && isGradesLocked) {
@@ -1323,12 +1343,13 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
     // Resolve persisted column IDs for both newly created and existing mapped manual columns
     const resolvedColumnIdByColIndex = new Map<number, string>();
-    const ledgerColById = new Map(fullLedger.columns.map((c) => [c.id, c]));
+    const ledgerColById = new Map(classLedger.columns.map((c) => [c.id, c]));
 
     for (const mapping of plan.activeMappings) {
       if (mapping.action === 'create') {
         options.onProgress({ completed, total: totalOps, phase: 'columns' });
         const created = await createOrUpsertGradebookColumn(activeCourse.id, {
+          sectionId: bookSectionId,
           title: mapping.newTitle.trim(),
           kind: 'manual',
           sourceType: 'manual',
@@ -1428,7 +1449,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         res.data.override,
       ]);
       const studentName =
-        fullLedger?.rows.find((r) => r.student.id === studentId)?.student.name ?? '';
+        classLedger?.rows.find((r) => r.student.id === studentId)?.student.name ?? '';
       pushToast(t('penilaian.drawer.overrideSaved', { name: studentName }), 'success');
       stampSaved();
     } else {
@@ -1444,7 +1465,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     if (res.ok) {
       setOverrides((prev) => prev.filter((o) => o.studentId !== studentId));
       const studentName =
-        fullLedger?.rows.find((r) => r.student.id === studentId)?.student.name ?? '';
+        classLedger?.rows.find((r) => r.student.id === studentId)?.student.name ?? '';
       pushToast(t('penilaian.drawer.overrideCleared', { name: studentName }), 'info');
       stampSaved();
     } else {
@@ -1458,7 +1479,21 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return sections.find((s) => s.id === selectedSection)?.name ?? selectedSection;
   }, [selectedSection, sections, t]);
 
-  const showSkeleton = (loadingOverrides || rosterLoading) && !scopedLedger;
+  const bookLabel = activeCourse
+    ? [`${activeCourse.code} ${activeCourse.title}`, selectedSection !== 'all' ? activeClassScopeLabel : '']
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+
+  const handleFollowRps = async () => {
+    if (!activeCourse) return;
+    setSavingColumn(true);
+    const res = await syncGradebookWithRps(activeCourse.id, bookSectionId);
+    setSavingColumn(false);
+    if (res.ok) setFollowRpsOpen(false);
+  };
+
+  const showSkeleton = (loadingOverrides || rosterLoading) && !classLedger;
 
   const hasWorkspaceOverlayOpen = Boolean(
     drawerStudentId ||
@@ -1479,10 +1514,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       mockMode !== 'error' &&
       !loadError &&
       !showSkeleton &&
-      scopedLedger &&
+      classLedger &&
       activeTab === 'nilai' &&
-      scopedLedger.rows.length > 0 &&
-      scopedLedger.columns.length > 0
+      classLedger.rows.length > 0 &&
+      classLedger.columns.length > 0
   );
   const effectiveExpanded = isExpanded && canShowSpreadsheet;
 
@@ -1549,16 +1584,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     navigate(target);
   }, [buildLiveAttemptRoute, navigate]);
 
-  // Smooth 150ms fade/scale entry (respects prefers-reduced-motion via Tailwind motion-reduce)
-  const [focusSettled, setFocusSettled] = useState<boolean>(effectiveExpanded);
   useEffect(() => {
-    if (!effectiveExpanded) {
-      setFocusSettled(false);
-      setFocusMoreMenuOpen(false);
-      return;
-    }
-    const raf = window.requestAnimationFrame(() => setFocusSettled(true));
-    return () => window.cancelAnimationFrame(raf);
+    if (!effectiveExpanded) setFocusMoreMenuOpen(false);
   }, [effectiveExpanded]);
 
   // Lock body scroll while focus mode overlay is active and restore on exit/unmount
@@ -1767,16 +1794,27 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                     ? 'bg-[var(--semantic-warning)] animate-pulse'
                     : rpsSyncState === 'error'
                     ? 'bg-[var(--semantic-danger)]'
+                    : weightsDifferFromRps
+                    ? 'bg-[var(--semantic-info)]'
                     : 'bg-[var(--semantic-success)]'
                 }`}
                 aria-hidden="true"
               />
               {rpsSyncState === 'saving'
-                ? t('penilaian.rpsSync.saving')
+                ? t(bookSectionId ? 'penilaian.rpsSync.savingClass' : 'penilaian.rpsSync.saving')
                 : rpsSyncState === 'error'
-                ? t('penilaian.rpsSync.error')
-                : t('penilaian.rpsSync.synced')}
+                ? t(bookSectionId ? 'penilaian.rpsSync.errorClass' : 'penilaian.rpsSync.error')
+                : t(weightsDifferFromRps ? 'penilaian.rpsSync.differs' : 'penilaian.rpsSync.synced')}
             </span>
+            {weightsDifferFromRps && (
+              <button
+                type="button"
+                onClick={() => setFollowRpsOpen(true)}
+                className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
+              >
+                {t('penilaian.rpsSync.follow')}
+              </button>
+            )}
             {isEmbedded && (
               <button
                 type="button"
@@ -1798,22 +1836,31 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           <p className="text-xs text-[var(--text-ink-3)]">{t('penilaian.subtitle')}</p>
         </div>
 
-        {/* Right Header Controls: Course Picker, Import, Export, Add Grade, More */}
+        {/* Right Header Controls: Course and Class Picker, Import, Export, Add Grade, More */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {!isEmbedded && (
-            <Select
-              aria-label={t('penilaian.coursePickerLabel')}
-              value={activeCourse.id}
-              onChange={(e) => handleCourseChange(e.target.value)}
-              className="max-w-xs px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-            >
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} · {c.title}
-                </option>
-              ))}
-            </Select>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!isEmbedded && (
+              <Select
+                aria-label={t('penilaian.coursePickerLabel')}
+                value={activeCourse.id}
+                onChange={(e) => handleCourseChange(e.target.value)}
+                className="max-w-xs px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.title}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <ClassScopeControl
+              sections={gradedClasses}
+              counts={sectionCounts}
+              value={selectedSection}
+              onChange={handleSectionChange}
+              ready={sectionsReady}
+            />
+          </div>
 
           <button
             type="button"
@@ -1983,13 +2030,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </nav>
 
           <div className="pb-2 flex flex-wrap items-center gap-3">
-            <ClassScopeControl
-              sections={sections}
-              counts={sectionCounts}
-              value={selectedSection}
-              onChange={handleSectionChange}
-              ready={sectionsReady}
-            />
             <SaveStatus
               status={saveStatus}
               pendingCount={offlineQueue.length}
@@ -2032,7 +2072,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
           <button
             type="button"
-            disabled={!scopedLedger || scopedLedger.rows.length === 0 || publishing}
+            disabled={!classLedger || classLedger.rows.length === 0 || publishing}
             onClick={openPublishModal}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50"
           >
@@ -2047,8 +2087,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       {/* TAB BODY */}
       {showSkeleton ? (
         <LogoLoader embedded label={t('states.loading.penilaian')} minHeightClass="min-h-[320px]" />
-      ) : !scopedLedger ? null : activeTab === 'nilai' ? (
-        scopedLedger.rows.length === 0 ? (
+      ) : !classLedger ? null : activeTab === 'nilai' ? (
+        classLedger.rows.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center space-y-2.5">
             <Users className="w-7 h-7 text-[var(--text-ink-3)] mx-auto" />
             <h2 className="text-sm font-semibold text-[var(--text-ink)]">
@@ -2058,7 +2098,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               {t('penilaian.state.noStudentsBody')}
             </p>
           </div>
-        ) : scopedLedger.columns.length === 0 ? (
+        ) : classLedger.columns.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center space-y-3">
             <h2 className="text-sm font-semibold text-[var(--text-ink)]">
               {t('penilaian.komponen.emptyTitle')}
@@ -2089,21 +2129,20 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         ) : (
           <div
             ref={spreadsheetShellRef}
+            data-vt="grade-table"
             role={effectiveExpanded ? 'dialog' : undefined}
             aria-modal={effectiveExpanded ? true : undefined}
             aria-label={
               effectiveExpanded
                 ? t('penilaian.expand.dialogAria', {
-                    course: `${activeCourse.code} ${activeCourse.title}`,
+                    course: bookLabel,
                     classScope: activeClassScopeLabel,
                   })
                 : undefined
             }
             className={
               effectiveExpanded
-                ? `fixed inset-0 top-[var(--impersonation-bar-h)] z-40 bg-[var(--bg-canvas)] flex flex-col overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${
-                    focusSettled ? 'opacity-100' : 'opacity-0 scale-[0.992]'
-                  }`
+                ? 'fixed inset-0 top-[var(--impersonation-bar-h)] z-40 bg-[var(--bg-canvas)] flex flex-col overflow-hidden'
                 : 'relative'
             }
           >
@@ -2119,7 +2158,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                   </span>
                   <ClassScopeControl
                     compact
-                    sections={sections}
+                    sections={gradedClasses}
                     counts={sectionCounts}
                     value={selectedSection}
                     onChange={handleSectionChange}
@@ -2196,7 +2235,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                     >
                         <button
                           type="button"
-                          disabled={!scopedLedger || scopedLedger.rows.length === 0 || publishing}
+                          disabled={!classLedger || classLedger.rows.length === 0 || publishing}
                           onClick={() => {
                             setFocusMoreMenuOpen(false);
                             openPublishModal();
@@ -2303,9 +2342,9 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               ref={spreadsheetHandleRef}
               course={activeCourse}
               lecturerId={lecturerId}
-              rows={scopedLedger.rows}
-              columns={scopedLedger.columns}
-              sections={sections}
+              rows={classLedger.rows}
+              columns={classLedger.columns}
+              sections={gradedClasses}
               overridesByStudentId={overridesByStudentId}
               isGradesLocked={isGradesLocked}
               isExpanded={effectiveExpanded}
@@ -2328,12 +2367,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               }}
               onRequestClearColumn={(col) => setClearConfirmCol(col)}
               onRequestDeleteColumn={(col) => setDeleteConfirmCol(col)}
-              sectionSelection={selectedSection}
-              onSectionChange={handleSectionChange}
-              sectionCounts={sectionCounts}
-              emptyCellMode={emptyCellMode}
-              onEmptyCellModeChange={handleEmptyCellModeChange}
-              zeroFillColumnIds={scopedLedger.zeroFillColumnIds}
+              zeroFillColumnIds={classLedger.zeroFillColumnIds}
               onOpenAssignment={(assignmentId) =>
                 navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId })
               }
@@ -2349,7 +2383,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       ) : activeTab === 'komponen' ? (
         <PenilaianKomponenTab
           course={activeCourse}
-          ledger={scopedLedger}
+          ledger={classLedger}
           applyingPreset={applyingPreset}
           savingComponents={savingColumn}
           onOpenAddModal={openAddComponentModal}
@@ -2367,8 +2401,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         />
       ) : (
         <PenilaianAnalitikTab
-          rows={scopedLedger.rows}
-          columns={scopedLedger.columns}
+          rows={classLedger.rows}
+          columns={classLedger.columns}
           overridesByStudentId={overridesByStudentId}
           onSelectStudent={(row) => setDrawerStudentId(row.student.id)}
         />
@@ -2432,7 +2466,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         open={Boolean(drawerRow)}
         course={activeCourse}
         row={drawerRow}
-        columns={fullLedger?.columns ?? []}
+        columns={classLedger?.columns ?? []}
         sections={sections}
         override={drawerRow ? overridesByStudentId.get(drawerRow.student.id) ?? null : null}
         savingOverride={savingOverride}
@@ -2458,7 +2492,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       <AddComponentModal
         open={addModalOpen}
         course={activeCourse}
-        existingColumns={fullLedger?.columns ?? []}
+        existingColumns={classLedger?.columns ?? []}
         mainItems={komponenModel?.mainItems ?? []}
         totalMainWeightPct={komponenModel?.totalMainWeightPct ?? 0}
         courseAssignments={courseAssignments}
@@ -2470,10 +2504,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         onSave={handleComponentModalSave}
       />
 
-      {fullLedger && (
+      {classLedger && (
         <GradebookExportModal
           open={exportModalOpen}
-          ledger={fullLedger}
+          ledger={classLedger}
           classLabel={sections.length > 0 ? activeClassScopeLabel : null}
           section={selectedSection}
           sections={sections}
@@ -2484,11 +2518,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         />
       )}
 
-      {fullLedger && (
+      {classLedger && (
         <GradebookImportModal
           open={importModalOpen}
           course={activeCourse}
-          ledger={fullLedger}
+          ledger={classLedger}
           activeSection={selectedSection}
           sections={sections}
           isGradesLocked={isGradesLocked}
@@ -2518,12 +2552,12 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         <div className="space-y-1.5">
           <h3 id="penilaian-publish-title" className="text-sm font-bold text-[var(--text-ink)]">
             {t('penilaian.release.confirmTitle', {
-              course: `${activeCourse.code} ${activeCourse.title}`,
+              course: bookLabel,
             })}
           </h3>
           <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
             {t('penilaian.release.confirmBody', {
-              count: scopedLedger?.rows.length ?? 0,
+              count: classLedger?.rows.length ?? 0,
               classScope: activeClassScopeLabel,
             })}
           </p>
@@ -2534,9 +2568,9 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             type="button"
             onClick={() => {
               setPublishMode('pre_uas');
-              if (fullLedger && selectedPublishColIds.size === 0) {
+              if (classLedger && selectedPublishColIds.size === 0) {
                 setSelectedPublishColIds(
-                  new Set(fullLedger.columns.filter((c) => !isUasGradebookColumn(c)).map((c) => c.id))
+                  new Set(classLedger.columns.filter((c) => !isUasGradebookColumn(c)).map((c) => c.id))
                 );
               }
             }}
@@ -2571,13 +2605,13 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </button>
         </div>
 
-        {publishMode === 'pre_uas' && fullLedger && (
+        {publishMode === 'pre_uas' && classLedger && (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
                 {t('penilaian.release.selectColumnsLabel', {
                   selected: selectedPublishColIds.size,
-                  total: fullLedger.columns.length,
+                  total: classLedger.columns.length,
                 })}
               </span>
               <div className="flex items-center gap-2 text-[11px]">
@@ -2586,7 +2620,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                   onClick={() =>
                     setSelectedPublishColIds(
                       new Set(
-                        fullLedger.columns
+                        classLedger.columns
                           .filter((c) => !isUasGradebookColumn(c))
                           .map((c) => c.id)
                       )
@@ -2600,7 +2634,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setSelectedPublishColIds(new Set(fullLedger.columns.map((c) => c.id)))
+                    setSelectedPublishColIds(new Set(classLedger.columns.map((c) => c.id)))
                   }
                   className="font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:underline"
                 >
@@ -2609,7 +2643,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               </div>
             </div>
             <div className="max-h-48 overflow-y-auto rounded-xl border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] bg-[var(--bg-canvas)]/40">
-              {fullLedger.columns.map((col) => {
+              {classLedger.columns.map((col) => {
                 const checked = selectedPublishColIds.has(col.id);
                 const isUas = isUasGradebookColumn(col);
                 return (
@@ -2679,17 +2713,16 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         </div>
       </AnimatedModal>
 
-      {/* Empty-cell rule change: applies only after Apply */}
       <ConfirmDialog
-        open={emptyModeTarget !== null}
-        title={t('penilaian.emptyMode.confirmTitle')}
-        itemName={`${activeCourse.code} ${activeCourse.title}`}
-        description={t('penilaian.emptyMode.confirmBody', { count: emptyModeAffectedCount })}
-        confirmLabel={t('penilaian.emptyMode.confirmApply')}
+        open={followRpsOpen}
+        title={t('penilaian.rpsSync.followTitle')}
+        itemName={bookLabel}
+        description={t('penilaian.rpsSync.followBody')}
+        confirmLabel={t('penilaian.rpsSync.follow')}
         destructive={false}
-        busy={emptyModeSaving}
-        onCancel={() => setEmptyModeTarget(null)}
-        onConfirm={handleConfirmEmptyMode}
+        busy={savingColumn}
+        onCancel={() => setFollowRpsOpen(false)}
+        onConfirm={handleFollowRps}
       />
 
       {/* Post-Release Edit Unlock Confirmation */}
@@ -2707,7 +2740,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </h3>
           <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
             {t('penilaian.release.unlockModalBody', {
-              course: `${activeCourse.code} ${activeCourse.title}`,
+              course: bookLabel,
             })}
           </p>
         </div>
@@ -2750,7 +2783,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
                 {t('penilaian.colMenu.clearConfirmBody', {
                   title: clearConfirmCol.title,
-                  count: fullLedger?.rows.length ?? 0,
+                  count: classLedger?.rows.length ?? 0,
                 })}
               </p>
             </div>
@@ -2793,7 +2826,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
                 {t('penilaian.colMenu.deleteConfirmBody', {
                   title: deleteConfirmCol.title,
-                  course: `${activeCourse.code} ${activeCourse.title}`,
+                  course: bookLabel,
                 })}
               </p>
             </div>
@@ -2836,7 +2869,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
                 {t('penilaian.colMenu.deleteConfirmBody', {
                   title: deleteConfirmMainItem.title,
-                  course: `${activeCourse.code} ${activeCourse.title}`,
+                  course: bookLabel,
                 })}
               </p>
             </div>

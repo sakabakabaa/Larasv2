@@ -370,6 +370,7 @@ export function gradingSummary(input: {
 
   const persistedSourceKeys = new Set<string>();
   let unpublishedColumnsWithScoresCount = 0;
+  const countedItems = new Set<string>();
 
   for (const col of courseCols) {
     if (col.sourceType !== 'manual' && col.sourceId) {
@@ -389,7 +390,10 @@ export function gradingSummary(input: {
         );
       }
     }
-    if (hasScores) {
+    // The same task has a column in each class's grade book; it is still one thing to publish.
+    const itemKey = col.sourceType !== 'manual' && col.sourceId ? `${col.sourceType}:${col.sourceId}` : col.id;
+    if (hasScores && !countedItems.has(itemKey)) {
+      countedItems.add(itemKey);
       unpublishedColumnsWithScoresCount += 1;
     }
   }

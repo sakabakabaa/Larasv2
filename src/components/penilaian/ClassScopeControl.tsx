@@ -16,7 +16,8 @@ interface ClassScopeControlProps {
 }
 
 /**
- * The one class (kelas) scope control for Penilaian. Same component in the page and in
+ * Picks which class's grade book is open. There is no "all classes": each class has its own
+ * columns and weights. Same component in the page and in
  * expanded mode so the lecturer always finds it in the same, labelled place.
  * Wide screens get a labelled segmented control, narrow ones a select.
  */
@@ -46,7 +47,6 @@ export const ClassScopeControl: React.FC<ClassScopeControlProps> = ({
   if (sections.length === 0) return null;
 
   const options: Array<{ id: SectionSelection; label: string; count: number }> = [
-    { id: 'all', label: t('penilaian.classAll'), count: counts.total },
     ...sections.map((s) => ({ id: s.id as SectionSelection, label: s.name, count: counts.bySectionId[s.id] ?? 0 })),
     ...(counts.unassigned > 0
       ? [{ id: 'unassigned' as SectionSelection, label: t('penilaian.classUnassigned'), count: counts.unassigned }]

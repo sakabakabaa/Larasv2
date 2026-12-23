@@ -217,17 +217,6 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
               </div>
             )}
 
-            {!isStudent && model.alternateEmptyMode && (
-              <p className="mt-1 text-[10px] text-[#555555] font-mono tabular-nums">
-                {model.alternateEmptyMode.mode === 'zero'
-                  ? t('penilaian.reportCard.altIfZero', {
-                      score: model.alternateEmptyMode.score.toFixed(1),
-                    })
-                  : t('penilaian.reportCard.altIfSkip', {
-                      score: model.alternateEmptyMode.score.toFixed(1),
-                    })}
-              </p>
-            )}
           </div>
 
           <div className="text-right space-y-1 shrink-0">

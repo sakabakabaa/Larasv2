@@ -102,7 +102,6 @@ import {
   type ColumnSort,
   type ColumnSortContext,
 } from '../../shared/penilaianColumnSort';
-import type { SectionSelection } from '../../shared/penilaianSort';
 import { HeaderSortMenu, MenuItem, MenuSection } from './HeaderSortMenu';
 
 export interface PenilaianSpreadsheetHandle {
@@ -142,13 +141,7 @@ export interface PenilaianSpreadsheetProps {
   onOpenLiveAttempt: (sessionId: string, studentId: string) => void;
   getLiveAttemptHref: (sessionId: string, studentId: string) => string | undefined;
   /** Class scope shared with the ClassScopeControl (one source of truth in the workspace). */
-  sectionSelection: SectionSelection;
-  onSectionChange: (next: SectionSelection) => void;
-  sectionCounts: { total: number; unassigned: number; bySectionId: Record<string, number> };
-  /** Course rule for empty cells in the final grade. Changing it goes through the workspace confirm dialog. */
-  emptyCellMode: 'skip' | 'zero';
-  onEmptyCellModeChange?: (next: 'skip' | 'zero') => void;
-  /** Column ids where an empty, counted cell is zero-filled in the zero version (from the ledger). */
+  /** Column ids where an empty, counted cell counts as 0 in the final grade (from the ledger). */
   zeroFillColumnIds: readonly string[];
   /** Synced canonical reordering callbacks (updates backend sortOrder + RPS order). */
   onReorderMainItems?: (fromKey: string, toKey: string) => Promise<void>;
@@ -212,11 +205,6 @@ export const PenilaianSpreadsheet = forwardRef<
     getSubmissionHref,
     onOpenLiveAttempt,
     getLiveAttemptHref,
-    sectionSelection,
-    onSectionChange,
-    sectionCounts,
-    emptyCellMode,
-    onEmptyCellModeChange,
     zeroFillColumnIds,
     onReorderMainItems,
     onReorderGroupSubItems,
@@ -553,15 +541,6 @@ export const PenilaianSpreadsheet = forwardRef<
     [rows, displayColumns, zeroFillColumnIds]
   );
 
-  const emptyZeroMarker =
-    emptyCellMode === 'zero' ? (
-      <span
-        title={t('penilaian.emptyMode.finalMarkerTitle')}
-        className="ml-1 font-mono text-[10px] font-medium text-[var(--text-ink-3)]"
-      >
-        (0)
-      </span>
-    ) : null;
   const desiredPinnedWidths = useMemo<PinnedColumnWidths>(
     () => ({
       student: prefs.studentWidth,
@@ -1020,8 +999,7 @@ export const PenilaianSpreadsheet = forwardRef<
         );
         desired = Math.max(headerLen * 7.5 + 48, maxSecLen * 7.5 + 28);
       } else if (key === 'final') {
-        const headerLen =
-          t('penilaian.grid.colFinal').length + (emptyCellMode === 'zero' ? 4 : 0);
+        const headerLen = t('penilaian.grid.colFinal').length;
         desired = Math.max(96, headerLen * 7.5 + 48);
       } else if (key === 'grade') {
         const headerLen = t('penilaian.grid.colGrade').length;
@@ -1049,7 +1027,6 @@ export const PenilaianSpreadsheet = forwardRef<
     },
     [
       effectivePinnedWidths,
-      emptyCellMode,
       prefs.rightPinned,
       processedRows,
       sectionNameMap,
@@ -1415,8 +1392,7 @@ export const PenilaianSpreadsheet = forwardRef<
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
     (preUasFilter !== 'all' ? 1 : 0) +
-    Object.keys(columnFilters).length +
-    (sectionSelection !== 'all' ? 1 : 0);
+    Object.keys(columnFilters).length;
 
   const hasFilters = Boolean(searchQuery.trim()) || activeFilterCount > 0;
 
@@ -1428,7 +1404,6 @@ export const PenilaianSpreadsheet = forwardRef<
         : '';
 
   const activeSettingsCount =
-    (emptyCellMode === 'zero' ? 1 : 0) +
     (onlyNeedsGradingCols ? 1 : 0) +
     (visibleColumns.length < columns.length ? 1 : 0);
 
@@ -1437,7 +1412,6 @@ export const PenilaianSpreadsheet = forwardRef<
     setStatusFilter('all');
     setPreUasFilter('all');
     setColumnFilters({});
-    onSectionChange('all');
   };
 
   return (
@@ -1638,7 +1612,7 @@ export const PenilaianSpreadsheet = forwardRef<
                 aria-expanded={settingsPopoverOpen}
                 aria-haspopup="dialog"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
-                  settingsPopoverOpen || emptyCellMode === 'zero' || activeSettingsCount > 0
+                  settingsPopoverOpen || activeSettingsCount > 0
                     ? 'border-[var(--brand-action)]/35 bg-[var(--brand-tint)]/65 text-[var(--brand-text)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:border-[var(--border-strong)]'
                 }`}
@@ -1737,51 +1711,6 @@ export const PenilaianSpreadsheet = forwardRef<
                     <span className="text-[11px] font-semibold text-[var(--text-ink-2)] block">
                       {t('penilaian.toolbar.settingsDisplayTitle')}
                     </span>
-
-                    {/* Empty cells rule */}
-                    <div
-                      className="flex items-center justify-between gap-2"
-                      title={isGradesLocked ? t('penilaian.emptyMode.disabledLocked') : undefined}
-                    >
-                      <span className="text-xs text-[var(--text-ink)] whitespace-nowrap">
-                        {t('penilaian.emptyMode.label')}
-                      </span>
-                      <div
-                        role="group"
-                        aria-label={t('penilaian.emptyMode.label')}
-                        className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-0.5 shrink-0"
-                      >
-                        {(['skip', 'zero'] as const).map((mode) => {
-                          const active = emptyCellMode === mode;
-                          const disabled = !onEmptyCellModeChange || isGradesLocked;
-                          return (
-                            <button
-                              key={mode}
-                              type="button"
-                              aria-pressed={active}
-                              disabled={disabled}
-                              title={
-                                mode === 'skip'
-                                  ? t('penilaian.emptyMode.hintSkip')
-                                  : t('penilaian.emptyMode.hintZero')
-                              }
-                              onClick={() => {
-                                if (!active) onEmptyCellModeChange?.(mode);
-                              }}
-                              className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                                active
-                                  ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
-                                  : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                              }`}
-                            >
-                              {mode === 'skip'
-                                ? t('penilaian.emptyMode.skip')
-                                : t('penilaian.emptyMode.zero')}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
 
                     {/* Density toggle */}
                     <div className="flex items-center justify-between gap-2">
@@ -2444,7 +2373,6 @@ export const PenilaianSpreadsheet = forwardRef<
                   >
                     <span>
                       {t('penilaian.grid.colFinal')}
-                      {emptyZeroMarker}
                     </span>
                     <div className="relative" data-penilaian-popover>
                       <button
@@ -2603,7 +2531,7 @@ export const PenilaianSpreadsheet = forwardRef<
                         open={openSortMenu === 'kelas'}
                         onOpenChange={(o) => setSortMenu('kelas', o)}
                         sortDir={sortDirFor('kelas')}
-                        filterActive={sectionSelection !== 'all'}
+                        filterActive={false}
                       >
                         <MenuSection title={t('penilaian.colSort.sortHeading')}>
                           <MenuItem active={isSortActive('kelas', 'asc')} onClick={() => pickSort('kelas', 'asc')}>
@@ -2612,43 +2540,6 @@ export const PenilaianSpreadsheet = forwardRef<
                           <MenuItem active={isSortActive('kelas', 'desc')} onClick={() => pickSort('kelas', 'desc')}>
                             {t('penilaian.colSort.classDesc')}
                           </MenuItem>
-                        </MenuSection>
-                        <MenuSection title={t('penilaian.colSort.classHeading')}>
-                          <MenuItem
-                            active={sectionSelection === 'all'}
-                            onClick={() => {
-                              onSectionChange('all');
-                              setOpenSortMenu(null);
-                            }}
-                            trailing={sectionCounts.total}
-                          >
-                            {t('penilaian.classAll')}
-                          </MenuItem>
-                          {sections.map((sec) => (
-                            <MenuItem
-                              key={sec.id}
-                              active={sectionSelection === sec.id}
-                              onClick={() => {
-                                onSectionChange(sec.id);
-                                setOpenSortMenu(null);
-                              }}
-                              trailing={sectionCounts.bySectionId[sec.id] ?? 0}
-                            >
-                              {sec.name}
-                            </MenuItem>
-                          ))}
-                          {sectionCounts.unassigned > 0 && (
-                            <MenuItem
-                              active={sectionSelection === 'unassigned'}
-                              onClick={() => {
-                                onSectionChange('unassigned');
-                                setOpenSortMenu(null);
-                              }}
-                              trailing={sectionCounts.unassigned}
-                            >
-                              {t('penilaian.classUnassigned')}
-                            </MenuItem>
-                          )}
                         </MenuSection>
                       </HeaderSortMenu>
                     </div>
@@ -3017,7 +2908,6 @@ export const PenilaianSpreadsheet = forwardRef<
                   >
                     <span className="truncate min-w-0">
                       {t('penilaian.grid.colFinal')}
-                      {emptyZeroMarker}
                     </span>
                     <HeaderSortMenu
                       label={t('penilaian.grid.colFinal')}
@@ -3142,10 +3032,7 @@ export const PenilaianSpreadsheet = forwardRef<
                   const { row, effective, status, override } = item;
                   const finalCellTitle = effective.isOverridden
                     ? effective.overrideNote || t('penilaian.grid.overrideTag')
-                    : t('penilaian.emptyMode.finalTooltip', {
-                        skip: formatFinalPct(computeEffectiveFinalGrade(row, override, 'skip').finalPercentage),
-                        zero: formatFinalPct(computeEffectiveFinalGrade(row, override, 'zero').finalPercentage),
-                      });
+                    : undefined;
                   const sectionName = row.student.sectionId
                     ? sectionNameMap.get(row.student.sectionId) ?? row.student.sectionName
                     : row.student.sectionName;
@@ -3320,11 +3207,7 @@ export const PenilaianSpreadsheet = forwardRef<
                                 isNotApplicable
                                   ? t('gradebook.cell.notHeldForClass')
                                   : showEmptyRed && !liveHref
-                                  ? t(
-                                      emptyCellMode === 'zero'
-                                        ? 'penilaian.emptyMode.cellEmptyZeroTitle'
-                                        : 'penilaian.emptyMode.cellEmptySkipTitle'
-                                    )
+                                  ? t('penilaian.emptyMode.cellEmptyZeroTitle')
                                   : readOnlyTooltip ?? (cell?.score === null ? t('penilaian.grid.emptyCellTitle') : undefined)
                               }
                               onFocus={() => setFocusedCell({ rowIdx: globalRowIdx, colIdx: globalColIdx })}
@@ -3458,7 +3341,7 @@ export const PenilaianSpreadsheet = forwardRef<
                                       onClick={openScoreLink}
                                       className="group/sub inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--semantic-warning)] underline decoration-[var(--semantic-warning)]/50 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors truncate"
                                     >
-                                      <span className="truncate">{cell?.needsGrading ? t('courseGrades.needsGrade') : showEmptyRed && emptyCellMode === 'zero' ? '0' : '-'}</span>
+                                      <span className="truncate">{cell?.needsGrading ? t('courseGrades.needsGrade') : showEmptyRed ? '0' : '-'}</span>
                                       <ArrowUpRight
                                         className="w-3 h-3 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
                                         aria-hidden="true"
@@ -3466,7 +3349,7 @@ export const PenilaianSpreadsheet = forwardRef<
                                     </a>
                                   ) : showEmptyRed ? (
                                     <span className="text-xs font-mono tabular-nums font-semibold text-[var(--semantic-danger)]">
-                                      {emptyCellMode === 'zero' ? '0' : '-'}
+                                      0
                                     </span>
                                   ) : (
                                     <span

@@ -107,6 +107,7 @@ import { normalizeSectionName, SECTION_NAME_MAX, SECTIONS_PER_COURSE_MAX } from 
 import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
+import * as classGradebooksRepo from './server/repositories/classGradebooksRepo.ts';
 import * as gradebookRepo from './server/repositories/gradebookRepo.ts';
 import * as lessonPlansRepo from './server/repositories/lessonPlansRepo.ts';
 import * as learningProfilesRepo from './server/repositories/learningProfilesRepo.ts';
@@ -139,6 +140,7 @@ import {
 import {
   ATTENDANCE_SOURCE_ID,
   buildCourseGradebook,
+  courseForClass,
   formatGradebookCsv,
   inferRpsComponentCode,
 } from './src/shared/gradebook.ts';
@@ -1678,6 +1680,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         academicCalendarEvents,
         gradebookColumns: [],
         gradebookEntries: [],
+        classGradebooks: [],
         students: [],
         remindedKeys: {},
       });
@@ -1720,8 +1723,9 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       personalEvents,
       academicTerms,
       academicCalendarEvents,
-      gradebookColumns,
+      allGradebookColumns,
       enrolledStudents,
+      allClassGradebooks,
     ] = await Promise.all([
       coursesRepo.listLessonsForCourses(courseIds, user.id, user.role === 'dosen'),
       assignmentsRepo.listAssignmentsForCourses(courseIds, {
@@ -1765,7 +1769,27 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       user.role === 'dosen'
         ? enrollmentsRepo.listStudentsForCourses(courseIds)
         : Promise.resolve([user]),
+      classGradebooksRepo.listClassGradebooks(courseIds),
     ]);
+
+    // Students only ever receive their own class per course (never a peer's).
+    const studentSectionIdsByCourse: Record<string, string> =
+      user.role === 'mahasiswa'
+        ? await courseSectionsRepo.listStudentSectionIdsByCourse(user.id)
+        : {};
+    // Each class has its own grade book; a student only gets the one they are graded in.
+    const classGradebooks =
+      user.role === 'mahasiswa'
+        ? allClassGradebooks.filter((b) => studentSectionIdsByCourse[b.courseId] === b.sectionId)
+        : allClassGradebooks;
+    const ownBooks = new Set(classGradebooks.map((b) => b.sectionId));
+    const coursesWithOwnBook = new Set(classGradebooks.map((b) => b.courseId));
+    const gradebookColumns =
+      user.role === 'mahasiswa'
+        ? allGradebookColumns.filter((c) =>
+            c.sectionId ? ownBooks.has(c.sectionId) : !coursesWithOwnBook.has(c.courseId)
+          )
+        : allGradebookColumns;
 
     const gradebookEntries = await gradebookRepo.listGradebookEntriesForCourses(
       courseIds,
@@ -1791,11 +1815,6 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
           ])
         : [null, null];
 
-    // Students only ever receive their own class per course (never a peer's).
-    const studentSectionIdsByCourse: Record<string, string> =
-      user.role === 'mahasiswa'
-        ? await courseSectionsRepo.listStudentSectionIdsByCourse(user.id)
-        : {};
     const ownSectionsByCourse: Record<string, Record<string, unknown>> | null =
       user.role === 'mahasiswa'
         ? Object.fromEntries(
@@ -1867,6 +1886,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       academicCalendarEvents,
       gradebookColumns,
       gradebookEntries,
+      classGradebooks,
       students,
       remindedKeys,
       ...(courseSectionsByCourse && studentSectionsByCourse
@@ -2347,7 +2367,7 @@ app.delete('/api/courses/:courseId/sections/:sectionId', requireAuth, async (req
         });
       }
       return res.status(409).json({
-        error: 'Attendance or live sessions are tied to this class, so it cannot be removed.',
+        error: 'Attendance, live sessions or scores are tied to this class, so it cannot be removed.',
         code: 'section_in_use',
       });
     }
@@ -2419,6 +2439,7 @@ app.put('/api/courses/:courseId/students/section', requireAuth, async (req: Auth
     res.json({
       updated: result.updated,
       sectionId: result.section ? result.section.id : null,
+      heldScores: result.heldScores,
       ...(await courseSectionsRepo.listSectionsWithCounts(courseId)),
     });
   } catch (err) {
@@ -2484,6 +2505,7 @@ app.post('/api/courses/:courseId/students', requireAuth, async (req: AuthedReque
             sectionName: assignments.get(result.studentId)?.sectionName ?? null,
           }
         : null,
+      heldScores: result.heldScores ?? [],
     });
   } catch (err) {
     next(err);
@@ -2884,28 +2906,6 @@ app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (
     res.json({ courseId, limits: savedLimits?.studentAILimits ?? limits });
   } catch (err) {
     next(err);
-  }
-});
-
-app.patch('/api/courses/:courseId/empty-cell-mode', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
-  try {
-    const courseId = String(req.params.courseId);
-    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    const mode = isPlainObject(req.body) ? (req.body as { mode?: unknown }).mode : undefined;
-    if (mode !== 'skip' && mode !== 'zero') {
-      return res.status(400).json({ error: "mode must be 'skip' or 'zero'." });
-    }
-    const updated = await coursesRepo.setCourseEmptyCellMode(courseId, mode, {
-      id: req.authUser!.id,
-      name: req.authUser!.name,
-      role: 'dosen',
-    });
-    if (!updated) return res.status(404).json({ error: 'Course not found.' });
-    return res.json({ course: updated });
-  } catch (err) {
-    return next(err);
   }
 });
 
@@ -7278,13 +7278,40 @@ const VALID_GB_BULK_ACTIONS: GradebookBulkAction[] = [
   'excuse_missing',
 ];
 
+/**
+ * Reads which class's grade book a request is about. null = students without a class. A course
+ * whose classes have their own books must always say which one, so nothing lands in the wrong class.
+ */
+async function resolveGradebookClass(
+  courseId: string,
+  raw: unknown
+): Promise<{ ok: true; sectionId: string | null } | { ok: false; status: number; error: string }> {
+  if (raw === undefined || raw === '') {
+    await classGradebooksRepo.openClassGradebooks(courseId, null);
+    const books = await classGradebooksRepo.listClassGradebooks([courseId]);
+    return books.length > 0
+      ? { ok: false, status: 400, error: 'Choose a class: each class has its own grade book.' }
+      : { ok: true, sectionId: null };
+  }
+  if (raw === null || raw === 'unassigned') return { ok: true, sectionId: null };
+  const section =
+    typeof raw === 'string' && raw.length <= 128 ? await courseSectionsRepo.findSectionById(raw.trim()) : null;
+  if (!section || section.courseId !== courseId) {
+    return { ok: false, status: 400, error: 'Class not found in this course.' };
+  }
+  await classGradebooksRepo.openClassGradebooks(courseId, section.id);
+  return { ok: true, sectionId: section.id };
+}
+
+/** One class's grade book, calculated from the database. */
 async function buildAuthoritativeCourseGradebook(
   courseId: string,
-  viewer: NonNullable<AuthedRequest['authUser']>
+  viewer: NonNullable<AuthedRequest['authUser']>,
+  bookSectionId: string | null
 ) {
   const coursesList = await coursesRepo.listCoursesByIds([courseId]);
-  const course = coursesList[0];
-  if (!course) return null;
+  if (!coursesList[0]) return null;
+  const classGradebooks = await classGradebooksRepo.listClassGradebooks([courseId]);
 
   const isStudent = viewer.role === 'mahasiswa';
   const [
@@ -7351,8 +7378,11 @@ async function buildAuthoritativeCourseGradebook(
         : {}),
     }));
 
+  const course = courseForClass(coursesList[0], classGradebooks, bookSectionId);
   const ledger = buildCourseGradebook({
     course,
+    classGradebooks,
+    bookSectionId,
     students,
     assignments,
     submissions,
@@ -7383,6 +7413,8 @@ app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, 
       return res.status(400).json({ error: 'Invalid sourceType.' });
     }
     const typedSource = sourceType as GradebookColumnSourceType;
+    const book = await resolveGradebookClass(courseId, body.sectionId);
+    if (!book.ok) return res.status(book.status).json({ error: book.error });
 
     const titleCheck = validateStringField(body.title, 'title', {
       required: true,
@@ -7478,6 +7510,7 @@ app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, 
 
     const column = await gradebookRepo.createOrUpsertGradebookColumn({
       courseId,
+      sectionId: book.sectionId,
       sourceType: typedSource,
       sourceId,
       kind,
@@ -7786,6 +7819,10 @@ app.put('/api/courses/:courseId/gradebook/columns/:columnId/entries/:studentId',
     if (!enrolledStudents.some((s) => s.id === studentId)) {
       return res.status(404).json({ error: 'Student is not enrolled in this course.' });
     }
+    const bookStudentIds = await classGradebooksRepo.listBookStudentIds(getDb(), courseId, column.sectionId ?? null);
+    if (!bookStudentIds.includes(studentId)) {
+      return res.status(409).json({ error: 'This student is in another class. Reload the page and try again.' });
+    }
 
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
@@ -7889,10 +7926,10 @@ app.post('/api/courses/:courseId/gradebook/columns/:columnId/bulk', requireAuth,
       return res.status(400).json({ error: 'Invalid bulk action.' });
     }
 
-    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
+    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer, column.sectionId ?? null);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
-    const studentIds = built.students.map((s) => s.id);
+    const studentIds = built.ledger.rows.map((r) => r.student.id);
     const existingScoredStudentIds = new Set<string>();
     for (const row of built.ledger.rows) {
       const cell = row.cellsByColumnId[column.id];
@@ -7947,7 +7984,12 @@ app.post('/api/courses/:courseId/gradebook/sync-rps', requireAuth, requireDosen,
     const check = await assertLecturerOwnsCourse(lecturer, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
+    const book = await resolveGradebookClass(courseId, isPlainObject(req.body) ? req.body.sectionId : undefined);
+    if (!book.ok) return res.status(book.status).json({ error: book.error });
+    // Following the RPS again means dropping the class's own weights.
+    if (book.sectionId) await classGradebooksRepo.clearClassWeights(courseId, book.sectionId);
+
+    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer, book.sectionId);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
     const weightedComponents = (built.course.assessmentComponents ?? []).filter(
@@ -7972,6 +8014,7 @@ app.post('/api/courses/:courseId/gradebook/sync-rps', requireAuth, requireDosen,
       } else if (inferred) {
         const created = await gradebookRepo.createOrUpsertGradebookColumn({
           courseId,
+          sectionId: book.sectionId,
           sourceType: col.sourceType,
           sourceId: col.sourceId,
           title: col.title,
@@ -8006,6 +8049,40 @@ app.post('/api/courses/:courseId/gradebook/sync-rps', requireAuth, requireDosen,
   }
 });
 
+// After a class change: brings manual scores (UTS, UAS) that stayed in the old class along.
+app.post('/api/courses/:courseId/gradebook/move-class-scores', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const studentIds = isPlainObject(req.body) ? (req.body as { studentIds?: unknown }).studentIds : undefined;
+    if (
+      !Array.isArray(studentIds) ||
+      studentIds.length === 0 ||
+      studentIds.length > 200 ||
+      studentIds.some((id) => typeof id !== 'string' || !id || id.length > 128)
+    ) {
+      return res.status(400).json({ error: 'studentIds must be an array of 1 to 200 student ids.' });
+    }
+    const result = await classGradebooksRepo.moveHeldScores(courseId, studentIds as string[]);
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action: 'Moved Scores To New Class',
+      target: courseId,
+      targetId: courseId,
+      details: `Moved ${result.moved} score(s) for ${studentIds.length} student(s) after a class change.`,
+    });
+    return res.json({ moved: result.moved, heldScores: result.held });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Atomic component reorder, weight update, and automatic RPS assessmentComponents sync (enforces hard 100% cap)
 app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
@@ -8024,6 +8101,8 @@ app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, require
     if (body.assessmentComponents.length > 60 || body.columns.length > 250) {
       return res.status(400).json({ error: 'Too many components or columns in sync payload.' });
     }
+    const book = await resolveGradebookClass(courseId, body.sectionId);
+    if (!book.ok) return res.status(book.status).json({ error: book.error });
 
     const validatedComponents: AssessmentComponent[] = [];
     const seenCodes = new Set<string>();
@@ -8168,6 +8247,7 @@ app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, require
 
     const syncResult = await gradebookRepo.syncGradebookComponentsAndRps({
       courseId,
+      sectionId: book.sectionId,
       columns: parsedColumns,
       assessmentComponents: validatedComponents,
       totalWeightPct: totalWeight,
@@ -8198,24 +8278,20 @@ app.get('/api/courses/:courseId/gradebook/export', requireAuth, requireDosen, as
     const delimiterParam = String(req.query.delimiter ?? 'comma').trim().toLowerCase();
     const delimiter: ',' | ';' = delimiterParam === 'semicolon' ? ';' : ',';
 
-    const sectionParam = String(req.query.section ?? 'all').trim();
-    if (sectionParam !== 'all' && sectionParam !== 'unassigned') {
-      const section = await courseSectionsRepo.findSectionById(sectionParam);
-      if (!section || section.courseId !== courseId) {
-        return res.status(400).json({ error: 'Class not found in this course.' });
-      }
-    }
+    const book = await resolveGradebookClass(courseId, req.query.section);
+    if (!book.ok) return res.status(book.status).json({ error: book.error });
 
-    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
+    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer, book.sectionId);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
     const csv = formatGradebookCsv(built.ledger, {
       scope,
       delimiter,
       includeBom: true,
-      section: sectionParam,
+      section: book.sectionId ?? undefined,
     });
-    const safeCode = built.course.code.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
+    const className = book.sectionId ? (await courseSectionsRepo.findSectionById(book.sectionId))?.name ?? '' : '';
+    const safeCode = `${built.course.code} ${className}`.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="nilai-${safeCode}-${scope}.csv"`);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -8281,6 +8357,13 @@ app.post(
       ]);
       const colMap = new Map(courseCols.map((c) => [c.id, c]));
       const studentMap = new Map(enrolledStudents.map((s) => [s.id, s]));
+      const studentsByBook = new Map<string | null, Set<string>>();
+      for (const sectionId of new Set(courseCols.map((c) => c.sectionId ?? null))) {
+        studentsByBook.set(
+          sectionId,
+          new Set(await classGradebooksRepo.listBookStudentIds(getDb(), courseId, sectionId))
+        );
+      }
 
       const validatedItems: Array<{
         columnId: string;
@@ -8308,6 +8391,9 @@ app.post(
         const student = studentMap.get(studentId);
         if (!student) {
           return res.status(404).json({ error: 'One or more students are not enrolled in this course.' });
+        }
+        if (!studentsByBook.get(col.sectionId ?? null)?.has(studentId)) {
+          return res.status(409).json({ error: `A student is not in the class of "${col.title}".` });
         }
         const status = typeof raw.status === 'string' ? raw.status.trim() : 'normal';
         if (!VALID_GB_ENTRY_STATUSES.includes(status as GradebookEntryStatus)) {

@@ -1453,12 +1453,21 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     if (!activeAssignment || exportingGrades) return;
     setExportingGrades(true);
     try {
-      const res = await exportGradebookCsv(activeAssignment.courseId, {
-        scope: 'summary',
-        delimiter: ',',
-        ...(hasClasses && activeClass !== 'all' ? { sectionId: activeClass } : {}),
-      });
-      if (res.ok) {
+      // Each class has its own grade book, so "all classes" means one file per class.
+      const withStudents = courseClasses.filter((sec) => sec.studentCount > 0).map((sec) => sec.id);
+      const targets: Array<string | undefined> =
+        !hasClasses || withStudents.length === 0
+          ? [undefined]
+          : activeClass === 'all'
+          ? withStudents
+          : [activeClass];
+      for (const sectionId of targets) {
+        const res = await exportGradebookCsv(activeAssignment.courseId, {
+          scope: 'summary',
+          delimiter: ',',
+          ...(sectionId ? { sectionId } : {}),
+        });
+        if (!res.ok) return;
         const blob = new Blob([res.data.csv], { type: 'text/csv;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1469,8 +1478,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        pushToast(t('gradebook.toast.exportSuccess'), 'success');
       }
+      pushToast(t('gradebook.toast.exportSuccess'), 'success');
     } finally {
       setExportingGrades(false);
     }

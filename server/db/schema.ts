@@ -310,6 +310,7 @@ export const courses = pgTable(
     subCpmkOutcomes: jsonb('sub_cpmk_outcomes').notNull().default([]),
     sections: jsonb('sections').notNull(),
     assessmentComponents: jsonb('assessment_components').notNull().default([]),
+    /** No longer read: a missing score always counts as 0. Kept so an older version still runs on this database. */
     emptyCellMode: text('empty_cell_mode', { enum: ['skip', 'zero'] }).notNull().default('skip'),
     courseDetails: jsonb('course_details').notNull().default({}),
     studentAILimits: jsonb('student_ai_limits').notNull(),
@@ -344,6 +345,10 @@ export const courseSections = pgTable(
     capacity: integer('capacity'),
     scheduleNote: text('schedule_note'),
     meeting: jsonb('meeting'),
+    /** True once the class has its own grade book columns. */
+    gradebookReady: boolean('gradebook_ready').notNull().default(false),
+    /** Grade weights of this class; null = same as the course (RPS). */
+    assessmentComponents: jsonb('assessment_components'),
     ...timestamps,
   },
   (table) => [
@@ -731,6 +736,10 @@ export const gradebookColumns = pgTable(
     courseId: text('course_id')
       .notNull()
       .references(() => courses.id, { onDelete: 'cascade' }),
+    /** Class this column belongs to; null = the book of students without a class. FK is deferrable (see 0048). */
+    sectionId: text('section_id').references(() => courseSections.id),
+    /** Column this one was copied from, so the same exam can be matched between classes. */
+    originId: text('origin_id'),
     sourceType: text('source_type').notNull(),
     sourceId: text('source_id'),
     title: text('title').notNull(),
@@ -749,11 +758,12 @@ export const gradebookColumns = pgTable(
   },
   (table) => [
     index('gradebook_columns_course_id_idx').on(table.courseId),
-    uniqueIndex('gradebook_columns_course_source_uq').on(
-      table.courseId,
-      table.sourceType,
-      table.sourceId
-    ),
+    uniqueIndex('gradebook_columns_course_source_uq')
+      .on(table.courseId, table.sourceType, table.sourceId)
+      .where(sql`${table.sectionId} IS NULL`),
+    uniqueIndex('gradebook_columns_section_source_uq')
+      .on(table.sectionId, table.sourceType, table.sourceId)
+      .where(sql`${table.sectionId} IS NOT NULL`),
     check(
       'gradebook_columns_source_type_check',
       sql`${table.sourceType} IN ('assignment', 'live_session', 'attendance', 'manual')`

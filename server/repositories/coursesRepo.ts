@@ -134,7 +134,6 @@ export function mapCourseRow(row: typeof courses.$inferSelect, enrolledCount: nu
     assessmentComponents: (row.assessmentComponents ?? []) as Course['assessmentComponents'],
     courseDetails: (row.courseDetails ?? {}) as Course['courseDetails'],
     studentAILimits: row.studentAILimits as Course['studentAILimits'],
-    emptyCellMode: row.emptyCellMode === 'zero' ? 'zero' : 'skip',
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     studentsChooseClass: Boolean(row.studentsChooseClass),
   };
@@ -356,42 +355,6 @@ export async function updateCourseAiLimits(courseId: string, limits: StudentAILi
     .where(eq(courses.id, courseId))
     .returning();
   return row ?? null;
-}
-
-export async function setCourseEmptyCellMode(
-  courseId: string,
-  mode: 'skip' | 'zero',
-  actor: { id: string; name: string; role: string }
-): Promise<Course | null> {
-  const db = getDb();
-  // Enrollment count is read after the transaction: queries on the global db inside a
-  // transaction would wait on that same transaction (PGlite runs a single connection).
-  const row = await db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(courses)
-      .set({ emptyCellMode: mode, updatedAt: new Date() })
-      .where(eq(courses.id, courseId))
-      .returning();
-    if (!updated) return null;
-    await appendAudit(
-      {
-        category: 'grades',
-        actorId: actor.id,
-        actorName: actor.name,
-        actorRole: actor.role,
-        action: 'Updated Empty Cell Mode',
-        target: courseId,
-        targetId: courseId,
-        courseId,
-        details: `Empty score cells now count as ${mode === 'zero' ? '0' : 'nothing (skipped)'} in the final grade.`,
-      },
-      tx
-    );
-    return updated;
-  });
-  if (!row) return null;
-  const counts = await countActiveEnrollmentsByCourse([row.id]);
-  return mapCourseRow(row, counts[row.id] ?? 0);
 }
 
 export async function setCourseArchived(
