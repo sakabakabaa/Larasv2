@@ -6,8 +6,6 @@ import {
   gradebookColumns,
   gradebookEntries,
   gradebookEvents,
-  gradeReleases,
-  submissions,
 } from '../db/schema.ts';
 import type {
   AssessmentComponent,
@@ -24,6 +22,38 @@ import type {
 } from '../../src/types/lms.ts';
 import { appendAudit } from './auditRepo.ts';
 import { updateCourseAssessmentComponents } from './coursesRepo.ts';
+import {
+  insertGradeReleaseRecord,
+  releaseAssignmentSubmissionsInTransaction,
+  unreleaseAssignmentSubmissionsInTransaction,
+  type BatchReleaseItemResult,
+} from './gradesRepo.ts';
+
+type GradebookDbTx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
+
+export interface GradebookColumnPatchFields {
+  title?: string;
+  componentCode?: string | null;
+  kind?: GradebookColumnKind;
+  weight?: number | null;
+  maxPoints?: number;
+  bonusMax?: number;
+  attendanceCredit?: number;
+  sortOrder?: number;
+  published?: boolean;
+  locked?: boolean;
+  includeInTotal?: boolean;
+  dueDate?: string | null;
+}
+
+export interface ColumnPublishSyncResult {
+  affectedCount: number;
+  releasedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  skipped: Array<{ submissionId: string; studentId: string; reason: string }>;
+  results: BatchReleaseItemResult[];
+}
 
 function newGbId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
@@ -236,22 +266,10 @@ export async function createOrUpsertGradebookColumn(params: {
 
 export async function updateGradebookColumn(
   columnId: string,
-  patch: {
-    title?: string;
-    componentCode?: string | null;
-    kind?: GradebookColumnKind;
-    weight?: number | null;
-    maxPoints?: number;
-    bonusMax?: number;
-    attendanceCredit?: number;
-    sortOrder?: number;
-    published?: boolean;
-    locked?: boolean;
-    includeInTotal?: boolean;
-    dueDate?: string | null;
-  }
+  patch: GradebookColumnPatchFields,
+  executor?: GradebookDbTx
 ): Promise<GradebookColumn | null> {
-  const db = getDb();
+  const db = executor ?? getDb();
   const [row] = await db
     .update(gradebookColumns)
     .set({
@@ -640,63 +658,130 @@ export async function applyBulkColumnAction(params: {
 /**
  * Syncs assignment submissions' released state + inserts a grade_releases log
  * when a lecturer publishes or hides a Gradebook column.
+ * - For assignment columns, publishing reuses releaseAssignmentSubmissionsInTransaction
+ *   (row locks, readiness gate, aiDraft handling, per-submission audit, chunked at 300).
+ * - Hiding unreleases every currently released submission and audits each one.
+ * - Runs on the supplied transaction when provided so column and submission changes are atomic.
  */
-export async function syncColumnPublishState(params: {
-  column: GradebookColumn;
-  published: boolean;
-  actorId: string;
-  actorName: string;
-}): Promise<number> {
-  const db = getDb();
-  const now = new Date();
-  let affected = 0;
+export async function syncColumnPublishState(
+  params: {
+    column: GradebookColumn;
+    published: boolean;
+    actorId: string;
+    actorName: string;
+  },
+  executor?: GradebookDbTx
+): Promise<ColumnPublishSyncResult> {
+  const run = async (tx: GradebookDbTx): Promise<ColumnPublishSyncResult> => {
+    const now = new Date();
 
-  if (params.column.sourceType === 'assignment' && params.column.sourceId) {
-    const updatedSubs = await db
-      .update(submissions)
-      .set({
-        released: params.published,
-        releasedAt: params.published ? now : null,
-        releasedAtLabel: params.published ? now.toISOString() : null,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(submissions.courseId, params.column.courseId),
-          eq(submissions.assignmentId, params.column.sourceId),
-          eq(submissions.status, 'graded')
-        )
-      )
-      .returning({ id: submissions.id });
-    affected = updatedSubs.length;
-  } else {
-    const entries = await db
+    if (params.column.sourceType === 'assignment' && params.column.sourceId) {
+      if (params.published) {
+        const outcome = await releaseAssignmentSubmissionsInTransaction(tx, {
+          courseId: params.column.courseId,
+          assignmentId: params.column.sourceId,
+          titleOverride: params.column.title,
+          releasedById: params.actorId,
+          releasedByName: params.actorName,
+          now,
+        });
+        const skipped = outcome.results
+          .filter((r) => r.status === 'skipped' || r.status === 'failed')
+          .map((r) => ({
+            submissionId: r.submissionId,
+            studentId: r.studentId,
+            reason: r.reason || 'Not ready to publish.',
+          }));
+        return {
+          affectedCount: outcome.count,
+          releasedCount: outcome.count,
+          skippedCount: outcome.skippedCount,
+          failedCount: outcome.failedCount,
+          skipped,
+          results: outcome.results,
+        };
+      }
+
+      const outcome = await unreleaseAssignmentSubmissionsInTransaction(tx, {
+        courseId: params.column.courseId,
+        assignmentId: params.column.sourceId,
+        titleOverride: params.column.title,
+        actorId: params.actorId,
+        actorName: params.actorName,
+        reason: `Hidden gradebook column "${params.column.title}" from students.`,
+        now,
+      });
+      return {
+        affectedCount: outcome.count,
+        releasedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        skipped: [],
+        results: [],
+      };
+    }
+
+    const entries = await tx
       .select({ id: gradebookEntries.id })
       .from(gradebookEntries)
       .where(eq(gradebookEntries.columnId, params.column.id));
-    affected = entries.length;
-  }
+    const affected = entries.length;
 
-  const releaseId = `rel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  await db.insert(gradeReleases).values({
-    id: releaseId,
-    courseId: params.column.courseId,
-    assignmentId: params.column.sourceType === 'assignment' ? params.column.sourceId : null,
-    assignmentTitle: params.column.title,
-    count: affected,
-    releasedById: params.actorId,
-    releasedBy: params.actorName,
-    releasedAtLabel: now.toISOString(),
-    releasedAt: now,
-    action: params.published ? 'publish' : 'unrelease',
-    details: params.published
-      ? `Published gradebook column "${params.column.title}".`
-      : `Hidden gradebook column "${params.column.title}" from students.`,
-    createdAt: now,
-    updatedAt: now,
+    await insertGradeReleaseRecord(tx, {
+      id: `rel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      courseId: params.column.courseId,
+      assignmentId: null,
+      assignmentTitle: params.column.title,
+      count: affected,
+      releasedById: params.actorId,
+      releasedBy: params.actorName,
+      action: params.published ? 'publish' : 'unrelease',
+      details: params.published
+        ? `Published gradebook column "${params.column.title}".`
+        : `Hidden gradebook column "${params.column.title}" from students.`,
+      now,
+    });
+
+    return {
+      affectedCount: affected,
+      releasedCount: params.published ? affected : 0,
+      skippedCount: 0,
+      failedCount: 0,
+      skipped: [],
+      results: [],
+    };
+  };
+
+  if (executor) return await run(executor);
+  const db = getDb();
+  return await db.transaction(run);
+}
+
+/**
+ * Atomically updates a gradebook column and syncs its assignment submission publish state
+ * inside a single database transaction.
+ */
+export async function updateGradebookColumnWithPublishSync(params: {
+  columnId: string;
+  patch: GradebookColumnPatchFields;
+  actorId: string;
+  actorName: string;
+}): Promise<{ column: GradebookColumn; publishResult: ColumnPublishSyncResult } | null> {
+  const db = getDb();
+  return await db.transaction(async (tx) => {
+    const updated = await updateGradebookColumn(params.columnId, params.patch, tx);
+    if (!updated) return null;
+    const publishResult = await syncColumnPublishState(
+      {
+        column: updated,
+        published: Boolean(params.patch.published),
+        actorId: params.actorId,
+        actorName: params.actorName,
+      },
+      tx
+    );
+    return { column: updated, publishResult };
   });
-
-  return affected;
 }
 
 // ==========================================

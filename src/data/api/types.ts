@@ -2225,7 +2225,7 @@ export interface GradebookApi {
     columnId: string,
     patch: GradebookColumnPatchInput,
     requestId?: string
-  ): Promise<Result<{ column: GradebookColumn; releaseCount: number }>>;
+  ): Promise<Result<{ column: GradebookColumn; releaseCount: number; skipped?: Array<{ submissionId: string; reason: string }> }>>;
   deleteColumn(
     courseId: string,
     columnId: string,

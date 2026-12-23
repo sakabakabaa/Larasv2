@@ -4546,6 +4546,7 @@ export const en = {
   'gradebook.toast.exportFailed': "Could not download CSV.",
   'gradebook.toast.exportSuccess': "Grades CSV downloaded.",
   'gradebook.toast.columnPublished': "Students can now see \"{title}\".",
+  'gradebook.toast.publishHeldBack': "{count} grades are not ready and stay hidden. Check them in grading.",
   'gradebook.toast.columnHidden': '"{title}" is now hidden from students.',
   'gradebook.toast.columnLocked': "\"{title}\" is now locked.",
   'gradebook.toast.columnUnlocked': "\"{title}\" is now unlocked.",
