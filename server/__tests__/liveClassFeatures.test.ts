@@ -357,7 +357,8 @@ test('Live Class end-to-end features: auto-refresh payload, manual/bulk/auto att
       };
     };
     assert.equal(lecGet.session.elements.find((e) => e.id === 'el-mcq')?.correctOptionIndex, 0);
-    assert.equal(lecGet.session.attempts['lc-stu-1']?.score, 39);
+    // The writing task needs a lecturer, so there is no score until it is graded.
+    assert.equal(lecGet.session.attempts['lc-stu-1']?.score ?? null, null);
     assert.equal(lecGet.session.attempts['lc-stu-1']?.gradedAt, undefined);
 
     // Feature 6: Lecturer grades student's open-ended response -> sets gradedAt and updates score
