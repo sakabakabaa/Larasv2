@@ -966,8 +966,6 @@ export interface Course {
   assessmentComponents: AssessmentComponent[];
   courseDetails: CourseDetails;
   studentAILimits: StudentAILimits;
-  /** How an empty score cell counts in the final grade: ignored ('skip') or as 0 ('zero'). Defaults to 'skip'. */
-  emptyCellMode?: 'skip' | 'zero';
   /** ISO timestamp when the lecturer archived the course, or null when not archived. */
   archivedAt?: string | null;
   /** Whether self-enrolling students may pick their own class section. Defaults to false. */
@@ -995,8 +993,6 @@ export interface ClassGradebook {
   sectionId: string;
   /** Weights of this class; null = same as the RPS. */
   assessmentComponents: AssessmentComponent[] | null;
-  /** Empty-score rule of this class; null = same as the course. */
-  emptyCellMode: 'skip' | 'zero' | null;
 }
 
 /** A manual score that stayed in the previous class's book when a student changed class. */

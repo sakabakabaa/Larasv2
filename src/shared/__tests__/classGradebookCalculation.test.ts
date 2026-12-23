@@ -16,7 +16,7 @@ const column = (id: string, sectionId: string, sourceId: string) => ({
 const input = (extra: Partial<BuildCourseGradebookInput> = {}) =>
   ({
     course: {
-      id: 'c1', code: 'C1', title: 'C', semester: 'T', emptyCellMode: 'zero',
+      id: 'c1', code: 'C1', title: 'C', semester: 'T',
       assessmentComponents: [{ code: 'TGS', title: 'Tugas', weight: 100, kind: 'component' }],
     },
     students: [student('a1', 'A'), student('a2', 'A'), student('b1', 'B'), student('n1', null)],
@@ -28,7 +28,7 @@ const input = (extra: Partial<BuildCourseGradebookInput> = {}) =>
     attendance: [],
     persistedColumns: ['A', 'B'].flatMap((s) => [column(`${s}1`, s, 'T1'), column(`${s}2`, s, 'T2')]),
     persistedEntries: [],
-    classGradebooks: ['A', 'B'].map((sectionId) => ({ courseId: 'c1', sectionId, assessmentComponents: null, emptyCellMode: null })),
+    classGradebooks: ['A', 'B'].map((sectionId) => ({ courseId: 'c1', sectionId, assessmentComponents: null })),
     viewerRole: 'dosen',
     ...extra,
   }) as unknown as BuildCourseGradebookInput;
@@ -46,12 +46,15 @@ test('each class is calculated from its own columns, live sessions and scores on
   assert.deepEqual(finals(input({ bookSectionId: 'B' })), { b1: 85 });
 });
 
-test('a class with its own weights and empty-score rule does not change the other class', () => {
+test('a class with its own weights does not change the other class', () => {
   const classGradebooks = [
-    { courseId: 'c1', sectionId: 'A', assessmentComponents: null, emptyCellMode: 'skip' as const },
-    { courseId: 'c1', sectionId: 'B', assessmentComponents: null, emptyCellMode: null },
+    {
+      courseId: 'c1', sectionId: 'A',
+      assessmentComponents: [{ code: 'UTS', title: 'UTS', weight: 100, kind: 'component' }] as never,
+    },
+    { courseId: 'c1', sectionId: 'B', assessmentComponents: null },
   ];
-  assert.deepEqual(finals(input({ bookSectionId: 'A', classGradebooks })), { a1: 70, a2: 90 });
+  assert.deepEqual(finals(input({ bookSectionId: 'A', classGradebooks })), { a1: null, a2: null }, 'A grades on UTS alone and has no UTS score yet');
   assert.deepEqual(finals(input({ bookSectionId: 'B', classGradebooks })), { b1: 85 });
 });
 

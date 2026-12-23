@@ -1,8 +1,6 @@
 -- One grade book per class. gradebook_columns.section_id = NULL is the book of students without a class.
 ALTER TABLE "course_sections" ADD COLUMN "gradebook_ready" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "course_sections" ADD COLUMN "assessment_components" jsonb;--> statement-breakpoint
-ALTER TABLE "course_sections" ADD COLUMN "empty_cell_mode" text;--> statement-breakpoint
-ALTER TABLE "course_sections" ADD CONSTRAINT "course_sections_empty_cell_mode_check" CHECK ("course_sections"."empty_cell_mode" IS NULL OR "course_sections"."empty_cell_mode" IN ('skip', 'zero'));--> statement-breakpoint
 ALTER TABLE "gradebook_columns" ADD COLUMN "section_id" text;--> statement-breakpoint
 ALTER TABLE "gradebook_columns" ADD COLUMN "origin_id" text;--> statement-breakpoint
 -- No cascade: deleting a class must never silently delete its scores. Deferred so deleting a whole course still works.

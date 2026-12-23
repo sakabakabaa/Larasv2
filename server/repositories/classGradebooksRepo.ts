@@ -39,7 +39,6 @@ export async function listClassGradebooks(courseIds: string[]): Promise<ClassGra
     courseId: r.courseId,
     sectionId: r.id,
     assessmentComponents: (r.assessmentComponents as AssessmentComponent[] | null) ?? null,
-    emptyCellMode: r.emptyCellMode ?? null,
   }));
 }
 
@@ -129,7 +128,7 @@ export async function ensureClassGradebook(tx: Tx, courseId: string, sectionId: 
     .set({
       gradebookReady: true,
       ...(fromSibling
-        ? { assessmentComponents: sibling.assessmentComponents, emptyCellMode: sibling.emptyCellMode }
+        ? { assessmentComponents: sibling.assessmentComponents }
         : {}),
       updatedAt: new Date(),
     })
@@ -297,37 +296,6 @@ export async function listBookStudentIds(
   return rows.map((r) => r.studentId);
 }
 
-/** Changes one class's empty-score rule and records it. */
-export async function setClassEmptyCellMode(
-  courseId: string,
-  sectionId: string,
-  mode: 'skip' | 'zero',
-  actor: { id: string; name: string; role: string }
-): Promise<boolean> {
-  return await getDb().transaction(async (tx) => {
-    const [updated] = await tx
-      .update(courseSections)
-      .set({ emptyCellMode: mode, updatedAt: new Date() })
-      .where(and(eq(courseSections.id, sectionId), eq(courseSections.courseId, courseId)))
-      .returning({ name: courseSections.name });
-    if (!updated) return false;
-    await appendAudit(
-      {
-        category: 'grades',
-        actorId: actor.id,
-        actorName: actor.name,
-        actorRole: actor.role,
-        action: 'Updated Empty Cell Mode',
-        target: updated.name,
-        targetId: sectionId,
-        courseId,
-        details: `Empty score cells now ${mode === 'zero' ? 'count as 0' : 'are ignored'} in final grades of this class.`,
-      },
-      tx
-    );
-    return true;
-  });
-}
 
 /** Drops a class's own weights so it follows the RPS again. */
 export async function clearClassWeights(courseId: string, sectionId: string): Promise<void> {

@@ -1421,7 +1421,6 @@ export interface CoursesApi {
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
   setCourseCurriculumSemester(courseId: string, curriculumSemester: number | null, requestId: string): Promise<Result<{ course: Course }>>;
-  setEmptyCellMode(courseId: string, mode: 'skip' | 'zero', requestId: string, sectionId?: string | null): Promise<Result<{ course: Course }>>;
   setCourseArchived(courseId: string, archived: boolean, requestId: string): Promise<Result<{ course: Course }>>;
   setCourseMeeting(
     courseId: string,

@@ -180,7 +180,7 @@ test('a class must be named, and a score cannot go into another class', async ()
   assert.equal(staged.status, 409);
 });
 
-test('weights, extra columns and the empty-score rule of one class leave the other class and the RPS alone', async () => {
+test('weights and extra columns of one class leave the other class and the RPS alone', async () => {
   const added = await call('cg-lec', 'POST', `${G}/columns`, { title: 'Quiz A', sectionId: 'cg-A' });
   assert.equal(added.status, 201);
   assert.equal((await columnsOf('cg-B')).some((c) => c.title === 'Quiz A'), false);
@@ -192,17 +192,13 @@ test('weights, extra columns and the empty-score rule of one class leave the oth
     columns: [{ persistedId: uts.id, sourceType: 'manual', title: 'UTS', kind: 'exam', maxPoints: 100, weight: 80, sortOrder: 10, componentCode: 'UTS' }],
   });
   assert.equal(sync.status, 200, JSON.stringify(sync.data));
-  const mode = await call('cg-lec', 'PATCH', '/api/courses/cg-c1/empty-cell-mode', { mode: 'zero', sectionId: 'cg-A' });
-  assert.equal(mode.status, 200);
 
   const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, 'cg-c1'));
   assert.deepEqual((course.assessmentComponents as any[]).map((c) => c.weight), [50, 50]);
-  assert.equal(course.emptyCellMode, 'skip');
   const ws = await call('cg-lec', 'GET', '/api/workspace');
   const books = Object.fromEntries(ws.data.classGradebooks.map((b: Json) => [b.sectionId, b]));
   assert.deepEqual(books['cg-A'].assessmentComponents.map((c: Json) => c.weight), [20, 80]);
-  assert.equal(books['cg-A'].emptyCellMode, 'zero');
-  assert.deepEqual([books['cg-B'].assessmentComponents, books['cg-B'].emptyCellMode], [null, null]);
+  assert.equal(books['cg-B'].assessmentComponents, null);
 
   // Another class's column cannot be edited through this class.
   const [utsB] = await columnsOf('cg-B');

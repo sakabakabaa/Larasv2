@@ -113,12 +113,6 @@ function makeFixtureLedger(): CourseGradebookLedger {
       hasHiddenGraded: false,
     
       // Fixture: both versions equal the official final.
-      finalPercentageSkip: 86,
-      letterGradeSkip: 'A-',
-      mutuSkip: 3.7,
-      finalPercentageZero: 86,
-      letterGradeZero: 'A-',
-      mutuZero: 3.7,
     },
     {
       student: {
@@ -149,12 +143,6 @@ function makeFixtureLedger(): CourseGradebookLedger {
       hasHiddenGraded: false,
     
       // Fixture: both versions equal the official final.
-      finalPercentageSkip: 70,
-      letterGradeSkip: 'C+',
-      mutuSkip: 2.4,
-      finalPercentageZero: 70,
-      letterGradeZero: 'C+',
-      mutuZero: 2.4,
     },
   ];
 

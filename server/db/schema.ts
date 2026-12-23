@@ -310,6 +310,7 @@ export const courses = pgTable(
     subCpmkOutcomes: jsonb('sub_cpmk_outcomes').notNull().default([]),
     sections: jsonb('sections').notNull(),
     assessmentComponents: jsonb('assessment_components').notNull().default([]),
+    /** No longer read: a missing score always counts as 0. Kept so an older version still runs on this database. */
     emptyCellMode: text('empty_cell_mode', { enum: ['skip', 'zero'] }).notNull().default('skip'),
     courseDetails: jsonb('course_details').notNull().default({}),
     studentAILimits: jsonb('student_ai_limits').notNull(),
@@ -348,15 +349,9 @@ export const courseSections = pgTable(
     gradebookReady: boolean('gradebook_ready').notNull().default(false),
     /** Grade weights of this class; null = same as the course (RPS). */
     assessmentComponents: jsonb('assessment_components'),
-    /** Empty-score rule of this class; null = same as the course. */
-    emptyCellMode: text('empty_cell_mode', { enum: ['skip', 'zero'] }),
     ...timestamps,
   },
   (table) => [
-    check(
-      'course_sections_empty_cell_mode_check',
-      sql`${table.emptyCellMode} IS NULL OR ${table.emptyCellMode} IN ('skip', 'zero')`
-    ),
     uniqueIndex('course_sections_course_name_uq').on(table.courseId, sql`lower(${table.name})`),
     index('course_sections_course_id_idx').on(table.courseId),
   ]

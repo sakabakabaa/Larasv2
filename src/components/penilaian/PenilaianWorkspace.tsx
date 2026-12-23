@@ -54,7 +54,6 @@ import {
 } from '../../shared/penilaianSort';
 import {
   computePenilaianKpis,
-  countStudentsAffectedByEmptyMode,
   getCoursePublishState,
   isUasGradebookColumn,
   loadLastPenilaianCourseId,
@@ -180,7 +179,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     upsertGradebookEntry,
     syncGradebookComponentsAndRps,
     syncGradebookWithRps,
-    setEmptyCellMode,
   } = useLMS();
   const t = useT();
   const { locale } = useI18n();
@@ -472,32 +470,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     bookSectionId,
   ]);
 
-  const emptyModeAffectedCount = useMemo(
-    () => (classLedger ? countStudentsAffectedByEmptyMode(classLedger.rows, overridesByStudentId) : 0),
-    [classLedger, overridesByStudentId]
-  );
-
-  const handleEmptyCellModeChange = (next: 'skip' | 'zero') => {
-    if (next === emptyCellMode) return;
-    setEmptyModeTarget(next);
-  };
-
-  const handleConfirmEmptyMode = async () => {
-    if (!activeCourse || !emptyModeTarget) return;
-    setEmptyModeSaving(true);
-    const res = await setEmptyCellMode(activeCourse.id, emptyModeTarget, bookSectionId);
-    setEmptyModeSaving(false);
-    if (res.ok) {
-      pushToast(
-        t(emptyModeTarget === 'zero' ? 'penilaian.emptyMode.successZero' : 'penilaian.emptyMode.successSkip'),
-        'success'
-      );
-      setEmptyModeTarget(null);
-    } else {
-      pushToast(t('penilaian.emptyMode.error'), 'error');
-    }
-  };
-
   const kpis = useMemo(() => {
     if (!classLedger) return null;
     return computePenilaianKpis(classLedger.rows, classLedger.columns, overridesByStudentId);
@@ -555,10 +527,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [publishMode, setPublishMode] = useState<'pre_uas' | 'final'>('pre_uas');
   const [selectedPublishColIds, setSelectedPublishColIds] = useState<Set<string>>(() => new Set());
-  // Empty-cell rule: the target mode waits in the confirm dialog until Apply.
-  const [emptyModeTarget, setEmptyModeTarget] = useState<'skip' | 'zero' | null>(null);
-  const [emptyModeSaving, setEmptyModeSaving] = useState(false);
-  const emptyCellMode: 'skip' | 'zero' = activeCourse?.emptyCellMode ?? 'skip';
   const [publishing, setPublishing] = useState(false);
   const [clearConfirmCol, setClearConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
   const [deleteConfirmCol, setDeleteConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
@@ -2399,8 +2367,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               }}
               onRequestClearColumn={(col) => setClearConfirmCol(col)}
               onRequestDeleteColumn={(col) => setDeleteConfirmCol(col)}
-              emptyCellMode={emptyCellMode}
-              onEmptyCellModeChange={handleEmptyCellModeChange}
               zeroFillColumnIds={classLedger.zeroFillColumnIds}
               onOpenAssignment={(assignmentId) =>
                 navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId })
@@ -2746,19 +2712,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </button>
         </div>
       </AnimatedModal>
-
-      {/* Empty-cell rule change: applies only after Apply */}
-      <ConfirmDialog
-        open={emptyModeTarget !== null}
-        title={t('penilaian.emptyMode.confirmTitle')}
-        itemName={bookLabel}
-        description={t('penilaian.emptyMode.confirmBody', { count: emptyModeAffectedCount })}
-        confirmLabel={t('penilaian.emptyMode.confirmApply')}
-        destructive={false}
-        busy={emptyModeSaving}
-        onCancel={() => setEmptyModeTarget(null)}
-        onConfirm={handleConfirmEmptyMode}
-      />
 
       <ConfirmDialog
         open={followRpsOpen}

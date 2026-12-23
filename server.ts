@@ -2909,39 +2909,6 @@ app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (
   }
 });
 
-app.patch('/api/courses/:courseId/empty-cell-mode', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
-  try {
-    const courseId = String(req.params.courseId);
-    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    const mode = isPlainObject(req.body) ? (req.body as { mode?: unknown }).mode : undefined;
-    if (mode !== 'skip' && mode !== 'zero') {
-      return res.status(400).json({ error: "mode must be 'skip' or 'zero'." });
-    }
-    const book = await resolveGradebookClass(courseId, (req.body as { sectionId?: unknown }).sectionId);
-    if (!book.ok) return res.status(book.status).json({ error: book.error });
-    if (book.sectionId) {
-      await classGradebooksRepo.setClassEmptyCellMode(courseId, book.sectionId, mode, {
-        id: req.authUser!.id,
-        name: req.authUser!.name,
-        role: 'dosen',
-      });
-      const [course] = await coursesRepo.listCoursesByIds([courseId]);
-      return res.json({ course });
-    }
-    const updated = await coursesRepo.setCourseEmptyCellMode(courseId, mode, {
-      id: req.authUser!.id,
-      name: req.authUser!.name,
-      role: 'dosen',
-    });
-    if (!updated) return res.status(404).json({ error: 'Course not found.' });
-    return res.json({ course: updated });
-  } catch (err) {
-    return next(err);
-  }
-});
-
 app.patch('/api/courses/:courseId/archive', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);

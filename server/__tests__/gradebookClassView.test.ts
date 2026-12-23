@@ -94,7 +94,8 @@ test('filterGradebookRows keeps all, unassigned or one class', () => {
 });
 
 test('sortGradebookRows sorts by name, NIM and final score with ungraded last', () => {
-  const rows = ledger().rows;
+  // Dewi has nothing that counts yet.
+  const rows = ledger().rows.map((r) => (r.student.name === 'Dewi' ? { ...r, finalPercentage: null } : r));
   assert.deepEqual(names(sortGradebookRows(rows, 'name-asc')), ['Ayu', 'Budi', 'Citra', 'Dewi']);
   assert.deepEqual(names(sortGradebookRows(rows, 'name-desc')), ['Dewi', 'Citra', 'Budi', 'Ayu']);
   assert.deepEqual(names(sortGradebookRows(rows, 'nim-asc')), ['Dewi', 'Ayu', 'Citra', 'Budi']);

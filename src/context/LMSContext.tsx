@@ -386,7 +386,6 @@ interface LMSContextValue {
   saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
   setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
   setCourseCurriculumSemester: (courseId: string, curriculumSemester: number | null) => Promise<Course | null>;
-  setEmptyCellMode: (courseId: string, mode: 'skip' | 'zero', sectionId?: string | null) => Promise<Result<void>>;
   setCourseArchived: (courseId: string, archived: boolean, requestId?: string) => Promise<Result<Course>>;
   setCourseMeeting: (
     courseId: string,
@@ -2805,28 +2804,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           courseId,
           sectionId,
           assessmentComponents: null,
-          emptyCellMode: null,
         };
         return [...prev.filter((b) => b.sectionId !== sectionId), { ...current, ...patch }];
       });
     },
     []
-  );
-
-  const setEmptyCellMode = useCallback(
-    async (courseId: string, mode: 'skip' | 'zero', sectionId?: string | null): Promise<Result<void>> => {
-      try {
-        const data = unwrapResult(
-          await api.courses.setEmptyCellMode(courseId, mode, generateRequestId(), sectionId)
-        );
-        if (sectionId) updateClassGradebook(courseId, sectionId, { emptyCellMode: mode });
-        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
-        return { ok: true, data: undefined };
-      } catch (err) {
-        return { ok: false, error: reportApiError(err) };
-      }
-    },
-    [reportApiError]
   );
 
   const setCourseArchived = useCallback(
@@ -5821,7 +5803,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveCourseRpsPlan,
     setCourseTerm,
     setCourseCurriculumSemester,
-    setEmptyCellMode,
     setCourseArchived,
     setCourseMeeting,
     setSectionMeeting,
