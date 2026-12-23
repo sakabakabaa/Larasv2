@@ -1820,6 +1820,11 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       user.role === 'dosen'
         ? await assignmentsRepo.listRemindersForAssignments(assignments.map((a) => a.id))
         : {};
+    // A student only gets their own reminders, and only for tasks they can see.
+    const taskReminders =
+      user.role === 'mahasiswa'
+        ? await assignmentsRepo.listRemindersForStudent(user.id, assignments.map((a) => a.id))
+        : null;
 
     // Lecturer-only class data (never sent to students).
     const [courseSectionsByCourse, studentSectionsByCourse] =
@@ -1904,6 +1909,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       classGradebooks,
       students,
       remindedKeys,
+      ...(taskReminders ? { taskReminders } : {}),
       ...(courseSectionsByCourse && studentSectionsByCourse
         ? {
             // courseId -> [{ id, name, sortOrder, meeting }]; courseId -> studentId -> { sectionId, sectionName, meeting }

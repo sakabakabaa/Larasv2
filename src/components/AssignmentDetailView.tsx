@@ -318,6 +318,12 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     markNotificationTargetSeen,
   ]);
 
+  // Opening the task answers the lecturer's reminder.
+  const openedTaskId = assignment?.id;
+  useEffect(() => {
+    if (openedTaskId) void markNotificationTargetSeen('task_reminder', openedTaskId);
+  }, [openedTaskId, markNotificationTargetSeen]);
+
   // Create and manage autosaver lifecycle for interactive student assignments
   useEffect(() => {
     if (!isInteractive || !assignment || !authUser || role !== 'mahasiswa') {

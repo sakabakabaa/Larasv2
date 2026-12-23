@@ -160,6 +160,23 @@ test('the lecturer only sees, reminds and hands in for students of the class', a
   assert.equal((await submit('lec', onlyB, { ...paper, onBehalfOfStudentId: 'tc-b1' })).status, 200);
 });
 
+test('a reminder reaches only the reminded student, and only for a task they can see', async () => {
+  const task = await newTask('Remind me', null);
+  assert.equal((await call('lec', 'POST', `/api/assignments/${task.id}/remind`, { studentId: 'tc-b1' })).status, 200);
+  const reminders = async (who: string) =>
+    ((await call(who, 'GET', '/api/workspace')).data.taskReminders ?? []).filter((r: Json) => r.assignmentId === task.id);
+
+  const own = await reminders('b1');
+  assert.equal(own.length, 1);
+  assert.deepEqual(Object.keys(own[0]).sort(), ['assignmentId', 'remindedAt']);
+  assert.ok(Date.parse(own[0].remindedAt) > 0);
+  assert.deepEqual(await reminders('a1'), []);
+  assert.deepEqual(await reminders('lec'), []);
+
+  assert.equal((await setClass(task, 'tc-A')).status, 200);
+  assert.deepEqual(await reminders('b1'), [], 'the task moved to another class');
+});
+
 test('the class can change until someone who would lose the task has work on it', async () => {
   const task = await newTask('Change me', null);
   assert.equal((await setClass(task, 'tc-X')).status, 400, 'class of another course');

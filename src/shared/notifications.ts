@@ -11,7 +11,14 @@ import type {
 export type GradeNotificationKind =
   | 'grade_released'
   | 'live_results_released'
-  | 'gradebook_published';
+  | 'gradebook_published'
+  | 'task_reminder';
+
+/** A lecturer's reminder to hand in a task. */
+export interface TaskReminder {
+  assignmentId: string;
+  remindedAt: string;
+}
 
 /**
  * Student-facing grade release notification.
@@ -75,6 +82,7 @@ export interface NotificationWorkspaceSnapshot {
   liveSessions: LiveClassSession[];
   gradebookColumns: GradebookColumn[];
   releaseHistory: GradeReleaseRecord[];
+  taskReminders?: TaskReminder[];
 }
 
 const SEEN_STORAGE_PREFIX = 'laras:notif:seen:v1:';
@@ -466,6 +474,36 @@ export function deriveStudentNotificationsFromWorkspace(
         courseId: course.id,
         tab: 'nilai',
       },
+    });
+  }
+
+  // 4. Reminders from the lecturer, until the student hands in
+  const handedIn = new Set(
+    snapshot.submissions
+      .filter(
+        (s) =>
+          s.studentId === snapshot.studentId && (s.status === 'submitted' || s.status === 'graded')
+      )
+      .map((s) => s.assignmentId)
+  );
+  for (const reminder of snapshot.taskReminders ?? []) {
+    if (handedIn.has(reminder.assignmentId)) continue;
+    const assignment = assignmentMap.get(reminder.assignmentId);
+    const course = assignment && courseMap.get(assignment.courseId);
+    if (!assignment || !course) continue;
+
+    const id = makeNotificationId('task_reminder', assignment.id);
+    notifications.push({
+      id,
+      kind: 'task_reminder',
+      courseId: course.id,
+      courseCode: course.code,
+      courseTitle: course.title,
+      targetId: assignment.id,
+      title: assignment.title,
+      releasedAt: reminder.remindedAt,
+      seenAt: resolveSeenAndUpdated(id, reminder.remindedAt, seenMap, false).seenAt,
+      route: { view: 'assignment', courseId: course.id, assignmentId: assignment.id },
     });
   }
 

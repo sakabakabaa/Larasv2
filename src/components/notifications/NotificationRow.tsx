@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileCheck2, GraduationCap, Radio } from 'lucide-react';
+import { BellRing, FileCheck2, GraduationCap, Radio } from 'lucide-react';
 import {
   formatRelativeNotificationTime,
   type GradeNotification,
@@ -29,6 +29,9 @@ export const NotificationRow: React.FC<NotificationRowProps> = ({
   const relTime = formatRelativeNotificationTime(item.releasedAt, notifLocale);
 
   const headline = (() => {
+    if (item.kind === 'task_reminder') {
+      return t('notifications.row.taskReminder', { title: item.title });
+    }
     if (item.kind === 'live_results_released') {
       return t(
         item.isUpdated
@@ -56,6 +59,8 @@ export const NotificationRow: React.FC<NotificationRowProps> = ({
       ? Radio
       : item.kind === 'gradebook_published'
       ? GraduationCap
+      : item.kind === 'task_reminder'
+      ? BellRing
       : FileCheck2;
 
   const iconToneClass = item.unavailable
@@ -64,6 +69,8 @@ export const NotificationRow: React.FC<NotificationRowProps> = ({
     ? 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
     : item.kind === 'gradebook_published'
     ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+    : item.kind === 'task_reminder'
+    ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
     : 'bg-[var(--brand-tint)] text-[var(--brand-text)]';
 
   const content = (

@@ -33,6 +33,7 @@ import { summarizeLecturerLiveSessions } from '../shared/liveClassHelpers';
 import { liveGradingRoute, type ActiveRoute } from '../shared/navigation';
 import { MobileHomeLecturer } from './home/MobileHomeLecturer';
 import { MobileHomeStudent } from './home/MobileHomeStudent';
+import { TaskReminderNotices } from './notifications/TaskReminderNotices';
 import { MobileGradeSheet } from './home/MobileGradeSheet';
 import { api } from '../data/api';
 import { useI18n, type TKey } from '../i18n';
@@ -915,6 +916,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     : null;
 
   // Mobile CTA routing. Join class keeps the same check-in rule as the desktop hero.
+  // Reminders have their own place on this page.
+  const gradeNews = notifications.filter((n) => !n.unavailable && n.kind !== 'task_reminder');
+
   const handleMobileStudentAction = () => {
     switch (mobileStudentAction) {
       case 'join_class':
@@ -1097,6 +1101,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
               greeting={`${getGreeting(now)}, ${firstName}`}
               clockText={formatLiveClock(now)}
               dateText={formatFullDate(now)}
+              notice={<TaskReminderNotices className="px-4" />}
               nextAction={mobileStudentAction}
               onNextAction={handleMobileStudentAction}
               classCard={mobileClassCard}
@@ -1165,8 +1170,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             {(() => {
               const selectedCourseCode =
                 courseFilterId === 'all' ? null : getCourseById(courseFilterId)?.code ?? null;
-              const mobileRecent = notifications
-                .filter((n) => !n.unavailable)
+              const mobileRecent = gradeNews
                 .filter((n) => !selectedCourseCode || n.courseCode === selectedCourseCode)
                 .slice(0, 3);
               return (
@@ -1363,6 +1367,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
           </div>
         )}
 
+        {role === 'mahasiswa' && <TaskReminderNotices />}
         {role === 'mahasiswa' && (
           <section
             aria-label={t('homeDash.recentGrades.title')}
@@ -1373,7 +1378,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                 <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
                   {t('homeDash.recentGrades.title')}
                 </h2>
-                {notifications.filter((n) => !n.unavailable).length === 0 && (
+                {gradeNews.length === 0 && (
                   <span className="text-xs text-[var(--text-ink-3)] truncate">
                     {t('homeDash.recentGrades.empty')}
                   </span>
@@ -1389,10 +1394,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
               </button>
             </div>
 
-            {notifications.filter((n) => !n.unavailable).length > 0 && (
+            {gradeNews.length > 0 && (
               <div className="mt-3 grid grid-cols-3 gap-3">
-                {notifications
-                  .filter((n) => !n.unavailable)
+                {gradeNews
                   .slice(0, 3)
                   .map((item) => {
                     const unseen = !item.seenAt;

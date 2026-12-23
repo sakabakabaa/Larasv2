@@ -430,6 +430,21 @@ export async function recordAssignmentReminder(
     .onConflictDoNothing();
 }
 
+/** When the lecturer reminded this student, for the given tasks only. */
+export async function listRemindersForStudent(
+  studentId: string,
+  assignmentIds: string[]
+): Promise<{ assignmentId: string; remindedAt: string }[]> {
+  if (assignmentIds.length === 0) return [];
+  const rows = await getDb()
+    .select({ assignmentId: assignmentReminders.assignmentId, remindedAt: assignmentReminders.createdAt })
+    .from(assignmentReminders)
+    .where(
+      and(eq(assignmentReminders.studentId, studentId), inArray(assignmentReminders.assignmentId, assignmentIds))
+    );
+  return rows.map((r) => ({ assignmentId: r.assignmentId, remindedAt: r.remindedAt.toISOString() }));
+}
+
 export async function listRemindersForAssignments(assignmentIds: string[]): Promise<Record<string, boolean>> {
   if (assignmentIds.length === 0) return {};
   const db = getDb();

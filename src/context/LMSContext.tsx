@@ -88,6 +88,7 @@ import {
   type GradeNotification,
   type GradeNotificationKind,
   type NotificationPreferences,
+  type TaskReminder,
 } from '../shared/notifications';
 import { setRealNotificationsWorkspaceSnapshot } from '../data/api/real/notifications';
 import { t } from '../i18n/store';
@@ -1140,6 +1141,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [classGradebooks, setClassGradebooks] = useState<ClassGradebook[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
+  const [taskReminders, setTaskReminders] = useState<TaskReminder[]>([]);
   const [courseSectionsByCourse, setCourseSectionsByCourse] = useState<
     Record<string, WorkspaceCourseSection[]>
   >({});
@@ -1232,6 +1234,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       liveSessions,
       gradebookColumns,
       releaseHistory,
+      taskReminders,
     });
     void refreshNotifications();
     void api.notifications.getPreferences().then((res) => {
@@ -1247,6 +1250,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     liveSessions,
     gradebookColumns,
     releaseHistory,
+    taskReminders,
     refreshNotifications,
   ]);
 
@@ -1353,6 +1357,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setGradebookEntries([]);
     setStudents([]);
     setRemindedKeys({});
+    setTaskReminders([]);
     setCourseSectionsByCourse({});
     setStudentSectionsByCourse({});
     setSupportUnreadCount(0);
@@ -1396,6 +1401,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setClassGradebooks(data.classGradebooks ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
+      setTaskReminders(data.taskReminders ?? []);
       setCourseSectionsByCourse(data.courseSections ?? {});
       setStudentSectionsByCourse(data.studentSections ?? {});
       setSessionExpired(false);
