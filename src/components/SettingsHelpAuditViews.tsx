@@ -3,7 +3,6 @@ import {
   Activity,
   BarChart3,
   CheckCircle2,
-  Compass,
   Download,
   Eye,
   HelpCircle,
@@ -631,7 +630,7 @@ export const UserSettingsView: React.FC<{
 // 2. HELP & PROBLEM REPORT VIEW
 // ==========================================
 export const HelpReportView: React.FC = () => {
-  const { role, navigate, setTourOpen, pushToast } = useLMS();
+  const { role, navigate, pushToast } = useLMS();
   const { t, locale } = useI18n();
   const availableCategories = REPORT_CATEGORY_OPTIONS.filter(
     (opt) => !opt.lecturerOnly || role === 'dosen'
@@ -741,16 +740,6 @@ export const HelpReportView: React.FC = () => {
             {t('help.title')}
           </h1>
         </div>
-        {role !== 'admin' && (
-          <button
-            type="button"
-            onClick={() => setTourOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-          >
-            <Compass className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-            {t('help.replayTour')}
-          </button>
-        )}
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">

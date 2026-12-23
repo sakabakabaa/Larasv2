@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocket } from 'ws';
+import { serveBuiltApp } from './server/staticApp';
 import { asyncRoute } from './server/asyncRoute.ts';
 import { attachChatUpgrade } from './server/chatUpgrade.ts';
 import { assertStartupConfig, getServerConfig } from './server/config.ts';
@@ -4229,21 +4230,6 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
   }
 });
 
-app.get('/api/live-sessions/:sessionId/versions', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
-  try {
-    const sessionId = String(req.params.sessionId);
-    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
-    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
-
-    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    res.json({ sessionId, versions: sess.versions ?? [] });
-  } catch (err) {
-    next(err);
-  }
-});
-
 app.post('/api/live-sessions/:sessionId/restore-version', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const sessionId = String(req.params.sessionId);
@@ -4260,30 +4246,6 @@ app.post('/api/live-sessions/:sessionId/restore-version', requireAuth, requireDo
     const versionCheck = validateStringField(versionId, 'versionId', { required: true, minLen: 1, maxLen: 120 });
     if (!versionCheck.ok) return res.status(400).json({ error: versionCheck.error });
     const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionCheck.value!);
-    if (!updated) return res.status(404).json({ error: 'Version not found.' });
-    res.json({
-      sessionId,
-      elements: updated.elements,
-      ...(updated.activities ? { activities: updated.activities } : {}),
-      versions: updated.versions,
-      revision: updated.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now(),
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/live-sessions/:sessionId/versions/:versionId/restore', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
-  try {
-    const sessionId = String(req.params.sessionId);
-    const versionId = String(req.params.versionId);
-    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
-    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
-
-    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionId);
     if (!updated) return res.status(404).json({ error: 'Version not found.' });
     res.json({
       sessionId,
@@ -7404,46 +7366,6 @@ async function buildAuthoritativeCourseGradebook(
 
   return { course, ledger, persistedColumns, persistedEntries, students, assignments, submissions, liveSessions, attendance };
 }
-
-app.get('/api/courses/:courseId/gradebook', requireAuth, async (req: AuthedRequest, res, next) => {
-  try {
-    const user = req.authUser!;
-    const courseId = String(req.params.courseId);
-    if (user.role === 'dosen') {
-      const check = await assertLecturerOwnsCourse(user, courseId);
-      if (!check.ok) return res.status(check.status).json({ error: check.error });
-    } else if (user.role === 'mahasiswa') {
-      const enrolled = await enrollmentsRepo.listEnrolledCourseIds(user.id);
-      if (!enrolled.includes(courseId)) {
-        return res.status(403).json({ error: 'You are not enrolled in this course.' });
-      }
-    } else {
-      return res.status(403).json({ error: 'Access denied.' });
-    }
-
-    const built = await buildAuthoritativeCourseGradebook(courseId, user);
-    if (!built) return res.status(404).json({ error: 'Course not found.' });
-
-    const isStudent = user.role === 'mahasiswa';
-    const visibleCols = isStudent
-      ? built.persistedColumns.filter((c) => c.published)
-      : built.persistedColumns;
-    const visibleColIds = new Set(visibleCols.map((c) => c.id));
-    const visibleEntries = isStudent
-      ? built.persistedEntries.filter(
-          (e) => e.studentId === user.id && visibleColIds.has(e.columnId)
-        )
-      : built.persistedEntries;
-
-    return res.json({
-      ledger: built.ledger,
-      columns: visibleCols,
-      entries: visibleEntries,
-    });
-  } catch (err) {
-    next(err);
-  }
-});
 
 app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
@@ -15955,26 +15877,7 @@ async function startServer() {
     } catch {
       console.error('Could not read dist/index.html to hash inline scripts for the CSP.');
     }
-    app.use(
-      express.static(distDir, {
-        setHeaders(res, filePath) {
-          const rel = path.relative(distDir, filePath).split(path.sep).join('/');
-          if (rel === 'index.html') {
-            res.setHeader('Cache-Control', 'no-cache');
-          } else if (rel.startsWith('assets/')) {
-            // Vite fingerprints these file names, so they never change under the same URL.
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          } else {
-            res.setHeader('Cache-Control', 'public, max-age=3600');
-          }
-        },
-      })
-    );
-    // Express 4 pattern: any non-API, non-socket GET gets the app shell so deep links and reloads work.
-    app.get(/^\/(?!api\/|ws\/).*/, (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    serveBuiltApp(app, distDir);
   } else {
     const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.DISABLE_HMR === 'true';

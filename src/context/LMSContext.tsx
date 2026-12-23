@@ -79,7 +79,7 @@ import {
   type LarasHistoryState,
   type ScrollPositionStore,
 } from '../shared/navigationHistory';
-import { isStepUpValid, shouldAutoOpenWelcomeTour } from '../shared/impersonation';
+import { isStepUpValid } from '../shared/impersonation';
 import { formatApiErrorForToast } from '../shared/errorScrubbing';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -320,8 +320,6 @@ interface LMSContextValue {
     mode?: import('../shared/studentStudio').StudentStudioMode;
   }) => void;
   clearAssistantContextSeed: () => void;
-  tourOpen: boolean;
-  setTourOpen: (open: boolean) => void;
   chatOpen: boolean;
   setChatOpen: (open: boolean) => void;
   chatUnreadCount: number;
@@ -1104,7 +1102,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const clearAssistantContextSeed = useCallback(() => {
     setAssistantContextSeed(null);
   }, []);
-  const [tourOpen, setTourOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [openChatThreadId, setOpenChatThreadId] = useState<string | null>(null);
@@ -1536,11 +1533,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAuthUser(data.user);
         setSessionExpiresAt(data.sessionExpiresAt ?? null);
         setSessionExpired(false);
-        if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: nextImp })) {
-          setTourOpen(true);
-        } else if (nextImp?.active) {
-          setTourOpen(false);
-        }
         if (data.user.mustChangePassword) {
           clearDomainState();
         } else {
@@ -1731,7 +1723,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSessionExpiresAt(null);
         setSessionExpired(false);
         setMemoryToken(null);
-        setTourOpen(false);
         setChatOpen(false);
         setOpenChatThreadId(null);
         clearDomainState();
@@ -1779,7 +1770,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setOpenChatThreadId(null);
       setSearchOpen(false);
       setAssistantOpen(false);
-      setTourOpen(false);
       if (ev.type === 'expired') {
         pushToast(t('impersonation.error.ended'), 'error');
       }
@@ -1838,7 +1828,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.user.mustChangePassword) {
         clearDomainState();
       } else {
-        if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
         const isSameUserReauth = Boolean(prevUserId && prevUserId === data.user.id);
         const currentEntry = getCurrentEntry(historyStackRef.current);
         const keepCurrentRoute =
@@ -1902,7 +1891,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.user.mustChangePassword) {
         clearDomainState();
       } else {
-        if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
         navigationGuardRef.current = null;
         didInitHistoryRef.current = true;
         resetRouteHistory({ view: 'beranda' });
@@ -1933,7 +1921,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStepUpActiveUntil(null);
     setSessionExpiresAt(null);
     setSessionExpired(false);
-    setTourOpen(false);
     setAssistantOpen(false);
     setChatOpen(false);
     setOpenChatThreadId(null);
@@ -1993,7 +1980,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stepUpActiveUntilRef.current = until;
         setStepUpActiveUntil(until);
       }
-      setTourOpen(false);
       setAssistantOpen(false);
       setSearchOpen(false);
       setChatOpen(false);
@@ -2060,7 +2046,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActor(null);
       setImpersonation(null);
       setUpgradeImpersonationDialogOpen(false);
-      setTourOpen(false);
       setAssistantOpen(false);
       setSearchOpen(false);
       setChatOpen(false);
@@ -5742,8 +5727,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     assistantContextSeed,
     openAssistantWithContext,
     clearAssistantContextSeed,
-    tourOpen,
-    setTourOpen,
     chatOpen,
     setChatOpen,
     chatUnreadCount,

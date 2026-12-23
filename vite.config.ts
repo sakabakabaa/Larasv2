@@ -2,11 +2,34 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+/** Files that production builds replace with a smaller version. Dev and tests keep the originals. */
+function buildReplacements(mode: string) {
+  const env = {...loadEnv(mode, __dirname, 'VITE_'), ...process.env};
+  const usesMockApi = Boolean(env.VITE_USE_MOCK_API || env.VITE_MOCK_API);
+  const src = (file: string) => path.resolve(__dirname, 'src', file);
+  const replacements = [
+    {from: './eagerCatalogs', importer: src('i18n/registry.ts'), to: src('i18n/eagerCatalogs.build.ts')},
+    ...(usesMockApi
+      ? []
+      : [{from: './mock', importer: src('data/api/index.ts'), to: src('data/api/mock.build.ts')}]),
+  ];
+  return {
+    name: 'laras-build-replacements',
+    apply: 'build' as const,
+    enforce: 'pre' as const,
+    resolveId(source: string, importer?: string) {
+      const match = replacements.find((r) => r.from === source && r.importer === importer);
+      return match ? match.to : null;
+    },
+  };
+}
+
+export default defineConfig(({mode}) => {
   return {
     plugins: [
+      buildReplacements(mode),
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like

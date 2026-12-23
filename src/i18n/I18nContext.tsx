@@ -20,7 +20,6 @@ import {
   formatTime as coreFormatTime,
   parseStorageLocaleEvent,
   persistLocale,
-  readStoredLocale,
   resolveLocale,
   translate,
   type TranslationVars,
@@ -30,7 +29,6 @@ import {
   DEFAULT_LOCALE,
   FALLBACK_LOCALE,
   LOCALES,
-  getEagerCatalogs,
   getLocaleDefinition,
   getSupportedLocaleCodes,
   type LocaleCode,
@@ -39,7 +37,9 @@ import {
 } from './registry';
 import { useMotionPreference } from '../context/MotionContext';
 import { runWithViewTransition } from '../shared/viewTransition';
+import { getSafeStorage, readInitialLocale } from './initialLocale';
 import {
+  getCatalogStore,
   loadLocaleCatalog,
   setCatalogInStore,
   setCurrentLocale,
@@ -69,54 +69,24 @@ export interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
-function getSafeStorage(): Storage | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function getSafeNavigatorLanguages(): readonly string[] {
-  if (typeof navigator === 'undefined') return [];
-  if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
-    return navigator.languages;
-  }
-  return navigator.language ? [navigator.language] : [];
-}
-
-function readInitialLocale(): LocaleCode {
-  const supported = getSupportedLocaleCodes(LOCALES);
-  const resolved = resolveLocale({
-    stored: readStoredLocale(getSafeStorage(), LOCALE_STORAGE_KEY),
-    navigatorLanguages: getSafeNavigatorLanguages(),
-    supported,
-    defaultLocale: DEFAULT_LOCALE,
-  }) as LocaleCode;
-  setCurrentLocale(resolved);
-  return resolved;
-}
-
 const LANGUAGE_FADE_DURATION_MS = 200;
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { reducedMotion } = useMotionPreference();
   const [locale, setLocaleState] = useState<LocaleCode>(readInitialLocale);
-  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() =>
-    getEagerCatalogs(LOCALES)
-  );
+  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() => ({
+    ...getCatalogStore(),
+  }));
   const [isLoading, setIsLoading] = useState<boolean>(
-    () => !getEagerCatalogs(LOCALES)[locale]
+    () => !getCatalogStore()[locale]
   );
 
   const localeRef = useRef<LocaleCode>(locale);
-  const isLoadingRef = useRef<boolean>(isLoading);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
   const catalogsRef = useRef<Record<string, Catalog>>(catalogs);
+  const requestedLocaleRef = useRef<LocaleCode>(locale);
 
   localeRef.current = locale;
-  isLoadingRef.current = isLoading;
   reducedMotionRef.current = reducedMotion;
   catalogsRef.current = catalogs;
 
@@ -149,6 +119,20 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [locale, catalogs]);
 
+  // Switch only once the language file is here, so the page never shows raw text keys
+  const switchWhenLoaded = useCallback((next: LocaleCode, apply: () => void) => {
+    requestedLocaleRef.current = next;
+    if (catalogsRef.current[next]) {
+      apply();
+      return;
+    }
+    void loadLocaleCatalog(next, LOCALES).then((loaded) => {
+      if (!loaded || requestedLocaleRef.current !== next) return;
+      setCatalogs((prev) => ({ ...prev, [next]: loaded }));
+      apply();
+    });
+  }, []);
+
   // Cross-tab sync via localStorage 'storage' event
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -156,13 +140,15 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const onStorage = (event: StorageEvent) => {
       const next = parseStorageLocaleEvent(event, supported, LOCALE_STORAGE_KEY);
       if (next) {
-        setCurrentLocale(next);
-        setLocaleState(next as LocaleCode);
+        switchWhenLoaded(next as LocaleCode, () => {
+          setCurrentLocale(next);
+          setLocaleState(next as LocaleCode);
+        });
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }, [switchWhenLoaded]);
 
   const setLocale = useCallback((next: LocaleCode) => {
     const supported = getSupportedLocaleCodes(LOCALES);
@@ -172,9 +158,9 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       defaultLocale: DEFAULT_LOCALE,
     }) as LocaleCode;
 
-    persistLocale(resolved, getSafeStorage(), LOCALE_STORAGE_KEY);
-
     if (resolved === localeRef.current) {
+      requestedLocaleRef.current = resolved;
+      persistLocale(resolved, getSafeStorage(), LOCALE_STORAGE_KEY);
       setCurrentLocale(resolved);
       if (typeof document !== 'undefined') {
         applyLocaleToDocument(resolved, document, LOCALES);
@@ -182,29 +168,24 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const applyUpdate = () => {
-      setCurrentLocale(resolved);
-      flushSync(() => setLocaleState(resolved));
-      if (typeof document !== 'undefined') {
-        applyLocaleToDocument(resolved, document, LOCALES);
-      }
-    };
-
-    if (isLoadingRef.current || !catalogsRef.current[resolved]) {
-      setCurrentLocale(resolved);
-      setLocaleState(resolved);
-      if (typeof document !== 'undefined') {
-        applyLocaleToDocument(resolved, document, LOCALES);
-      }
-      return;
-    }
-
-    void runWithViewTransition(applyUpdate, {
-      kind: 'fade',
-      durationMs: LANGUAGE_FADE_DURATION_MS,
-      reducedMotion: reducedMotionRef.current,
+    switchWhenLoaded(resolved, () => {
+      persistLocale(resolved, getSafeStorage(), LOCALE_STORAGE_KEY);
+      void runWithViewTransition(
+        () => {
+          setCurrentLocale(resolved);
+          flushSync(() => setLocaleState(resolved));
+          if (typeof document !== 'undefined') {
+            applyLocaleToDocument(resolved, document, LOCALES);
+          }
+        },
+        {
+          kind: 'fade',
+          durationMs: LANGUAGE_FADE_DURATION_MS,
+          reducedMotion: reducedMotionRef.current,
+        }
+      );
     });
-  }, []);
+  }, [switchWhenLoaded]);
 
   const t = useCallback<TranslateFn>(
     (key, vars) =>

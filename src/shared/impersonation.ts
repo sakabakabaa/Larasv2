@@ -234,14 +234,3 @@ export function shouldShowRecoveryEmailPrompt(params: {
   if (params.isSnoozed) return false;
   return true;
 }
-
-export function shouldAutoOpenWelcomeTour(params: {
-  user: { role: string; welcomeTourSeen?: boolean } | null | undefined;
-  impersonation: { active: boolean } | null | undefined;
-}): boolean {
-  if (!params.user) return false;
-  if (params.impersonation?.active) return false;
-  if (params.user.role === 'admin') return false;
-  if (params.user.welcomeTourSeen) return false;
-  return true;
-}

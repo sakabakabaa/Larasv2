@@ -58,13 +58,8 @@ test('builder draft conflicts return versions and shared merge output through Ex
     assert.equal(missingVersion.status, 404);
     const otherDenied = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/restore-version`, { method: 'POST', headers: otherHeaders, body: JSON.stringify({ versionId: 'old-version' }) });
     assert.equal(otherDenied.status, 403);
-    const studentDenied = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/versions/old-version/restore`, { method: 'POST', headers: studentHeaders });
+    const studentDenied = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/restore-version`, { method: 'POST', headers: studentHeaders, body: JSON.stringify({ versionId: 'old-version' }) });
     assert.equal(studentDenied.status, 403);
-
-    const listVersions = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/versions`, { headers });
-    assert.equal(listVersions.status, 200);
-    const listed = await listVersions.json() as { versions: Array<{ id: string }> };
-    assert.equal(listed.versions.length, 1);
 
     const restored = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/restore-version`, { method: 'POST', headers, body: JSON.stringify({ versionId: 'old-version' }) });
     assert.equal(restored.status, 200);
@@ -73,8 +68,8 @@ test('builder draft conflicts return versions and shared merge output through Ex
     assert.ok(restoredPayload.versions[0].id !== 'old-version');
     assert.match(restoredPayload.versions[0].label, /Restored:/);
 
-    const restoredViaParam = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/versions/old-version/restore`, { method: 'POST', headers });
-    assert.equal(restoredViaParam.status, 200);
+    const restoredAgain = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/restore-version`, { method: 'POST', headers, body: JSON.stringify({ versionId: 'old-version' }) });
+    assert.equal(restoredAgain.status, 200);
     const afterRestore = await db.select().from(schema.liveSessions).where(eq(schema.liveSessions.id, 'builder-session'));
     assert.deepEqual(afterRestore[0].elements, [{ id: 'a', instruction: 'Earlier' }]);
     assert.equal((afterRestore[0].versions as Array<{ id: string }>).length, 3);

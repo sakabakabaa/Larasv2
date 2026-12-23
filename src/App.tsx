@@ -29,59 +29,27 @@ import {
   PageTransition,
   SlidingTabIndicator,
 } from './components/motion';
+import { lazyView } from './components/lazyView';
+import { StudentPracticeView } from './components/StudentPracticeViewLazy';
 import { LoginPage } from './components/LoginPage';
 import {
   LEGAL_NAV_EVENT,
   LegalNoticePage,
   getLegalNoticeFromPath,
   openLegalNotice,
+  takeAddressBeforeNotice,
   type LegalNoticeKind,
 } from './components/LegalNoticePage';
 import { AccountGuards } from './components/AccountGuards';
 import { Sidebar } from './components/Sidebar';
 import { BreadcrumbBar } from './components/BreadcrumbBar';
 import { HomeDashboard } from './components/HomeDashboard';
-import { CoursesDirectoryView } from './components/CoursesDirectoryView';
-import { CalendarView } from './components/CalendarView';
-import { CourseWorkspace } from './components/CourseWorkspace';
-import { AssignmentDetailView } from './components/AssignmentDetailView';
-import { LiveClassView } from './components/LiveClassView';
-import { LiveClassGradingView } from './components/grading/LiveClassGradingView';
-import { ActivityBuilderView } from './components/ActivityBuilderView';
-import { RpsEditorView } from './components/rps/RpsEditorView';
-import { DesktopOnlyGate } from './components/workspace';
-import { LessonView } from './components/LessonView';
-import { TugasView } from './components/TugasView';
-import { PenilaianWorkspace } from './components/penilaian';
-import { AdminCoursesView } from './components/admin/AdminCoursesView';
-import { CourseFilesView } from './components/CourseFilesView';
-import { AIStudioView } from './components/AIStudioView';
-import { StudentPracticeView } from './components/StudentPracticeView';
-import { AnalyticsResearchView } from './components/AnalyticsResearchView';
-import {
-  HelpReportView,
-  UserSettingsView,
-} from './components/SettingsHelpAuditViews';
+import { DesktopOnlyGate } from './components/workspace/DesktopOnlyGate';
 import { NotificationBell } from './components/notifications/NotificationBell';
-import { NotificationsPage } from './components/notifications/NotificationsPage';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
-import { AdminOverviewView } from './components/admin/AdminOverviewView';
-import { AdminSupportView } from './components/admin/AdminSupportView';
-import { AdminUsersView } from './components/admin/AdminUsersView';
-import { AdminUser360View } from './components/admin/AdminUser360View';
-import { AdminAiProvidersView } from './components/admin/AdminAiProvidersView';
-import { AdminAcademicCalendarView } from './components/admin/AdminAcademicCalendarView';
-import { AdminAuditView } from './components/admin/AdminAuditView';
-import { AdminErrorsView } from './components/admin/AdminErrorsView';
 import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer } from './components/Toast';
-const DevThemePage = lazy(() =>
-  import('./components/DevThemePage').then((m) => ({ default: m.DevThemePage }))
-);
-const ControlsLab = lazy(() =>
-  import('./components/ui/controls/ControlsLab').then((m) => ({ default: m.ControlsLab }))
-);
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { UserMenu } from './components/UserMenu';
 import { ProfilePictureEditorModal } from './components/profile/ProfilePictureEditorModal';
@@ -112,6 +80,158 @@ import { AppBackdrop } from './components/AppBackdrop';
 import { HorizonGlobeBackground } from './components/HorizonGlobeBackground';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import { PwaUpdateBanner } from './components/pwa/PwaUpdateBanner';
+
+const DevThemePage = lazy(() =>
+  import('./components/DevThemePage').then((m) => ({ default: m.DevThemePage }))
+);
+const ControlsLab = lazy(() =>
+  import('./components/ui/controls/ControlsLab').then((m) => ({ default: m.ControlsLab }))
+);
+
+// Each screen is its own download, fetched on first use or while the browser is idle (see useViewPreload).
+const CoursesDirectoryView = lazyView(() =>
+  import('./components/CoursesDirectoryView').then((m) => m.CoursesDirectoryView)
+);
+const CalendarView = lazyView(() =>
+  import('./components/CalendarView').then((m) => m.CalendarView)
+);
+const CourseWorkspace = lazyView(() =>
+  import('./components/CourseWorkspace').then((m) => m.CourseWorkspace)
+);
+const AssignmentDetailView = lazyView(() =>
+  import('./components/AssignmentDetailView').then((m) => m.AssignmentDetailView)
+);
+const LiveClassView = lazyView(() =>
+  import('./components/LiveClassView').then((m) => m.LiveClassView)
+);
+const LiveClassGradingView = lazyView(() =>
+  import('./components/grading/LiveClassGradingView').then((m) => m.LiveClassGradingView)
+);
+const ActivityBuilderView = lazyView(() =>
+  import('./components/ActivityBuilderView').then((m) => m.ActivityBuilderView)
+);
+const RpsEditorView = lazyView(() =>
+  import('./components/rps/RpsEditorView').then((m) => m.RpsEditorView)
+);
+const LessonView = lazyView(() =>
+  import('./components/LessonView').then((m) => m.LessonView)
+);
+const TugasView = lazyView(() =>
+  import('./components/TugasView').then((m) => m.TugasView)
+);
+const PenilaianWorkspace = lazyView(() =>
+  import('./components/penilaian').then((m) => m.PenilaianWorkspace)
+);
+const AdminCoursesView = lazyView(() =>
+  import('./components/admin/AdminCoursesView').then((m) => m.AdminCoursesView)
+);
+const CourseFilesView = lazyView(() =>
+  import('./components/CourseFilesView').then((m) => m.CourseFilesView)
+);
+const AIStudioView = lazyView(() =>
+  import('./components/AIStudioView').then((m) => m.AIStudioView)
+);
+const AnalyticsResearchView = lazyView(() =>
+  import('./components/AnalyticsResearchView').then((m) => m.AnalyticsResearchView)
+);
+const NotificationsPage = lazyView(() =>
+  import('./components/notifications/NotificationsPage').then((m) => m.NotificationsPage)
+);
+const AdminOverviewView = lazyView(() =>
+  import('./components/admin/AdminOverviewView').then((m) => m.AdminOverviewView)
+);
+const AdminSupportView = lazyView(() =>
+  import('./components/admin/AdminSupportView').then((m) => m.AdminSupportView)
+);
+const AdminUsersView = lazyView(() =>
+  import('./components/admin/AdminUsersView').then((m) => m.AdminUsersView)
+);
+const AdminUser360View = lazyView(() =>
+  import('./components/admin/AdminUser360View').then((m) => m.AdminUser360View)
+);
+const AdminAiProvidersView = lazyView(() =>
+  import('./components/admin/AdminAiProvidersView').then((m) => m.AdminAiProvidersView)
+);
+const AdminAcademicCalendarView = lazyView(() =>
+  import('./components/admin/AdminAcademicCalendarView').then((m) => m.AdminAcademicCalendarView)
+);
+const AdminAuditView = lazyView(() =>
+  import('./components/admin/AdminAuditView').then((m) => m.AdminAuditView)
+);
+const AdminErrorsView = lazyView(() =>
+  import('./components/admin/AdminErrorsView').then((m) => m.AdminErrorsView)
+);
+const HelpReportView = lazyView(() =>
+  import('./components/SettingsHelpAuditViews').then((m) => m.HelpReportView)
+);
+const UserSettingsView = lazyView(() =>
+  import('./components/SettingsHelpAuditViews').then((m) => m.UserSettingsView)
+);
+
+const SHARED_VIEWS = [NotificationsPage, UserSettingsView, HelpReportView];
+const COURSE_VIEWS = [
+  CourseWorkspace,
+  AssignmentDetailView,
+  LiveClassView,
+  LessonView,
+  TugasView,
+  CoursesDirectoryView,
+  CalendarView,
+  CourseFilesView,
+];
+const VIEWS_TO_PRELOAD: Record<string, { preload: () => Promise<void> }[]> = {
+  mahasiswa: [...COURSE_VIEWS, StudentPracticeView, ...SHARED_VIEWS],
+  dosen: [
+    ...COURSE_VIEWS,
+    PenilaianWorkspace,
+    LiveClassGradingView,
+    ActivityBuilderView,
+    RpsEditorView,
+    AIStudioView,
+    AnalyticsResearchView,
+    ...SHARED_VIEWS,
+  ],
+  admin: [
+    AdminOverviewView,
+    AdminUsersView,
+    AdminUser360View,
+    AdminSupportView,
+    AdminCoursesView,
+    AdminAcademicCalendarView,
+    AdminAiProvidersView,
+    AdminAuditView,
+    AdminErrorsView,
+    ...SHARED_VIEWS,
+  ],
+};
+
+/**
+ * Downloads the role's other screens one by one once the page is quiet, so moving
+ * around stays instant and screens still open when the connection drops.
+ */
+function useViewPreload(role: string | null): void {
+  useEffect(() => {
+    const views = role ? VIEWS_TO_PRELOAD[role] : undefined;
+    if (!views) return;
+    let cancelled = false;
+    let timer = 0;
+    const next = (index: number) => {
+      if (cancelled || index >= views.length) return;
+      const run = () => {
+        if (cancelled) return;
+        // A failed background download is not an error: the screen retries when opened.
+        void views[index].preload().catch(() => {}).then(() => next(index + 1));
+      };
+      if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 5000 });
+      else timer = globalThis.setTimeout(run, 300) as unknown as number;
+    };
+    timer = window.setTimeout(() => next(0), 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [role]);
+}
 
 const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   beranda: Home,
@@ -153,6 +273,7 @@ const AppShell: React.FC = () => {
     refreshWorkspace,
   } = useLMS();
   const { t, locale } = useI18n();
+  useViewPreload(authUser && !authUser.mustChangePassword ? role : null);
   const [legalNoticeKind, setLegalNoticeKind] = useState<LegalNoticeKind | null>(() => {
     if (typeof window === 'undefined') return null;
     return getLegalNoticeFromPath(window.location.pathname);
@@ -283,7 +404,7 @@ const AppShell: React.FC = () => {
           onClose={() => {
             setLegalNoticeKind(null);
             if (typeof window !== 'undefined' && getLegalNoticeFromPath(window.location.pathname)) {
-              window.history.pushState(window.history.state, '', '/');
+              window.history.pushState(window.history.state, '', takeAddressBeforeNotice());
             }
           }}
         />

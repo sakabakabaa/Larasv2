@@ -292,24 +292,13 @@ test('lecturer payloads carry sectionId/sectionName; student payloads never do',
   assert.equal(byId['cs-stu-4'].sectionId, null);
   assert.equal(byId['cs-stu-4'].sectionName, null);
 
-  const gb = await json(await req('cs-lec', 'GET', '/api/courses/cs-c1/gradebook'));
-  const rowById = Object.fromEntries(gb.ledger.rows.map((r: Json) => [r.student.id, r.student]));
-  assert.equal(rowById['cs-stu-1'].sectionName, 'Kelas A');
-  assert.equal(rowById['cs-stu-3'].sectionName, 'B');
-  assert.equal(rowById['cs-stu-4'].sectionId, null);
-
   const ws = await json(await req('cs-lec', 'GET', '/api/workspace'));
   assert.ok(ws.courseSections['cs-c1'].some((s: Json) => s.name === 'Kelas A'));
   assert.equal(ws.studentSections['cs-c1']['cs-stu-3'].sectionName, 'B');
 
   // A student never sees the class list or a classmate's class. Their own class (and only that) is
-  // carried in their workspace so the course page can show it; the gradebook carries no class data.
+  // carried in their workspace so the course page can show it.
   for (const who of ['cs-stu-1', 'cs-stu-3', 'cs-stu-4']) {
-    const gbRes = await req(who, 'GET', '/api/courses/cs-c1/gradebook');
-    assert.equal(gbRes.status, 200, `${who} gradebook`);
-    const gbText = await gbRes.text();
-    assert.ok(!/sectionId|sectionName|Kelas A|"B"|courseSections|studentSections/.test(gbText), `${who} gradebook leaked class data`);
-
     const wsRes = await req(who, 'GET', '/api/workspace');
     assert.equal(wsRes.status, 200, `${who} workspace`);
     const wsBody = (await wsRes.json()) as { courseSections?: unknown; studentSections?: Record<string, Record<string, Json>> };
@@ -510,7 +499,8 @@ test('add by NIM, drop and re-add a student', async () => {
     400
   );
   // And lost access to the course.
-  assert.equal((await req('cs-stu-free', 'GET', '/api/courses/cs-c1/gradebook')).status, 403);
+  const droppedWs = await json(await req('cs-stu-free', 'GET', '/api/workspace'));
+  assert.ok(!droppedWs.courses.some((c: Json) => c.id === 'cs-c1'));
 
   // Re-add sets status back to active (same row, no duplicate).
   const readd = await req('cs-lec', 'POST', url, { nim: 'CSFREE' });
