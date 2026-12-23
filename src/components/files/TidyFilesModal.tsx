@@ -146,7 +146,7 @@ export const TidyFilesModal: React.FC<TidyFilesModalProps> = ({ open, courseId, 
                       ) : (
                         <Folder className="w-4 h-4 shrink-0 text-[var(--semantic-info)]" aria-hidden="true" />
                       )}
-                      <span className="flex-1 min-w-0 truncate font-medium text-[var(--text-ink)]">{folder}</span>
+                      <span className="flex-1 min-w-0 break-words font-medium text-[var(--text-ink)]">{folder}</span>
                       <span className="font-mono-tabular text-[var(--text-ink-3)]">{moves.length}</span>
                     </summary>
                     <ul className="px-3 pb-3 pl-9 space-y-1 text-[var(--text-ink-2)]">
