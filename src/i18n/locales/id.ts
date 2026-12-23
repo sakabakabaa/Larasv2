@@ -3136,6 +3136,8 @@ export const id: Record<TranslationKey, string> = {
   'builder.toolbar.publishTitle': 'Terbitkan aktivitas ke kelas',
   'builder.toolbar.publishBlockedTitle_one': 'Belum dapat diterbitkan: ada {count} item pemeriksaan yang wajib dilengkapi.',
   'builder.toolbar.publishBlockedTitle_other': 'Belum dapat diterbitkan: ada {count} item pemeriksaan yang wajib dilengkapi.',
+  'builder.hiddenFiles.message': 'File di sini yang belum bisa dibuka mahasiswa: {count}',
+  'builder.hiddenFiles.action': 'Izinkan dibuka di sini',
   'builder.autosave.failedBanner': 'Penyimpanan otomatis gagal. Perubahan tetap tersimpan di peramban ini agar tidak hilang.',
   'builder.autosave.downloadBackup': 'Unduh salinan',
   'builder.leftTab.elements': 'Elemen',

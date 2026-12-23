@@ -90,6 +90,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     role,
     route,
     courses,
+    files,
     navigate,
     getNeedsGradingQueue,
     announcements,
@@ -116,9 +117,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [courses]
   );
 
+  const studentHasFiles = files.some((f) => !f.trashed);
+
   const sections = useMemo(
-    () => getSidebarSections(role, { studentAssistantEnabled }),
-    [role, studentAssistantEnabled]
+    () => getSidebarSections(role, { studentAssistantEnabled, studentHasFiles }),
+    [role, studentAssistantEnabled, studentHasFiles]
   );
 
   const toggleGroup = (groupId: string) => {

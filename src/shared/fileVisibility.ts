@@ -57,6 +57,23 @@ export function canStudentSeeFile(
   return false;
 }
 
+/** Folder names can reveal lecturer-only material: students get only folders that lead to a file they can see. */
+export function foldersLeadingToFiles<T extends { id: string; parentId: string | null }>(
+  folders: readonly T[],
+  visibleFiles: readonly { folderId?: string | null }[]
+): T[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const keep = new Set<string>();
+  for (const file of visibleFiles) {
+    let id = file.folderId ?? null;
+    while (id && !keep.has(id)) {
+      keep.add(id);
+      id = byId.get(id)?.parentId ?? null;
+    }
+  }
+  return folders.filter((f) => keep.has(f.id));
+}
+
 export interface FileUsageReference {
   kind: 'lesson' | 'assignment' | 'live_session';
   id: string;

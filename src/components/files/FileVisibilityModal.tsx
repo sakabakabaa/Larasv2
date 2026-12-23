@@ -46,7 +46,7 @@ export const FileVisibilityModal: React.FC<FileVisibilityModalProps> = ({
       : target?.courseId ?? '';
   const sections: WorkspaceCourseSection[] = courseId ? (courseSections[courseId] ?? []) : [];
 
-  const [visibility, setVisibility] = useState<CourseFileVisibility>('all');
+  const [visibility, setVisibility] = useState<CourseFileVisibility>('lecturer_only');
   const [selectedSectionIds, setSelectedSectionIds] = useState<string[]>([]);
   const [includeSubfolders, setIncludeSubfolders] = useState(false);
   const [step, setStep] = useState<'select' | 'warning'>('select');
@@ -66,7 +66,7 @@ export const FileVisibilityModal: React.FC<FileVisibilityModalProps> = ({
         initialVis === 'sections' ? [...(target.file.visibleSectionIds ?? [])] : []
       );
     } else {
-      setVisibility('all');
+      setVisibility('lecturer_only');
       setSelectedSectionIds([]);
     }
   }, [target]);

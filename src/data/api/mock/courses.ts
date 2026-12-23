@@ -4,7 +4,7 @@ import {
   formatCourseScheduleLabel,
   validateCourseMeetingInput,
 } from '../../../shared/calendarLayout';
-import { canStudentSeeFile } from '../../../shared/fileVisibility';
+import { canStudentSeeFile, foldersLeadingToFiles } from '../../../shared/fileVisibility';
 import { ApiError, CoursesApi, RpsCoverageRow, paginateArray } from '../types';
 import { getMockStudentSectionId, stripMockFileForStudent } from './files';
 import { MockStore } from './state';
@@ -51,6 +51,7 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
           clone.files = (store.workspace.files ?? [])
             .filter((f) => !f.trashed && canStudentSeeFile(store.currentUser!, getMockStudentSectionId(store, f.courseId), f))
             .map(stripMockFileForStudent);
+          clone.folders = foldersLeadingToFiles(store.workspace.folders ?? [], clone.files);
         }
         return clone;
       });

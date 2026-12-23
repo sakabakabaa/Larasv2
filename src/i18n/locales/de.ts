@@ -3032,6 +3032,8 @@ export const de: Catalog = {
   "builder.toolbar.publishTitle": "Aktivität für den Kurs veröffentlichen",
   "builder.toolbar.publishBlockedTitle_one": "Veröffentlichung noch nicht möglich: {count} erforderlicher Prüfpunkt muss abgeschlossen werden.",
   "builder.toolbar.publishBlockedTitle_other": "Veröffentlichung noch nicht möglich: {count} erforderliche Prüfpunkte müssen abgeschlossen werden.",
+  "builder.hiddenFiles.message": "Dateien hier, die Studierende nicht öffnen können: {count}",
+  "builder.hiddenFiles.action": "Hier freigeben",
   "builder.autosave.failedBanner": "Automatisches Speichern fehlgeschlagen. Änderungen bleiben in diesem Browser gespeichert, sodass nichts verloren geht.",
   "builder.autosave.downloadBackup": "Backup herunterladen",
   "builder.leftTab.elements": "Elemente",

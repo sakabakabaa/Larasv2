@@ -48,6 +48,7 @@ export const CommandPalette: React.FC = () => {
     lessons,
     assignments,
     liveSessions,
+    files,
     students,
     navigate,
     pushToast,
@@ -185,7 +186,9 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'jadwal' }) },
             { id: 'nav-tugas', label: t('nav.item.tugas'), meta: t('palette.meta.assignmentsAll'), onSelect: () => navigate({ view: 'tugas' }) },
             { id: 'nav-latihan', label: t('nav.item.latihan'), meta: t('palette.meta.practice'), onSelect: () => navigate({ view: 'latihan' }) },
-            { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
+            ...(files.some((f) => !f.trashed)
+              ? [{ id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) }]
+              : []),
             { id: 'nav-nilaisaya', label: t('palette.item.gradeSummary'), meta: t('palette.meta.gradeSummary'), onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
             { id: 'nav-pemberitahuan', label: t('nav.item.notifications'), meta: t('palette.meta.notifications'), onSelect: () => navigate({ view: 'pemberitahuan' }) },
           ];
@@ -286,7 +289,7 @@ export const CommandPalette: React.FC = () => {
     }
 
     return out.slice(0, 12);
-  }, [query, courses, academicTerms, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen, t]);
+  }, [query, courses, files, academicTerms, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen, t]);
 
   const iconFor = (kind: SearchKind) => {
     if (kind === 'course' || kind === 'navigation') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;

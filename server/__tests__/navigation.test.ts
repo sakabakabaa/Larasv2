@@ -52,7 +52,7 @@ test('dosen sidebar sections, mobile nav, header utilities, and user menu match 
 });
 
 test('mahasiswa sidebar sections respect student assistant flag and hide lecturer-only entries', () => {
-  const withAssistant = getSidebarSections('mahasiswa', { studentAssistantEnabled: true });
+  const withAssistant = getSidebarSections('mahasiswa', { studentAssistantEnabled: true, studentHasFiles: true });
   assert.deepEqual(
     withAssistant.map((s) => ({
       label: s.label ?? null,
@@ -73,7 +73,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Belajar', items: ['Mata Kuliah', 'Jadwal', 'Tugas', 'Latihan', 'File'] },
+      { label: 'Belajar', items: ['Mata Kuliah', 'Jadwal', 'Tugas', 'Latihan'] },
     ]
   );
 
@@ -101,7 +101,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
 
 test('course tabs reflect role permissions and flattened single-row tab set', () => {
   const dosenTabs = getCourseTabs('dosen');
-  const studentTabs = getCourseTabs('mahasiswa');
+  const studentTabs = getCourseTabs('mahasiswa', { studentHasFiles: true });
   assert.equal(dosenTabs.length, 7);
   assert.equal(studentTabs.length, 5);
   assert.deepEqual(

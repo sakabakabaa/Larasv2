@@ -16,6 +16,7 @@ import {
   Plus,
   Radio,
   Sparkles,
+  Bell,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import {
@@ -610,13 +611,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             icon: Sparkles,
             onClick: () => navigate({ view: 'latihan' }),
           },
-          {
-            id: 'materials',
-            label: t('homeDash.tile.files'),
-            icon: FolderOpen,
-            onClick: () =>
-              openPrimaryCourse({ tab: 'berkas' }),
-          },
+          files.some((f) => !f.trashed)
+            ? {
+                id: 'materials',
+                label: t('homeDash.tile.files'),
+                icon: FolderOpen,
+                onClick: () => navigate({ view: 'berkas' }),
+              }
+            : {
+                id: 'notifications',
+                label: t('nav.item.notifications'),
+                icon: Bell,
+                onClick: () => navigate({ view: 'pemberitahuan' }),
+              },
           {
             id: 'questions',
             label: t('homeDash.tile.qa'),
@@ -1782,9 +1789,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                       zCls: 'z-40',
                     },
                   ] as const
-                ).map((card, cardIdx) => {
+                ).filter((card) => card.id !== 'materials' || role === 'dosen' || recentFiles.length > 0).map((card, cardIdx, cards) => {
                   const isOpen = activeFolderTab === card.id;
-                  const isLast = cardIdx === 3;
+                  const isLast = cardIdx === cards.length - 1;
 
                   return (
                     <div

@@ -3133,6 +3133,8 @@ export const en = {
   'builder.toolbar.publishTitle': 'Publish activity to class',
   'builder.toolbar.publishBlockedTitle_one': 'Cannot publish yet: {count} required check item must be completed.',
   'builder.toolbar.publishBlockedTitle_other': 'Cannot publish yet: {count} required check items must be completed.',
+  'builder.hiddenFiles.message': 'Files here that students cannot open: {count}',
+  'builder.hiddenFiles.action': 'Let students open them here',
   'builder.autosave.failedBanner': 'Autosave failed. Changes remain saved in this browser so nothing is lost.',
   'builder.autosave.downloadBackup': 'Download backup',
   'builder.leftTab.elements': 'Elements',

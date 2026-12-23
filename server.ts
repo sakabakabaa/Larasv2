@@ -133,6 +133,7 @@ import { buildLearningProfileAiDirective } from './src/shared/academicCohort.ts'
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import {
   canStudentSeeFile,
+  foldersLeadingToFiles,
   isValidCourseFileVisibility,
   type CourseFileVisibility,
 } from './src/shared/fileVisibility.ts';
@@ -1895,7 +1896,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       liveSessions,
       attendance,
       files: visibleFiles,
-      folders,
+      folders: isStudent ? foldersLeadingToFiles(folders, visibleFiles) : folders,
       recommendations,
       agentTasks,
       announcements,
