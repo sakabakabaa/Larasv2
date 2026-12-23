@@ -594,6 +594,11 @@ export async function upsertStudentSubmission(params: {
       mode: params.mode,
       textResponse: params.textResponse,
       attachmentName: params.attachmentName,
+      ...(params.attachmentStoragePath !== undefined
+        ? { attachmentStoragePath: params.attachmentStoragePath }
+        : {}),
+      ...(params.attachmentText !== undefined ? { attachmentText: params.attachmentText } : {}),
+      ...(params.linkUrl !== undefined ? { linkUrl: params.linkUrl } : {}),
       audioDurationSec: params.audioDurationSec,
       ...(params.elementAnswers !== undefined ? { elementAnswers: params.elementAnswers } : {}),
     };

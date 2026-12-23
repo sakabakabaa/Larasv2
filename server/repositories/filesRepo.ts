@@ -307,12 +307,12 @@ export async function deleteFolderRecord(folderId: string): Promise<void> {
     await tx
       .update(courseFiles)
       .set({ folderId: folder.parentId, updatedAt: new Date() })
-      .where(eq(courseFiles.folderId, folderId));
+      .where(and(eq(courseFiles.folderId, folderId), eq(courseFiles.courseId, folder.courseId)));
 
     await tx
       .update(courseFolders)
       .set({ parentId: folder.parentId, updatedAt: new Date() })
-      .where(eq(courseFolders.parentId, folderId));
+      .where(and(eq(courseFolders.parentId, folderId), eq(courseFolders.courseId, folder.courseId)));
 
     await tx.delete(courseFolders).where(eq(courseFolders.id, folderId));
   });

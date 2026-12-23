@@ -244,6 +244,10 @@ test('P1.3 route re-scoping, explicit 3-role isolation, and course-scoped lectur
     // 2. Guest support ticket created by Student A (must be visible globally to admin, NOT to lecturer)
     const guestStartRes = await req(null, 'POST', '/api/support/guest/start', {
       nim: '88000001',
+      verificationToken: (await import('../support/crypto.ts')).createGuestVerificationToken({
+        studentId: 'p13-stu-a',
+        nimHash: (await import('../support/crypto.ts')).hashNim('88000001'),
+      }),
       message: 'Locked out of account',
     });
     assert.equal(guestStartRes.status, 200);

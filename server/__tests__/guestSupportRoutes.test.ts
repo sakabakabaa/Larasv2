@@ -40,8 +40,13 @@ test('guest support security, privacy, and ownership through Express routes and 
   const jsonSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
   const post = (route: string, body: unknown, headersArg = guestHeaders) => fetch(`${base}${route}`, { method: 'POST', headers: headersArg, body: JSON.stringify(body) });
   try {
+    /** Same token the name check returns, without repeating its two requests here. */
+    const verifiedToken = async (nim: string) => {
+      const [row] = await db.select().from(schema.users).where((await import('drizzle-orm')).eq(schema.users.nim, nim));
+      return supportCrypto.createGuestVerificationToken({ studentId: row.id, nimHash: supportCrypto.hashNim(nim) });
+    };
     const startDetailed = async (nim: string, message = 'Need help with my account.') => {
-      const response = await post('/api/support/guest/start', { nim, message });
+      const response = await post('/api/support/guest/start', { nim, message, verificationToken: await verifiedToken(nim) });
       assert.equal(response.status, 200);
       const body = await response.json() as { ref: string; token: string };
       return { body, size: jsonSize(body) };
@@ -58,19 +63,20 @@ test('guest support security, privacy, and ownership through Express routes and 
     assert.notEqual(second.token, known.token);
     assert.deepEqual(Object.keys(known).sort(), ['ref', 'token']);
 
-    const unknownBefore = await db.select({ value: count() }).from(schema.guestSupportThreads);
-    const unknownMessagesBefore = await db.select({ value: count() }).from(schema.guestSupportMessages);
-    const unknownEventsBefore = await db.select({ value: count() }).from(schema.supportEvents).where((await import('drizzle-orm')).eq(schema.supportEvents.kind, 'chat_unknown_nim'));
-    const unknownStart = await startDetailed('87654321');
-    const unknown = unknownStart.body;
-    assert.deepEqual(Object.keys(knownStart.body).sort(), Object.keys(unknownStart.body).sort());
-    assert.equal(knownStart.size, unknownStart.size, 'known and unknown start responses have the same serialized size');
-    const unknownAfter = await db.select({ value: count() }).from(schema.guestSupportThreads);
-    const unknownMessagesAfter = await db.select({ value: count() }).from(schema.guestSupportMessages);
-    const unknownEventsAfter = await db.select({ value: count() }).from(schema.supportEvents).where((await import('drizzle-orm')).eq(schema.supportEvents.kind, 'chat_unknown_nim'));
-    assert.equal(unknownAfter[0].value, unknownBefore[0].value);
-    assert.equal(unknownMessagesAfter[0].value, unknownMessagesBefore[0].value);
-    assert.equal(Number(unknownEventsAfter[0].value) - Number(unknownEventsBefore[0].value), 1);
+    // Without the name check no ticket is created, and the answer does not show whether the NIM exists.
+    const ticketsBefore = await db.select({ value: count() }).from(schema.guestSupportThreads);
+    const refusals = await Promise.all(
+      ['12345678', '87654321'].map(async (nim) => {
+        const response = await post('/api/support/guest/start', { nim, message: 'Let me in' });
+        return { status: response.status, body: await response.json() };
+      })
+    );
+    assert.equal(refusals[0].status, 403);
+    assert.deepEqual(refusals[0], refusals[1]);
+    const ticketsAfter = await db.select({ value: count() }).from(schema.guestSupportThreads);
+    assert.equal(ticketsAfter[0].value, ticketsBefore[0].value);
+    // A made-up session must behave like a real one on the later routes.
+    const unknown = { ref: `gs-${(await import('node:crypto')).randomUUID()}`, token: supportCrypto.createPhantomToken() };
 
     const poll = async (session: { ref: string; token: string }) => {
       const response = await fetch(`${base}/api/support/guest/poll?ref=${encodeURIComponent(session.ref)}`, { headers: { 'X-Support-Token': session.token } });

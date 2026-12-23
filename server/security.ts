@@ -176,99 +176,90 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
+export interface RateLimitRule {
+  key: string;
+  max: number;
+  windowMs: number;
+}
+
+const LIMITER_PRUNE_INTERVAL_MS = 60 * 1000;
+
 export class SlidingWindowRateLimiter {
-  private readonly store = new Map<string, number[]>();
+  private readonly store = new Map<string, { hits: number[]; windowMs: number }>();
   private readonly nowFn: () => number;
+  private lastPrunedAt = 0;
 
   constructor(nowFn: () => number = () => Date.now()) {
     this.nowFn = nowFn;
   }
 
+  /** Number of keys held in memory. */
+  get size(): number {
+    return this.store.size;
+  }
+
+  private activeHits(key: string, windowMs: number, now: number): number[] {
+    return (this.store.get(key)?.hits ?? []).filter((ts) => now - ts < windowMs);
+  }
+
+  /** Drops keys whose window has passed, so guessing with endless names cannot fill the memory. */
+  private prune(now: number): void {
+    if (now - this.lastPrunedAt < LIMITER_PRUNE_INTERVAL_MS) return;
+    this.lastPrunedAt = now;
+    for (const [key, entry] of this.store) {
+      const last = entry.hits[entry.hits.length - 1];
+      if (last === undefined || now - last >= entry.windowMs) this.store.delete(key);
+    }
+  }
+
+  private check(rules: RateLimitRule[], record: boolean): RateLimitResult {
+    const now = this.nowFn();
+    this.prune(now);
+    let retryAfterSeconds = 0;
+    let remaining = Infinity;
+    const active = rules.map((rule) => {
+      const hits = this.activeHits(rule.key, rule.windowMs, now);
+      if (hits.length >= rule.max) {
+        retryAfterSeconds = Math.max(
+          retryAfterSeconds,
+          Math.max(1, Math.ceil((rule.windowMs - (now - hits[0])) / 1000))
+        );
+      }
+      remaining = Math.min(remaining, Math.max(0, rule.max - hits.length - (record ? 1 : 0)));
+      return { rule, hits };
+    });
+    if (retryAfterSeconds > 0) return { allowed: false, remaining: 0, retryAfterSeconds };
+    if (record) {
+      for (const { rule, hits } of active) {
+        this.store.set(rule.key, { hits: [...hits, now], windowMs: rule.windowMs });
+      }
+    }
+    return { allowed: true, remaining, retryAfterSeconds: 0 };
+  }
+
   consume(key: string, maxAttempts: number, windowMs: number): RateLimitResult {
-    const now = this.nowFn();
-    const existing = this.store.get(key) ?? [];
-    const active = existing.filter((ts) => now - ts < windowMs);
-
-    if (active.length >= maxAttempts) {
-      const oldest = active[0];
-      const retryAfterSeconds = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
-      this.store.set(key, active);
-      return { allowed: false, remaining: 0, retryAfterSeconds };
-    }
-
-    active.push(now);
-    this.store.set(key, active);
-    return {
-      allowed: true,
-      remaining: Math.max(0, maxAttempts - active.length),
-      retryAfterSeconds: 0,
-    };
+    return this.check([{ key, max: maxAttempts, windowMs }], true);
   }
 
   /**
-   * Checks multiple independent keys atomically (e.g. IP key AND identifier key):
-   * if ANY key is already at capacity, returns denied with the max retryAfterSeconds
-   * without consuming a slot on the other key; otherwise records the attempt on all keys.
+   * Checks several keys together, each with its own limit. If any is full, nothing is recorded and the
+   * longest wait is returned; otherwise the attempt counts on all of them.
    */
+  consumeRules(rules: RateLimitRule[]): RateLimitResult {
+    return this.check(rules, true);
+  }
+
   consumeAll(keys: string[], maxAttempts: number, windowMs: number): RateLimitResult {
-    const now = this.nowFn();
-    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
-    const activeByKey = new Map<string, number[]>();
-
-    let maxRetry = 0;
-    for (const key of uniqueKeys) {
-      const active = (this.store.get(key) ?? []).filter((ts) => now - ts < windowMs);
-      activeByKey.set(key, active);
-      if (active.length >= maxAttempts) {
-        const oldest = active[0];
-        const retry = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
-        if (retry > maxRetry) maxRetry = retry;
-      }
-    }
-
-    if (maxRetry > 0) {
-      for (const [k, active] of activeByKey) {
-        this.store.set(k, active);
-      }
-      return { allowed: false, remaining: 0, retryAfterSeconds: maxRetry };
-    }
-
-    let minRemaining = maxAttempts;
-    for (const [k, active] of activeByKey) {
-      active.push(now);
-      this.store.set(k, active);
-      const rem = Math.max(0, maxAttempts - active.length);
-      if (rem < minRemaining) minRemaining = rem;
-    }
-
-    return { allowed: true, remaining: minRemaining, retryAfterSeconds: 0 };
+    return this.check(this.toRules(keys, maxAttempts, windowMs), true);
   }
 
-  /**
-   * Checks whether any of the keys is already at capacity without consuming a slot.
-   */
+  /** Checks whether any of the keys is already full without counting an attempt. */
   peekAll(keys: string[], maxAttempts: number, windowMs: number): RateLimitResult {
-    const now = this.nowFn();
-    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
-    let maxRetry = 0;
-    let minRemaining = maxAttempts;
+    return this.check(this.toRules(keys, maxAttempts, windowMs), false);
+  }
 
-    for (const key of uniqueKeys) {
-      const active = (this.store.get(key) ?? []).filter((ts) => now - ts < windowMs);
-      this.store.set(key, active);
-      if (active.length >= maxAttempts) {
-        const oldest = active[0];
-        const retry = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
-        if (retry > maxRetry) maxRetry = retry;
-      }
-      const rem = Math.max(0, maxAttempts - active.length);
-      if (rem < minRemaining) minRemaining = rem;
-    }
-
-    if (maxRetry > 0) {
-      return { allowed: false, remaining: 0, retryAfterSeconds: maxRetry };
-    }
-    return { allowed: true, remaining: minRemaining, retryAfterSeconds: 0 };
+  private toRules(keys: string[], max: number, windowMs: number): RateLimitRule[] {
+    return Array.from(new Set(keys.filter(Boolean))).map((key) => ({ key, max, windowMs }));
   }
 
   clear(key: string): void {
@@ -280,8 +271,14 @@ export class SlidingWindowRateLimiter {
   }
 }
 
+/** Whole classes can share one campus address, so this one is high. */
 export const LOGIN_RATE_LIMIT_MAX = 300;
 export const LOGIN_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+/** Wrong passwords for one account from one address. */
+export const LOGIN_ACCOUNT_LIMIT_MAX = 10;
+/** Wrong passwords for one account from anywhere. Higher, so a stranger cannot easily lock someone out. */
+export const LOGIN_ACCOUNT_ANYWHERE_LIMIT_MAX = 50;
+export const LOGIN_ACCOUNT_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 export const STEP_UP_RATE_LIMIT_MAX = 10;
 export const STEP_UP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 export const CLIENT_ERROR_RATE_LIMIT_MAX = 30;
@@ -298,9 +295,25 @@ export function checkRateLimit(
 }
 
 export function checkLoginRateLimit(clientIp: string, identifier: string): RateLimitResult {
-  const ipKey = `login:ip:${normalizeIp(clientIp)}`;
-  const idKey = `login:id:${identifier.trim().toLowerCase()}`;
-  return defaultLimiter.consumeAll([ipKey, idKey], LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW_MS);
+  const { account, accountFromIp } = loginAccountKeys(clientIp, identifier);
+  return defaultLimiter.consumeRules([
+    { key: `login:ip:${normalizeIp(clientIp)}`, max: LOGIN_RATE_LIMIT_MAX, windowMs: LOGIN_RATE_LIMIT_WINDOW_MS },
+    { key: accountFromIp, max: LOGIN_ACCOUNT_LIMIT_MAX, windowMs: LOGIN_ACCOUNT_LIMIT_WINDOW_MS },
+    { key: account, max: LOGIN_ACCOUNT_ANYWHERE_LIMIT_MAX, windowMs: LOGIN_ACCOUNT_LIMIT_WINDOW_MS },
+  ]);
+}
+
+/** After a correct password: earlier wrong attempts no longer count against the account. */
+export function clearLoginRateLimit(clientIp: string, identifier: string): void {
+  const { account, accountFromIp } = loginAccountKeys(clientIp, identifier);
+  defaultLimiter.clear(account);
+  defaultLimiter.clear(accountFromIp);
+}
+
+function loginAccountKeys(clientIp: string, identifier: string) {
+  // Long input is cut so it cannot be used to fill the memory.
+  const id = identifier.trim().toLowerCase().slice(0, 200);
+  return { account: `login:id:${id}`, accountFromIp: `login:id-ip:${id}|${normalizeIp(clientIp)}` };
 }
 
 export function checkClientErrorRateLimit(userId: string, clientIp: string): RateLimitResult {

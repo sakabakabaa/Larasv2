@@ -64,7 +64,9 @@ test('fresh PGlite Express flow covers login, course enrollment, assignment grad
     assert.equal(answer.status, 200);
     assert.equal((await studentCall(`/api/live-sessions/${liveId}/submit`, 'POST', {})).status, 200);
 
-    const guestStart = await fetch(`${base}/api/support/guest/start`, { method: 'POST', headers: headers(), body: JSON.stringify({ nim: 'T101010', message: 'Need account help' }) });
+    const { createGuestVerificationToken, hashNim } = await import('../support/crypto.ts');
+    const verificationToken = createGuestVerificationToken({ studentId: 't10-student', nimHash: hashNim('T101010') });
+    const guestStart = await fetch(`${base}/api/support/guest/start`, { method: 'POST', headers: headers(), body: JSON.stringify({ nim: 'T101010', message: 'Need account help', verificationToken }) });
     assert.equal(guestStart.status, 200);
   } finally {
     server.closeAllConnections();

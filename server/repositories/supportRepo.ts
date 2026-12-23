@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { chatMessages, chatThreadReads, chatThreads, courses, enrollments } from '../db/schema.ts';
 import { getActedByAdminStamp } from '../requestContext.ts';
@@ -124,6 +124,46 @@ export async function resolveThreadAudience(
     return new Set([...(thread.participantIds ?? []), ...(thread.studentId ? [thread.studentId] : [])]);
   }
   return new Set();
+}
+
+/**
+ * People this user may start a chat with: lecturers of the student's active courses, or students in
+ * the lecturer's own courses, plus anyone they already share a direct conversation with.
+ */
+export async function listChatContactIds(user: Pick<ServerUser, 'id' | 'role'>): Promise<ReadonlySet<string>> {
+  if (user.role !== 'dosen' && user.role !== 'mahasiswa') return new Set();
+  const db = getDb();
+  const [related, dmRows] = await Promise.all([
+    db
+      .select({ lecturerId: courses.lecturerId, studentId: enrollments.studentId })
+      .from(enrollments)
+      .innerJoin(courses, eq(courses.id, enrollments.courseId))
+      .where(
+        and(
+          eq(enrollments.status, 'active'),
+          user.role === 'dosen' ? eq(courses.lecturerId, user.id) : eq(enrollments.studentId, user.id)
+        )
+      ),
+    db
+      .select({ participantIds: chatThreads.participantIds, studentId: chatThreads.studentId })
+      .from(chatThreads)
+      .where(
+        and(
+          eq(chatThreads.kind, 'dm'),
+          or(
+            eq(chatThreads.studentId, user.id),
+            sql`${chatThreads.participantIds} @> ${JSON.stringify([user.id])}::jsonb`
+          )
+        )
+      ),
+  ]);
+  const ids = new Set(related.map((r) => (user.role === 'dosen' ? r.studentId : r.lecturerId)));
+  for (const row of dmRows) {
+    for (const id of (row.participantIds as string[] | null) ?? []) ids.add(id);
+    if (row.studentId) ids.add(row.studentId);
+  }
+  ids.delete(user.id);
+  return ids;
 }
 
 export function isInThreadAudience(user: ServerUser, audience: ReadonlySet<string>): boolean {
