@@ -11,14 +11,15 @@ export type AiUndoRow = typeof aiUndos.$inferSelect;
 
 export async function saveUndo(
   params: { courseId: string; actorId: string; kind: string; title: string; data: Record<string, unknown> },
-  executor: Executor = getDb()
+  executor: Executor = getDb(),
+  minutes: number = AI_UNDO_MINUTES
 ): Promise<{ id: string; expiresAt: string }> {
   const [row] = await executor
     .insert(aiUndos)
     .values({
       id: `undo-${crypto.randomUUID()}`,
       ...params,
-      expiresAt: new Date(Date.now() + AI_UNDO_MINUTES * 60_000),
+      expiresAt: new Date(Date.now() + minutes * 60_000),
     })
     .returning();
   return { id: row.id, expiresAt: row.expiresAt.toISOString() };

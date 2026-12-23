@@ -1,3 +1,4 @@
+import { headingInText, planTidy } from '../../../shared/fileTidy';
 import {
   CourseFile,
   CourseFileVisibility,
@@ -66,6 +67,26 @@ function canStudentAccessMockFile(store: MockStore, sectionId: string | null, fi
 
 export function createMockFilesApi(store: MockStore): FilesApi {
   const mockSnapshots: CourseFolderSnapshot[] = [];
+  let tidyUndo: { id: string; courseId: string; files: CourseFile[]; folders: CourseFolder[] } | null = null;
+
+  const mockPlan = (courseId: string) => {
+    const files = store.workspace.files.filter((f) => f.courseId === courseId);
+    const plan = planTidy({
+      files,
+      headings: new Map(files.map((f) => [f.id, headingInText(f.extractedText ?? '')])),
+      liveTitles: new Map(),
+      usedIds: new Set(),
+    });
+    return { ...plan, token: JSON.stringify(plan) };
+  };
+  const mockFolder = (courseId: string, path: readonly string[]): string =>
+    path.reduce<string | null>((parentId, name) => {
+      const known = store.workspace.folders.find((f) => f.courseId === courseId && f.parentId === parentId && f.name === name);
+      if (known) return known.id;
+      const id = `fld-mock-${store.workspace.folders.length}-${Date.now().toString(36)}`;
+      store.workspace.folders = [...store.workspace.folders, { id, courseId, parentId, name, createdAt: 'Just now' }];
+      return id;
+    }, null)!;
 
   const listMockFileIdsInFolder = (
     courseId: string,
@@ -171,6 +192,42 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         };
         store.workspace.files = [file, ...store.workspace.files];
         return { file };
+      });
+    },
+    getTidyPlan(courseId) {
+      return store.runQuery(() => ({
+        ...mockPlan(courseId),
+        undo:
+          tidyUndo?.courseId === courseId
+            ? { id: tidyUndo.id, expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() }
+            : null,
+      }));
+    },
+    applyTidyPlan(courseId, token, requestId) {
+      return store.runMutation('files.tidy', requestId, () => {
+        store.assertDosen();
+        const plan = mockPlan(courseId);
+        if (plan.token !== token) {
+          throw new ApiError({ code: 'CONFLICT', status: 409, message: 'The files changed since you opened the plan. Look at it again.' });
+        }
+        tidyUndo = { id: `undo-${Date.now()}`, courseId, files: store.workspace.files, folders: store.workspace.folders };
+        const before = store.workspace.folders.length;
+        const moves = new Map(plan.moves.map((m) => [m.fileId, { name: m.name, folderId: mockFolder(courseId, m.path) }]));
+        const extra = new Set(plan.duplicates.map((d) => d.fileId));
+        store.workspace.files = store.workspace.files.map((f) => ({ ...f, ...moves.get(f.id), ...(extra.has(f.id) ? { trashed: true } : {}) }));
+        return { moved: moves.size, trashed: extra.size, folders: store.workspace.folders.length - before };
+      });
+    },
+    undoTidy(courseId, undoId, requestId) {
+      return store.runMutation('files.tidyUndo', requestId, () => {
+        if (tidyUndo?.id !== undoId || tidyUndo.courseId !== courseId) {
+          throw new ApiError({ code: 'CONFLICT', status: 409, message: 'This can no longer be undone.' });
+        }
+        const restored = tidyUndo.files.filter((f) => f.courseId === courseId).length;
+        store.workspace.files = tidyUndo.files;
+        store.workspace.folders = tidyUndo.folders;
+        tidyUndo = null;
+        return { restored, kept: 0 };
       });
     },
     getDownloadUrl(fileId) {

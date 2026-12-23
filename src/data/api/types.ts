@@ -1,3 +1,4 @@
+import type { TidyPlan } from '../../shared/fileTidy';
 import type {
   AdminCourseProposalsResponseDTO,
   AdminOpsDigestDTO,
@@ -2307,6 +2308,12 @@ export interface GradebookApi {
   ): Promise<Result<{ events: GradebookEvent[] }>>;
 }
 
+export interface TidyPlanResponse extends TidyPlan {
+  /** Names exactly this plan; it is refused when the files changed in between. */
+  token: string;
+  undo: { id: string; expiresAt: string } | null;
+}
+
 export interface FilesApi {
   list(
     params?: PageParams & { courseId?: string; folderId?: string | null; trashed?: boolean }
@@ -2323,9 +2330,17 @@ export interface FilesApi {
       contentBase64?: string;
       visibility?: CourseFileVisibility;
       visibleSectionIds?: string[];
+      autoFolder?: boolean;
     },
     requestId: string
-  ): Promise<Result<{ file: CourseFile }>>;
+  ): Promise<Result<{ file: CourseFile; folderPath?: string[]; folders?: CourseFolder[] }>>;
+  getTidyPlan(courseId: string): Promise<Result<TidyPlanResponse>>;
+  applyTidyPlan(
+    courseId: string,
+    token: string,
+    requestId: string
+  ): Promise<Result<{ moved: number; trashed: number; folders: number }>>;
+  undoTidy(courseId: string, undoId: string, requestId: string): Promise<Result<{ restored: number; kept: number }>>;
   getDownloadUrl(
     fileId: string
   ): Promise<Result<{ signedUrl: string; expiresAt: string; fileName: string }>>;

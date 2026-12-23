@@ -34,6 +34,7 @@ import {
   Upload,
   Users,
   X,
+  WandSparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
@@ -51,6 +52,8 @@ import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIc
 import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 import { FolderSnapshotsModal } from './files/FolderSnapshotsModal';
+import { TidyFilesModal } from './files/TidyFilesModal';
+import { AutoFolderCheckbox } from './files/AutoFolderCheckbox';
 import { FileVisibilityBadge } from './files/FileVisibilityBadge';
 import { FileVisibilityModal, type FileVisibilityTarget } from './files/FileVisibilityModal';
 import { FilePreviewBody } from './preview/FilePreviewBody';
@@ -225,6 +228,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [tidyOpen, setTidyOpen] = useState(false);
+  const [uploadAutoFolder, setUploadAutoFolder] = useState(true);
 
   // Upload drawer modal (defaults to Lecturer only / draft, supports multi-file)
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -433,11 +438,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const compareFiles = useMemo(() => {
     return (a: CourseFile, b: CourseFile) => {
       let cmp = 0;
-      if (sortKey === 'name') cmp = a.name.localeCompare(b.name);
+      if (sortKey === 'name') cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
       else if (sortKey === 'kind') cmp = a.kind.localeCompare(b.kind);
       else if (sortKey === 'size') cmp = parseSizeBytes(a.size) - parseSizeBytes(b.size);
       else cmp = parseUploadedDate(a.uploadedAt) - parseUploadedDate(b.uploadedAt);
-      if (cmp === 0) cmp = a.name.localeCompare(b.name);
+      if (cmp === 0) cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
       return sortAsc ? cmp : -cmp;
     };
   }, [sortKey, sortAsc]);
@@ -446,7 +451,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const sortedFolders = useMemo(() => {
     const copy = [...visibleFolders];
     copy.sort((a, b) => {
-      const cmp = a.name.localeCompare(b.name);
+      const cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
       return sortAsc ? cmp : -cmp;
     });
     return copy;
@@ -647,6 +652,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               contentBase64,
               visibility: uploadVisibility,
               visibleSectionIds: uploadVisibility === 'sections' ? uploadSectionIds : [],
+              autoFolder: uploadAutoFolder && currentFolderId === null,
             }
           );
           if (created) lastCreated = created;
@@ -664,6 +670,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             contentBase64: uploadBase64,
             visibility: uploadVisibility,
             visibleSectionIds: uploadVisibility === 'sections' ? uploadSectionIds : [],
+            autoFolder: uploadAutoFolder && currentFolderId === null,
           }
         );
       }
@@ -715,6 +722,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           contentBase64,
           visibility: 'lecturer_only',
           visibleSectionIds: [],
+          autoFolder: currentFolderId === null,
         }
       );
     }
@@ -802,7 +810,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     const cols: { parentId: string | null; title: string; folders: CourseFolder[]; files: CourseFile[] }[] = [];
     const activeFiles = scopedFiles.filter((f) => !f.trashed);
     const sortFolderList = (list: CourseFolder[]) =>
-      [...list].sort((a, b) => (sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)));
+      [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) * (sortAsc ? 1 : -1));
 
     // Column 0: Root
     cols.push({
@@ -3057,6 +3065,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               <>
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
                 <ContextMenuBtn
+                  icon={<WandSparkles className="w-3.5 h-3.5 text-[var(--brand-text)]" />}
+                  label={t('files.tidy.button')}
+                  onClick={() => {
+                    setCreateMenu(null);
+                    setTidyOpen(true);
+                  }}
+                />
+                <ContextMenuBtn
                   icon={<History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
                   label={t('files.snapshots.toolbarBtn')}
                   onClick={() => {
@@ -3634,6 +3650,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </>
               )}
 
+              {currentFolderId === null && (
+                <AutoFolderCheckbox checked={uploadAutoFolder} onChange={setUploadAutoFolder} fileName={uploadName} />
+              )}
+
               {/* Upload Visibility Picker (defaults to Lecturer only / draft) */}
               {(() => {
                 const targetCourse = activeCourseScopeId ?? uploadCourseId;
@@ -3739,6 +3759,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           onClose={() => setVisibilityModalTarget(null)}
           onApplied={() => setBulkSelectedIds([])}
         />
+      )}
+
+      {isLecturer && activeCourseScopeId && (
+        <TidyFilesModal open={tidyOpen} courseId={activeCourseScopeId} onClose={() => setTidyOpen(false)} />
       )}
 
       {isLecturer && activeCourseScopeId && (
