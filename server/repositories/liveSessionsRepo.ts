@@ -24,7 +24,8 @@ import type {
   LiveStudentAttempt,
   TextAnnotation,
 } from '../../src/types/lms.ts';
-import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
+import { buildLiveAnswerCards } from '../../src/shared/liveAnswerCards.ts';
+import { autoLiveScore100, manualScoringCards } from '../../src/shared/liveScore100.ts';
 import { sanitizeActivityElementForStudent } from '../../src/shared/interactiveAssignment.ts';
 import {
   buildLiveAttemptAiSummaryFeedback,
@@ -865,7 +866,7 @@ export async function submitLiveAttemptRecord(
     const issue = liveAnswerIssue(elements, answers);
     if (issue) return { issue };
 
-    const autoScore = scoreLiveAnswers(elements, answers);
+    const autoScore = autoLiveScore100(elements, (sess.activities as ActivityMeta[] | null) ?? undefined, answers);
 
     const [updated] = await tx
       .update(liveAttempts)
@@ -1564,6 +1565,9 @@ export async function acceptHighConfidenceLiveAttempts(params: {
       const mapped = mapAttempt(row);
       const summary = summarizeLiveAttemptAi(mapped, elements);
       if (!summary.isHighConfidenceQualifying) continue;
+      // Uploads, code and unkeyed answers have no AI score: accepting would silently count them as zero.
+      const { manualCards } = buildLiveAnswerCards(elements, activities, mapped.answers, mapped.answerOverrides);
+      if (manualScoringCards(manualCards).some((card) => card.manualReason !== 'essay')) continue;
 
       const aiDraftMap = cloneAiDraftMap(row.aiDraft);
       const annotationsMap = cloneAnnotationsMap(row.annotations);
@@ -1597,11 +1601,8 @@ export async function acceptHighConfidenceLiveAttempts(params: {
       };
 
       const scoreHint = computeLiveCombinedSuggestedScore(elements, activities, draftUpdatedAttempt);
-      const autoOnlyScore = scoreLiveAnswers(elements, mapped.answers);
-      const nextScore =
-        scoreHint.combinedScore100 !== null
-          ? scoreHint.combinedScore100
-          : Math.max(0, Math.min(100, Math.round(autoOnlyScore)));
+      const nextScore = scoreHint.combinedScore100;
+      if (nextScore === null) continue;
 
       const aiFeedback = buildLiveAttemptAiSummaryFeedback(elements, draftUpdatedAttempt);
       const nextFeedback = aiFeedback

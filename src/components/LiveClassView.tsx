@@ -26,7 +26,6 @@ import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../
 import { classifySaveError } from '../utils/saveError';
 import { liveAnswerIssue } from '../utils/answerCompleteness';
 import { getActiveMockMode, subscribeAuthSync } from '../data/api';
-import { scoreLiveAnswers } from '../shared/liveScoring';
 import { groupIntoActivities, isActivityDone, type ActivityGroup } from '../shared/activities';
 import {
   READING_FOLD_DEFAULT_OPEN_TYPES,
@@ -613,10 +612,6 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
   const showPlannedTime = session.elements.some((el) => (el.plannedMinutes ?? 0) > 0);
   const resultsReleased = isLiveResultsReleased(session, myAttempt);
-
-  // Reference scoreLiveAnswers to ensure shared scoring consistency
-  const _previewAutoScore = myAttempt ? scoreLiveAnswers(session.elements, mergedAnswers) : 0;
-  void _previewAutoScore;
 
   // Cancelled class state (always shown for students — never show check-in, editor, or results)
   if (session.status === 'cancelled') {

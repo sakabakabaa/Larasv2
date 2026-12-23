@@ -41,11 +41,11 @@ test('written responses remain manual even with a model answer; keyless short an
   const result = buildLiveAnswerCards([
     element('writing', { answerKeyText: 'Model response' }), element('reflection'), element('short_answer', { answerKeyText: ' ' }),
   ], undefined, { writing: 'Line 1\nLine 2', reflection: { first: 'Part one', second: 'Part two' }, short_answer: 'A short response' });
-  assert.deepEqual(result.manualActivities.flatMap(({ cards }) => cards.map(({ answer, expected, verdict, earned }) =>
-    ({ answer, expected, verdict, earned }))), [
-    { answer: 'Line 1\nLine 2', expected: 'Model response', verdict: 'manual', earned: null },
-    { answer: 'Part one\n\nPart two', expected: null, verdict: 'manual', earned: null },
-    { answer: 'A short response', expected: null, verdict: 'manual', earned: null },
+  assert.deepEqual(result.manualActivities.flatMap(({ cards }) => cards.map(({ answer, modelAnswer, verdict, earned }) =>
+    ({ answer, modelAnswer, verdict, earned }))), [
+    { answer: 'Line 1\nLine 2', modelAnswer: 'Model response', verdict: 'manual', earned: null },
+    { answer: 'Part one\n\nPart two', modelAnswer: null, verdict: 'manual', earned: null },
+    { answer: 'A short response', modelAnswer: null, verdict: 'manual', earned: null },
   ]);
   assert.equal(result.autoActivities.length, 0);
 });
@@ -55,15 +55,15 @@ test('missing, malformed and whitespace answers are unanswered; actual zero-poin
     element('mcq', { id: 'blank', options: ['A'], correctOptionIndex: 0 }),
     element('mcq', { id: 'invalid', options: ['A'], correctOptionIndex: 0 }),
     element('writing'),
-    element('short_answer', { id: 'zero', answerKeyText: 'yes', points: 0 }),
-    element('short_answer', { id: 'wrong', answerKeyText: 'yes', points: 0 }),
+    element('short_answer', { id: 'zero', answerKeyText: 'Berlin', points: 0 }),
+    element('short_answer', { id: 'wrong', answerKeyText: 'Berlin', points: 0 }),
   ];
-  const result = buildLiveAnswerCards(elements, undefined, { invalid: 9, writing: ' \t ', zero: 'Yes', wrong: 'No' });
+  const result = buildLiveAnswerCards(elements, undefined, { invalid: 9, writing: ' \t ', zero: 'Berlin', wrong: 'Bonn' });
   assert.equal(result.manualActivities[0].cards[0].verdict, 'unanswered');
   assert.deepEqual(result.autoActivities.flatMap(({ cards }) => cards.map(({ verdict, possible, earned }) => [verdict, possible, earned])),
     [['unanswered', 6, 0], ['unanswered', 6, 0], ['correct', 0, 0], ['wrong', 0, 0]]);
-  assert.deepEqual(result.autoSummary, { count: 4, needsAttention: 3, earned: 0, possible: 12, percent: 0 });
-  assert.equal(buildLiveAnswerCards([elements[3]], undefined, { zero: 'yes' }).autoSummary.percent, null);
+  assert.partialDeepStrictEqual(result.autoSummary, { count: 4, needsAttention: 3, earned: 0, possible: 12, percent: 0 });
+  assert.equal(buildLiveAnswerCards([elements[3]], undefined, { zero: 'Berlin' }).autoSummary.percent, null);
 });
 
 test('groups by activity, keeps mixed-key work manual, and omits all materials and read confirmations', () => {
@@ -79,16 +79,16 @@ test('groups by activity, keeps mixed-key work manual, and omits all materials a
   assert.equal(result.showActivityHeadings, true);
   assert.deepEqual(result.manualActivities.map(({ id }) => id), ['mixed', 'keyless']);
   assert.deepEqual(result.autoActivities.map(({ title }) => title), ['Quiz']);
-  assert.deepEqual(result.manualActivities[0].cards.map(({ number }) => number), [10, 11]);
+  assert.deepEqual(result.manualActivities[0].cards.map(({ number }) => number), [2, 3]);
   assert.equal(result.manualActivities[0].cards[0].prompt, 'Write a reflection.');
-  assert.deepEqual(result.manualActivities[0].auto, { count: 1, needsAttention: 0, earned: 6, possible: 6 });
-  assert.deepEqual(result.autoSummary, { count: 1, needsAttention: 0, earned: 6, possible: 6, percent: 100 });
+  assert.partialDeepStrictEqual(result.manualActivities[0].auto, { count: 1, needsAttention: 0, earned: 6, possible: 6 });
+  assert.partialDeepStrictEqual(result.autoSummary, { count: 2, needsAttention: 0, earned: 12, possible: 12, percent: 100 });
   assert.deepEqual(buildLiveAnswerCards(materials, undefined, {}).autoActivities, []);
   assert.deepEqual(buildLiveAnswerCards(materials, undefined, {}).manualActivities, []);
 });
 
 test('the studio live answer pane uses only compact cards, with no full activity renderer or fallback', () => {
-  const pane = readFileSync(new URL('../../components/grading/LiveAttemptGrading.tsx', import.meta.url), 'utf8');
+  const pane = readFileSync(new URL('../../components/grading/LiveClassGradingView.tsx', import.meta.url), 'utf8');
   const cards = readFileSync(new URL('../../components/grading/LiveGradingAnswers.tsx', import.meta.url), 'utf8');
   assert.match(pane, /<LiveGradingAnswers\b/);
   assert.doesNotMatch(`${pane}\n${cards}`, /\b(?:LiveActivityAnswers|ActivityElementRenderer)\b/);

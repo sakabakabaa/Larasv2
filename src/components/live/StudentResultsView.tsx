@@ -30,7 +30,7 @@ import {
   extractWrittenLiveAnswerText,
   isWrittenLiveElement,
 } from '../../shared/liveAiGrading';
-import { scoreLiveAnswers } from '../../shared/liveScoring';
+import { liveHeadlineScore } from '../../shared/liveScore100';
 import { groupIntoActivities } from '../../shared/activities';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
 import { MarkedAnswerScript } from '../grading/MarkedAnswerScript';
@@ -77,8 +77,6 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   const [activeMarkId, setActiveMarkId] = useState<string | null>(null);
   const noopAsync = async () => {};
 
-  const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
-  const autoScore = scoreLiveAnswers(session.elements, attempt.answers);
   const progress = countActivityProgress(session.elements, attempt.answers);
   const lecturerGraded = isAttemptLecturerGraded(attempt);
   const openEndedScores = computeOpenEndedElementScores(session.elements, attempt);
@@ -95,11 +93,8 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   // Until the lecturer grades, open-ended answers are not scored (the activity list shows them as
   // "awaiting"), so the headline score must only count what has actually been graded.
   const awaitingCount = evaluations.filter((item) => item.evalResult.awaitingGrading).length;
-  const provisional = !lecturerGraded && awaitingCount > 0;
-  const finalScore = provisional
-    ? evaluations.reduce((sum, item) => sum + item.evalResult.earned, 0)
-    : (attempt.score ?? autoScore);
-  const accuracyPct = totalPoints > 0 ? Math.round((finalScore / totalPoints) * 100) : 100;
+  const { score: finalScore, max: finalMax, provisional } = liveHeadlineScore(session.elements, attempt);
+  const accuracyPct = finalMax > 0 ? Math.round((finalScore / finalMax) * 100) : 100;
 
   // Compact score split: auto-graded objective items vs lecturer-graded open-ended items
   const autoItems = evaluations.filter(
@@ -173,7 +168,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           isPerfectScoreAchievement({
             released: resultsReleased,
             score: finalScore,
-            maxPoints: totalPoints,
+            maxPoints: finalMax,
             provisional,
           }) && (
             <ConfettiCongratulation
@@ -191,7 +186,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
                 {t(provisional ? 'liveClass.results.kpiScoreProvisional' : 'liveClass.results.kpiScore')}
               </p>
               <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
-                {formatNumber(finalScore)} / {formatNumber(totalPoints)}
+                {formatNumber(finalScore)} / {formatNumber(finalMax)}
               </p>
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">

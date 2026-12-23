@@ -711,7 +711,8 @@ export function buildCourseGradebook(
         const attempt = session?.attempts[student.id];
         if (attempt) {
           if (typeof attempt.score === 'number' && Number.isFinite(attempt.score)) {
-            sourceScore = attempt.score;
+            // Stored on 0-100; a column can carry another maximum.
+            sourceScore = roundOneDecimal((attempt.score / 100) * col.maxPoints);
             if (!col.published) hasHiddenGraded = true;
           } else if (attempt.submittedAt) {
             needsGrading = true;

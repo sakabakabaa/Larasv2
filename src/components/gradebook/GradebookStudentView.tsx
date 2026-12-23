@@ -33,15 +33,12 @@ import {
   isUasGradebookColumn,
 } from '../../shared/penilaianWorkspace';
 import {
-  computeOpenEndedElementScores,
-  evaluateSingleElement,
   formatJakartaDateShort,
   formatJakartaTime24,
-  isAttemptLecturerGraded,
   parseScheduledStartJakarta,
   resolveStudentAttendanceStatus,
 } from '../../shared/liveClassHelpers';
-import { scoreLiveAnswers } from '../../shared/liveScoring';
+import { liveHeadlineScore } from '../../shared/liveScore100';
 import { useMotionPreference } from '../../context/MotionContext';
 import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState } from '../states';
@@ -153,21 +150,7 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
       })
       .map((session) => {
         const attempt = session.attempts[resolvedStudentId];
-        const maxPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
-        const autoScore = scoreLiveAnswers(session.elements, attempt.answers);
-        const lecturerGraded = isAttemptLecturerGraded(attempt);
-        const openEndedScores = computeOpenEndedElementScores(session.elements, attempt);
-        const evaluations = session.elements.map((el) =>
-          evaluateSingleElement(el, attempt.answers[el.id], {
-            lecturerGraded,
-            openEndedScore: openEndedScores[el.id],
-          })
-        );
-        const awaitingCount = evaluations.filter((ev) => ev.awaitingGrading).length;
-        const provisional = !lecturerGraded && awaitingCount > 0;
-        const score = provisional
-          ? evaluations.reduce((sum, ev) => sum + ev.earned, 0)
-          : (attempt.score ?? autoScore);
+        const { score, max: maxPoints } = liveHeadlineScore(session.elements, attempt);
 
         const linkedAttendance = attendance.find(
           (att) => att.courseId === session.courseId && att.date === session.scheduledDate
