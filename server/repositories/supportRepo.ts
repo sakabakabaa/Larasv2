@@ -188,7 +188,7 @@ export function serializeThreadForUser(
     const otherLecturer = thread.participantIds
       .map((id) => usersById?.get(id))
       .find((u) => u && u.role === 'dosen');
-    displayTitle = otherLecturer?.name ?? 'Dr. Elena Rostova';
+    displayTitle = otherLecturer?.name ?? 'Lecturer';
     displaySubtitle = 'Lecturer · Direct Message';
   }
 

@@ -1399,9 +1399,18 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                         · {formatJakartaDateShort(att.date, displayLocale)}
                                       </span>
                                     </div>
-                                    <p className="text-sm font-medium text-[var(--text-ink)] truncate">
-                                      {att.title || t('weeklyOv.attendance.label')}
-                                    </p>
+                                    {role === 'dosen' ? (
+                                      <button
+                                        type="button"
+                                        className="block max-w-full text-left cursor-pointer text-sm font-medium text-[var(--text-ink)] truncate"
+                                      >
+                                        {att.title || t('weeklyOv.attendance.label')}
+                                      </button>
+                                    ) : (
+                                      <p className="text-sm font-medium text-[var(--text-ink)] truncate">
+                                        {att.title || t('weeklyOv.attendance.label')}
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
 
@@ -1473,8 +1482,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2 min-w-0">
-                                      <p
-                                        className={`text-sm truncate ${
+                                      {/* The click reaches the row; the button makes it work by keyboard */}
+                                      <button
+                                        type="button"
+                                        className={`min-w-0 text-left cursor-pointer text-sm truncate ${
                                           lesson.completed && role === 'mahasiswa'
                                             ? 'font-medium text-[var(--text-ink-2)]'
                                             : isCurrentLesson
@@ -1483,7 +1494,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                         }`}
                                       >
                                         {lesson.title}
-                                      </p>
+                                      </button>
                                       {isCurrentLesson && (
                                         <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-action)] shrink-0" />
                                       )}
@@ -1598,9 +1609,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                       </span>
                                     )}
                                   </div>
-                                  <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                                  <button
+                                    type="button"
+                                    className="block max-w-full text-left cursor-pointer text-sm font-semibold text-[var(--text-ink)] truncate"
+                                  >
                                     {asg.title}
-                                  </p>
+                                  </button>
                                   <p className="text-xs font-mono-tabular text-[var(--text-ink-3)] truncate">
                                     {t('weeklyOv.assignment.due', { date: dueDisplay })}
                                   </p>

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { createTestAdminSession, createTestUserWithSession } from './helpers/adminTestHelper.ts';
 import {
-  shouldAutoOpenWelcomeTour,
   shouldShowRecoveryEmailPrompt,
 } from '../../src/shared/impersonation.ts';
 
@@ -521,20 +520,6 @@ test('P3.2 CRM overview, users directory, User 360 privacy, settings audit, and 
         user: { id: 'u1', role: 'mahasiswa', recoveryEmail: null },
         impersonation: null,
         isSnoozed: false,
-      }),
-      true
-    );
-    assert.equal(
-      shouldAutoOpenWelcomeTour({
-        user: { role: 'mahasiswa', welcomeTourSeen: false },
-        impersonation: { active: true },
-      }),
-      false
-    );
-    assert.equal(
-      shouldAutoOpenWelcomeTour({
-        user: { role: 'mahasiswa', welcomeTourSeen: false },
-        impersonation: null,
       }),
       true
     );

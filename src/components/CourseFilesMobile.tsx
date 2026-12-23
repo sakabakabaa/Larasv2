@@ -210,6 +210,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     snapshotFileVersion,
     restoreFileVersion,
     toggleFileAIContext,
+    pushToast,
   } = useLMS();
 
   const t = useT();
@@ -250,7 +251,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   // Upload bottom sheet
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadCourseId, setUploadCourseId] = useState(
-    filterCourseId ?? courses[0]?.id ?? 'data-101'
+    filterCourseId ?? courses[0]?.id ?? ''
   );
   const [uploadName, setUploadName] = useState('');
   const [uploadKind, setUploadKind] = useState<CourseFileKind>('pdf');
@@ -491,7 +492,11 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   const handleCreateFolderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFolderName.trim() || !isLecturer) return;
-    const targetCourseId = activeCourseScopeId ?? courses[0]?.id ?? 'data-101';
+    const targetCourseId = activeCourseScopeId ?? courses[0]?.id;
+    if (!targetCourseId) {
+      pushToast(t('files.needCourse'), 'info');
+      return;
+    }
     const created = await createFolder(targetCourseId, currentFolderId, newFolderName.trim());
     if (!created) return;
     setNewFolderName('');
@@ -526,7 +531,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   };
 
   const openMobileUploadSheet = () => {
-    setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+    setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? '');
     setUploadVisibility('lecturer_only');
     setUploadVisibleSectionIds([]);
     setUploadOpen(true);
@@ -538,7 +543,11 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     if (uploadVisibility === 'sections' && uploadVisibleSectionIds.length === 0) return;
     setUploading(true);
     try {
-      const targetCourseId = activeCourseScopeId ?? uploadCourseId;
+      const targetCourseId = activeCourseScopeId ?? (uploadCourseId || courses[0]?.id);
+      if (!targetCourseId) {
+        pushToast(t('files.needCourse'), 'info');
+        return;
+      }
       const created = await uploadCourseFile(
         targetCourseId,
         uploadName.trim(),

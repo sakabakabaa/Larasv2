@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Maximize2, Sparkles, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useI18n } from '../i18n';
-import { StudentPracticeView } from './StudentPracticeView';
+import { StudentPracticeView } from './StudentPracticeViewLazy';
 import { AnimatedDrawer } from './motion';
 
 /**

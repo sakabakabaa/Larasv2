@@ -54,7 +54,8 @@ export interface MobileAttendanceStats {
   present: number;
   absent: number;
   total: number;
-  pct: number;
+  /** null when nothing has been recorded yet */
+  pct: number | null;
 }
 
 export interface MobileProgressRingStats {
@@ -234,7 +235,7 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
   // Compact SVG donut geometry (52x52)
   const miniR = 20;
   const miniCirc = 2 * Math.PI * miniR;
-  const attendanceDash = attendanceStats ? (attendanceStats.pct / 100) * miniCirc : 0;
+  const attendanceDash = attendanceStats ? ((attendanceStats.pct ?? 0) / 100) * miniCirc : 0;
   const progressSegments = useMemo(() => {
     if (!progressStats) return [];
     let offset = 0;
@@ -380,12 +381,12 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
                       fill="none"
                       stroke="var(--semantic-success-solid)"
                       strokeWidth="5"
-                      strokeLinecap="round"
+                      strokeLinecap={attendanceDash > 0 ? 'round' : 'butt'}
                       strokeDasharray={`${attendanceDash} ${miniCirc}`}
                     />
                   </svg>
                   <span className="absolute font-mono-tabular text-[11px] font-bold text-[var(--text-ink)]">
-                    {attendanceStats.pct}%
+                    {attendanceStats.pct === null ? '–' : `${attendanceStats.pct}%`}
                   </span>
                 </div>
                 <div className="min-w-0 space-y-0.5 text-[11px]">

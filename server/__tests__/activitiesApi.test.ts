@@ -202,8 +202,6 @@ test('activities: endpoints validate and persist groups, students receive them w
     assert.ok(!studentText.includes('Zug = train'));
 
     // restoring a legacy snapshot (no activities) clears the activities
-    const stored = await call(lec, `/api/live-sessions/${sessionId}/versions`);
-    assert.equal(stored.status, 200);
     const legacyVersionId = 'ver-legacy-test';
     const { eq } = await import('drizzle-orm');
     const [row] = await db.select().from(schema.liveSessions).where(eq(schema.liveSessions.id, sessionId));

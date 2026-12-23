@@ -1,5 +1,5 @@
-import { en, type Catalog } from './locales/en';
-import { id } from './locales/id';
+import { EAGER_CATALOGS } from './eagerCatalogs';
+import type { Catalog } from './locales/en';
 
 export type TextDirection = 'ltr' | 'rtl';
 
@@ -10,10 +10,8 @@ export interface LocaleDefinition<Code extends string = string> {
   readonly dir: TextDirection;
   readonly intlTag: string;
   /**
-   * Optional synchronous catalog. Keep populated for `DEFAULT_LOCALE` (zero
-   * initial paint flash) and `FALLBACK_LOCALE` (synchronous fallback chain).
-   * Additional locales should omit `catalog` and rely on `load` with dynamic
-   * `import()` so adding languages does not bloat the main bundle.
+   * Optional synchronous catalog, only present in dev, tests and scripts.
+   * Production builds load every language through `load` before first use.
    */
   readonly catalog?: Catalog;
   readonly load: () => Promise<{ default: Catalog }>;
@@ -36,8 +34,8 @@ export const LOCALES = [
     nativeName: 'Bahasa Indonesia',
     dir: 'ltr',
     intlTag: 'id-ID',
-    catalog: id,
-    load: async () => ({ default: id }),
+    catalog: EAGER_CATALOGS.id,
+    load: () => import('./locales/id'),
   },
   {
     code: 'en',
@@ -45,8 +43,8 @@ export const LOCALES = [
     nativeName: 'English',
     dir: 'ltr',
     intlTag: 'en-US',
-    catalog: en,
-    load: async () => ({ default: en }),
+    catalog: EAGER_CATALOGS.en,
+    load: () => import('./locales/en'),
   },
   {
     code: 'de',

@@ -228,7 +228,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
   // Upload drawer modal (defaults to Lecturer only / draft, supports multi-file)
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadCourseId, setUploadCourseId] = useState(filterCourseId ?? courses[0]?.id ?? 'data-101');
+  const [uploadCourseId, setUploadCourseId] = useState(filterCourseId ?? courses[0]?.id ?? '');
   const [uploadQueuedFiles, setUploadQueuedFiles] = useState<File[]>([]);
   const [uploadSubmitting, setUploadSubmitting] = useState(false);
   const [uploadName, setUploadName] = useState('');
@@ -558,7 +558,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const handleCreateFolderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFolderName.trim()) return;
-    const targetCourseId = activeCourseScopeId ?? courses[0]?.id ?? 'data-101';
+    const targetCourseId = activeCourseScopeId ?? courses[0]?.id;
+    if (!targetCourseId) {
+      pushToast(t('files.needCourse'), 'info');
+      return;
+    }
     const created = await createFolder(targetCourseId, currentFolderId, newFolderName.trim());
     if (!created) return;
     setNewFolderName('');
@@ -610,7 +614,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetCourseId = activeCourseScopeId ?? uploadCourseId;
+    const targetCourseId = activeCourseScopeId ?? (uploadCourseId || courses[0]?.id);
+    if (!targetCourseId) {
+      pushToast(t('files.needCourse'), 'info');
+      return;
+    }
     if (uploadVisibility === 'sections' && uploadSectionIds.length === 0) return;
     if (uploadQueuedFiles.length <= 1 && !uploadName.trim()) return;
 
@@ -681,7 +689,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     if (role !== 'dosen') return;
     const droppedFiles = Array.from(e.dataTransfer.files ?? []);
     if (droppedFiles.length === 0) return;
-    const targetCourseId = activeCourseScopeId ?? courses[0]?.id ?? 'data-101';
+    const targetCourseId = activeCourseScopeId ?? courses[0]?.id;
+    if (!targetCourseId) {
+      pushToast(t('files.needCourse'), 'info');
+      return;
+    }
     for (const f of droppedFiles) {
       const kb = Math.max(1, Math.round(f.size / 1024));
       const sizeStr = kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
@@ -3024,7 +3036,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               label={t('files.action.uploadFile')}
               onClick={() => {
                 setCreateMenu(null);
-                setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+                setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? '');
                 setUploadQueuedFiles([]);
                 setUploadName('');
                 setUploadText('');

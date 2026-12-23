@@ -189,7 +189,12 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                         {t('courseAsg.draftBadge')}
                       </span>
                     )}
-                    <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate">{asg.title}</h3>
+                    <h3 className="text-sm font-semibold text-[var(--text-ink)] min-w-0">
+                      {/* No handler of its own: the click reaches the row, and the button makes it work by keyboard */}
+                      <button type="button" className="block max-w-full truncate text-left cursor-pointer">
+                        {asg.title}
+                      </button>
+                    </h3>
                   </div>
                   <p className="text-xs text-[var(--text-ink-3)] tabular-nums">
                     {t('courseAsg.dueLine', {
@@ -243,7 +248,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     onClick={(e) => e.stopPropagation()}
                   >
                     <span className="text-xs font-mono text-[var(--text-ink-2)] tabular-nums mr-1">
-                      {t('courseAsg.handedIn', { submitted: submittedCount, total: students.length })}
+                      {t('courseAsg.handedIn', { submitted: submittedCount, total: course.enrolledCount })}
                     </span>
                     <button
                       type="button"

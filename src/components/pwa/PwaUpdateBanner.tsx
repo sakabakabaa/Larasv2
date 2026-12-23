@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
-export const SW_UPDATE_EVENT = 'laras-sw-update';
+import { SW_UPDATE_EVENT } from './swUpdateEvent';
 
 interface SwUpdateDetail {
   registration: ServiceWorkerRegistration;

@@ -30,7 +30,7 @@ import {
   type MobileHomeClassPhase,
 } from '../shared/mobileHome';
 import { summarizeLecturerLiveSessions } from '../shared/liveClassHelpers';
-import { liveGradingRoute } from '../shared/navigation';
+import { liveGradingRoute, type ActiveRoute } from '../shared/navigation';
 import { MobileHomeLecturer } from './home/MobileHomeLecturer';
 import { MobileHomeStudent } from './home/MobileHomeStudent';
 import { MobileGradeSheet } from './home/MobileGradeSheet';
@@ -231,6 +231,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     return notEnded[0] ?? activeLiveSessions[activeLiveSessions.length - 1];
   }, [activeLiveSessions, now]);
   const primaryCourse = courses[0];
+  /** Opens a tab of the first course, or the course list when there is no course yet. */
+  const openPrimaryCourse = (
+    target: Pick<Extract<ActiveRoute, { view: 'course' }>, 'tab' | 'rosterSubTab'>
+  ) =>
+    navigate(
+      primaryCourse ? { view: 'course', courseId: primaryCourse.id, ...target } : { view: 'kelas' }
+    );
   const pendingDrafts = useMemo(
     () => recommendations.filter((r) => r.status === 'pending'),
     [recommendations]
@@ -423,7 +430,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
         }
       }
     }
-    const pct = total === 0 ? 88 : Math.round((present / total) * 100);
+    // No records yet: show that, never a made-up number
+    const pct = total === 0 ? null : Math.round((present / total) * 100);
     return { present, absent: Math.max(0, total - present), total, pct };
   }, [attendance, role, currentStudent.id]);
 
@@ -606,22 +614,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             label: t('homeDash.tile.files'),
             icon: FolderOpen,
             onClick: () =>
-              navigate({
-                view: 'course',
-                courseId: primaryCourse?.id ?? 'data-101',
-                tab: 'berkas',
-              }),
+              openPrimaryCourse({ tab: 'berkas' }),
           },
           {
             id: 'questions',
             label: t('homeDash.tile.qa'),
             icon: MessageCircle,
             onClick: () =>
-              navigate({
-                view: 'course',
-                courseId: primaryCourse?.id ?? 'data-101',
-                tab: 'diskusi',
-              }),
+              openPrimaryCourse({ tab: 'diskusi' }),
           },
         ];
 
@@ -751,7 +751,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   // SVG Donut Helpers
   const ringRadius = 54;
   const ringCircumference = 2 * Math.PI * ringRadius;
-  const attendanceDash = (attendanceStats.pct / 100) * ringCircumference;
+  const attendanceDash = ((attendanceStats.pct ?? 0) / 100) * ringCircumference;
 
   // Multi-segment donut offsets
   const multiRadius = 54;
@@ -1133,11 +1133,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
               )}
               attendanceStats={attendanceStats}
               onOpenAttendance={() =>
-                navigate({
-                  view: 'course',
-                  courseId: primaryCourse?.id ?? 'data-101',
-                  tab: 'nilai',
-                })
+                openPrimaryCourse({ tab: 'nilai' })
               }
               progressStats={progressRingStats}
               onOpenTasks={() => navigate({ view: 'tugas' })}
@@ -2006,19 +2002,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                 <button
                   type="button"
                   onClick={() =>
-                    navigate(
+                    openPrimaryCourse(
                       role === 'dosen'
-                        ? {
-                            view: 'course',
-                            courseId: primaryCourse?.id ?? 'data-101',
-                            tab: 'mahasiswa',
-                            rosterSubTab: 'attendance',
-                          }
-                        : {
-                            view: 'course',
-                            courseId: primaryCourse?.id ?? 'data-101',
-                            tab: 'nilai',
-                          }
+                        ? { tab: 'mahasiswa', rosterSubTab: 'attendance' }
+                        : { tab: 'nilai' }
                     )
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
@@ -2045,13 +2032,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                       fill="none"
                       stroke="var(--semantic-success-solid)"
                       strokeWidth="10"
-                      strokeLinecap="round"
+                      strokeLinecap={attendanceDash > 0 ? 'round' : 'butt'}
                       strokeDasharray={`${attendanceDash} ${ringCircumference}`}
                     />
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center">
                     <span className="font-mono-tabular text-2xl font-bold text-[var(--text-ink)]">
-                      {attendanceStats.pct}%
+                      {attendanceStats.pct === null ? '–' : `${attendanceStats.pct}%`}
                     </span>
                   </div>
                 </div>

@@ -16,10 +16,23 @@ export function getLegalNoticeFromPath(pathname: string): LegalNoticeKind | null
   return null;
 }
 
+let addressBeforeNotice: string | null = null;
+
+/** Where closing the notice should lead: the page it was opened from, or home for a direct visit. */
+export function takeAddressBeforeNotice(): string {
+  const address = addressBeforeNotice ?? '/';
+  addressBeforeNotice = null;
+  return address;
+}
+
 export function openLegalNotice(kind: LegalNoticeKind): void {
   if (typeof window === 'undefined') return;
   const target = kind === 'privacy' ? '/privacy' : '/cookies';
   if (window.location.pathname !== target) {
+    if (!getLegalNoticeFromPath(window.location.pathname)) {
+      const { pathname, search, hash } = window.location;
+      addressBeforeNotice = `${pathname}${search}${hash}`;
+    }
     window.history.pushState(window.history.state, '', target);
   }
   window.dispatchEvent(new CustomEvent(LEGAL_NAV_EVENT, { detail: { kind } }));
