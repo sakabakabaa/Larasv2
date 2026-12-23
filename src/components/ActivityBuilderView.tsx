@@ -79,6 +79,7 @@ import {
   type MergeConflict,
   type PublishIssue,
 } from '../shared/publishIssues';
+import { findReferencedFileIdsInValue } from '../shared/fileVisibility';
 import {
   addActivity,
   appendDocs,
@@ -462,6 +463,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     workspaceError,
     refreshWorkspace,
     isOffline,
+    files,
+    setBulkFilesVisibility,
   } = useLMS();
 
   const course = getCourseById(courseId);
@@ -1546,6 +1549,23 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     );
   };
 
+  // Lecturer-only files used here would fail to open for students
+  const hiddenFileIds = useMemo(() => {
+    const lecturerOnly = new Set(
+      files.filter((f) => f.courseId === courseId && !f.trashed && f.visibility === 'lecturer_only').map((f) => f.id)
+    );
+    return [...findReferencedFileIdsInValue([currentElements, viewDoc], lecturerOnly)];
+  }, [files, courseId, currentElements, viewDoc]);
+  const [showingFiles, setShowingFiles] = useState(false);
+  const showHiddenFilesInActivity = async () => {
+    setShowingFiles(true);
+    try {
+      await setBulkFilesVisibility(courseId, { fileIds: hiddenFileIds, visibility: 'activities_only' });
+    } finally {
+      setShowingFiles(false);
+    }
+  };
+
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
     const shared =
@@ -2416,6 +2436,26 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     );
                   }}
                 />
+              </div>
+            )}
+
+            {hiddenFileIds.length > 0 && (
+              <div
+                role="status"
+                className="px-3.5 py-2.5 border-b border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+              >
+                <div className="flex items-center gap-2 text-[var(--semantic-warning)] font-medium">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{t('builder.hiddenFiles.message', { count: hiddenFileIds.length })}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={showingFiles || isOffline}
+                  onClick={() => void showHiddenFilesInActivity()}
+                  className="inline-flex items-center px-3 py-1 rounded-full border border-[var(--semantic-warning)]/40 bg-[var(--bg-surface)] text-[var(--text-ink)] font-semibold hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
+                >
+                  {t('builder.hiddenFiles.action')}
+                </button>
               </div>
             )}
 

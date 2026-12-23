@@ -578,7 +578,7 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
                 { id: 'announcements' as const, label: t('homeDash.card.announcements'), count: recentAnnouncements.length },
                 { id: 'materials' as const, label: t('homeDash.card.materials'), count: recentMaterials.length },
               ] as const
-            ).map((tab) => {
+            ).filter((tab) => tab.id !== 'materials' || tab.count > 0).map((tab) => {
               const active = activityTab === tab.id;
               return (
                 <button

@@ -62,6 +62,20 @@ test('GET /api/files/:id/download redirects to the signed URL under exactly the 
     assert.equal((await get('/api/files/dl-file/download', outTok)).status, 403);
     assert.equal((await get('/api/files/dl-trashed/download', inTok)).status, 404);
     assert.equal((await get('/api/files/unknown-id/download', inTok)).status, 404);
+    // an activities-only file opens through a finished live class; a lecturer-only one never does
+    const file = (id: string, visibility: string) => ({ id, courseId: 'dl-c1', folderId: `dl-folder-${id}`, name: `${id}.txt`, kind: 'doc' as const, size: '1 KB', sizeBytes: 10, mimeType: 'text/plain', uploadedAt: 'Now', extractedText: 'x', tags: [], versions: [], trashed: false, visibility });
+    await db.insert(schema.courseFolders).values(['dl-used', 'dl-hidden'].map((id) => ({ id: `dl-folder-${id}`, courseId: 'dl-c1', parentId: null, name: `Folder ${id}`, createdAtLabel: 'Now' })));
+    await db.insert(schema.courseFiles).values([file('dl-used', 'activities_only'), file('dl-unused', 'activities_only'), file('dl-hidden', 'lecturer_only')].map((f) => (f.id === 'dl-unused' ? { ...f, folderId: null } : f)));
+    await db.insert(schema.liveSessions).values({
+      id: 'dl-live', courseId: 'dl-c1', title: 'Done', status: 'completed', scheduledDate: '2026-12-01', startTime: '09:00', joinWindowLabel: '', versions: [],
+      elements: ['dl-used', 'dl-hidden'].map((id) => ({ id: `el-${id}`, type: 'image', title: id, mediaUrl: `/api/files/${id}/download` })),
+    });
+    assert.equal((await get('/api/files/dl-used/download', inTok)).status, 302);
+    assert.equal((await get('/api/files/dl-unused/download', inTok)).status, 404);
+    assert.equal((await get('/api/files/dl-hidden/download', inTok)).status, 404);
+    const workspace = (await (await get('/api/workspace', inTok)).json()) as { files: { id: string }[]; folders: unknown[] };
+    assert.deepEqual(workspace.files.map((f) => f.id), ['dl-file']);
+    assert.deepEqual(workspace.folders, []);
     // anonymous
     const anon = await get('/api/files/dl-file/download');
     assert.equal(anon.status, 401);

@@ -272,7 +272,7 @@ export const TERM_EXPLANATION_KEYS: Record<AcademicTermCode, TranslationKey> = {
 
 export function getSidebarSections(
   role: NavUserRole,
-  options?: { studentAssistantEnabled?: boolean }
+  options?: { studentAssistantEnabled?: boolean; studentHasFiles?: boolean }
 ): SidebarSectionSpec[] {
   if (role === 'admin') {
     return [
@@ -361,7 +361,10 @@ export function getSidebarSections(
         { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
         { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
         { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
-        { id: 'berkas', label: 'File', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
+        // Files are lecturer-only by default, so students get this entry only once something is shared.
+        ...(options?.studentHasFiles
+          ? [{ id: 'berkas' as const, label: 'File', labelKey: 'nav.item.berkas' as const, route: { view: 'berkas' as const } }]
+          : []),
       ],
     },
   ];
@@ -475,7 +478,10 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
   ];
 }
 
-export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
+export function getCourseTabs(
+  role: NavUserRole,
+  options?: { studentHasFiles?: boolean }
+): CourseTabSpec[] {
   if (role === 'admin') {
     return [];
   }
@@ -487,10 +493,10 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
   if (role === 'dosen') {
     tabs.push({ id: 'mahasiswa', label: 'Mahasiswa', labelKey: 'nav.courseTab.mahasiswa' });
   }
-  tabs.push(
-    { id: 'berkas', label: 'File', labelKey: 'nav.courseTab.berkas' },
-    { id: 'nilai', label: 'Nilai', labelKey: 'nav.courseTab.nilai' }
-  );
+  if (role === 'dosen' || options?.studentHasFiles) {
+    tabs.push({ id: 'berkas', label: 'File', labelKey: 'nav.courseTab.berkas' });
+  }
+  tabs.push({ id: 'nilai', label: 'Nilai', labelKey: 'nav.courseTab.nilai' });
   if (role === 'dosen') {
     tabs.push({ id: 'audit', label: 'Aktivitas', labelKey: 'nav.courseTab.audit' });
   }

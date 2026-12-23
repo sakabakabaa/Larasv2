@@ -51,6 +51,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     assignments,
     submissions,
     liveSessions,
+    files,
     currentStudent,
     workspaceLoading,
     workspaceError,
@@ -194,7 +195,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
   const tugasBadgeCount = role === 'dosen' ? queueCount : studentPendingAssignmentsCount;
 
-  const visibleTabs = getCourseTabs(role).map((spec) => ({
+  const visibleTabs = getCourseTabs(role, {
+    studentHasFiles: files.some((f) => f.courseId === courseId && !f.trashed),
+  }).map((spec) => ({
     ...spec,
     liveBadge: spec.id === 'materi' && liveCount > 0,
     countBadge: spec.id === 'tugas' && tugasBadgeCount > 0 ? tugasBadgeCount : undefined,
