@@ -45,7 +45,8 @@ import type { GradeSetupPayload } from '../../shared/gradeSetup';
 import { planScoreBatch, type ScoreBatchPayload } from '../../shared/scoreBatch';
 import { canUndoGrading, type GradingActionPayload } from '../../shared/gradingAction';
 import type { CourseItemChangePayload } from '../../shared/courseItemChange';
-import { CourseItemDetails, GradeSetupDetails, GradingStepDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
+import type { PeopleStepPayload } from '../../shared/peopleStep';
+import { CourseItemDetails, GradeSetupDetails, PeopleStepDetails, GradingStepDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
 import { VisualBlocksPreviewStage } from './VisualBlocksPreviewStage';
 import { useI18n } from '../../i18n';
 
@@ -169,6 +170,13 @@ const ACTION_META: Record<
     confirmId: 'Simpan perubahan',
     confirmEn: 'Save changes',
     icon: ClipboardCheck,
+  },
+  people_step: {
+    labelId: 'Mahasiswa',
+    labelEn: 'Students',
+    confirmId: 'Konfirmasi',
+    confirmEn: 'Confirm',
+    icon: Users,
   },
   grading_step: {
     labelId: 'Penilaian',
@@ -383,12 +391,15 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
   const gradeSetup = proposal.actionType === 'update_grade_setup' ? (draftPayload as unknown as GradeSetupPayload) : null;
   const grading = proposal.actionType === 'grading_step' ? (draftPayload as unknown as GradingActionPayload) : null;
   const itemChange = proposal.actionType === 'change_course_item' ? (draftPayload as unknown as CourseItemChangePayload) : null;
+  const people = proposal.actionType === 'people_step' ? (draftPayload as unknown as PeopleStepPayload) : null;
   const showsResults = itemChange?.changes.some((c) => c.field === 'results') ?? false;
   const gradingCount = grading ? grading.readCount ?? grading.rows.filter((r) => r.include).length : 0;
   const scoresToSave = scoreBatch ? planScoreBatch(scoreBatch).saveCount : 0;
-  const deletes = (gradeSetup?.remove.length ?? 0) > 0 || Boolean(itemChange?.remove);
+  const deletes = (gradeSetup?.remove.length ?? 0) > 0 || Boolean(itemChange?.remove) || people?.kind === 'remove_students';
   const confirmLabel = scoreBatch
     ? t('aiStudio.scores.confirm', { count: scoresToSave })
+    : people
+      ? t(`aiStudio.people.confirm.${people.kind}`)
     : itemChange
       ? t(deletes ? 'aiStudio.item.confirmDelete' : 'aiStudio.gradeTable.confirm')
     : grading
@@ -407,6 +418,15 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
           editing={editing}
           readOnly={isLocked}
           saved={status === 'executed'}
+          onChange={(next) => setDraftPayload(next as unknown as Record<string, unknown>)}
+        />
+      );
+    }
+    if (people) {
+      return (
+        <PeopleStepDetails
+          payload={people}
+          readOnly={isLocked}
           onChange={(next) => setDraftPayload(next as unknown as Record<string, unknown>)}
         />
       );
@@ -1299,6 +1319,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
     !isLocked &&
     (!scoreBatch || scoresToSave > 0) &&
     (!grading || gradingCount > 0) &&
+    (people?.kind !== 'answer_question' || Boolean(people.answer?.trim())) &&
     (proposal.actionType !== 'create_course_with_rps' ||
       (typeof (draftPayload as { code?: unknown }).code === 'string' &&
         String((draftPayload as { code?: unknown }).code).trim().length > 0 &&
@@ -1326,10 +1347,10 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--brand-text)]">
           <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{scoreBatch ? t('aiStudio.scores.label') : itemChange ? t(itemChange.kind === 'task' ? 'aiStudio.item.task' : 'aiStudio.item.live') : grading ? t('aiStudio.grading.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
+          <span>{scoreBatch ? t('aiStudio.scores.label') : itemChange ? t(`aiStudio.item.kind.${itemChange.kind}`) : people ? t(people.kind === 'answer_question' ? 'aiStudio.people.question' : 'aiStudio.people.students') : grading ? t('aiStudio.grading.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
         </div>
 
-        {status === 'pending' && !gradeSetup && !grading && !itemChange && (
+        {status === 'pending' && !gradeSetup && !grading && !itemChange && !people && (
           <button
             type="button"
             onClick={() => setEditing((v) => !v)}
@@ -1404,7 +1425,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
         </div>
       )}
 
-      {(scoreBatch || gradeSetup || itemChange || (grading && canUndoGrading(grading.kind))) && status === 'pending' && (
+      {(scoreBatch || gradeSetup || itemChange || people || (grading && canUndoGrading(grading.kind))) && status === 'pending' && (
         <p className="text-[11px] text-[var(--text-ink-3)]">
           {t(grading?.kind === 'share' || showsResults ? 'aiStudio.grading.shareUndoHint' : 'aiStudio.undo.hint')}
         </p>

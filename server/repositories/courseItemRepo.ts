@@ -1,15 +1,15 @@
-/** Changes and deletes tasks and live classes for the AI helper, keeping what is needed to put them back. */
+/** Changes and deletes tasks, live classes, files, exams and calendar entries for the AI helper, keeping what is needed to put them back. */
 import { eq, getTableColumns, inArray } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { getDb } from '../db/client.ts';
 import {
-  assignmentGradingRules, assignmentReminders, assignments, gradingContextLinks, gradingContextMatrices, liveAiGradingBatches,
-  liveAiGradingBatchItems, liveAttempts, liveSessions, submissions, users,
+  assignmentGradingRules, assignmentReminders, assignments, courseExams, courseFiles, gradingContextLinks, gradingContextMatrices, liveAiGradingBatches,
+  liveAiGradingBatchItems, liveAttempts, liveSessions, personalCalendarEvents, submissions, users,
 } from '../db/schema.ts';
 import { claimUndo, saveUndo } from './aiUndoRepo.ts';
 import { setTaskClass } from './assignmentsRepo.ts';
 
-type Kind = 'task' | 'live_class';
+type Kind = 'task' | 'live_class' | 'file' | 'exam' | 'event';
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 type Json = Record<string, unknown>;
 export type TaskPatch = Partial<
@@ -22,6 +22,10 @@ export type LivePatch = Partial<
     | 'status' | 'sectionId' | 'resultsReleasedAt'
   >
 >;
+export type OtherPatch =
+  | Partial<Pick<typeof courseFiles.$inferSelect, 'name' | 'folderId' | 'visibility' | 'visibleSectionIds' | 'trashed' | 'deletedAt'>>
+  | Partial<Pick<typeof courseExams.$inferSelect, 'title' | 'date' | 'time' | 'room'>>
+  | Partial<Pick<typeof personalCalendarEvents.$inferSelect, 'title' | 'eventDate' | 'startTime' | 'endTime' | 'location' | 'notes'>>;
 interface UndoInfo {
   courseId: string;
   actorId: string;
@@ -43,8 +47,13 @@ const DEPENDENTS: Record<Kind, Array<{ name: string; table: PgTable; by: any; pa
     { name: 'batches', table: liveAiGradingBatches, by: liveAiGradingBatches.sessionId },
     { name: 'batchItems', table: liveAiGradingBatchItems, by: liveAiGradingBatchItems.sessionId },
   ],
+  file: [],
+  exam: [],
+  event: [],
 };
-const mainTable = (kind: Kind) => (kind === 'task' ? assignments : liveSessions);
+const TABLES = { task: assignments, live_class: liveSessions, file: courseFiles, exam: courseExams, event: personalCalendarEvents };
+// Every table here has id and updatedAt; the class is only read for tasks and live classes.
+const mainTable = (kind: Kind) => TABLES[kind] as typeof assignments;
 
 /** JSON turns dates into text; the database needs dates again. */
 function revive(table: PgTable, row: Json): Json {
@@ -67,10 +76,10 @@ async function changeTaskClass(id: string, sectionId: string | null) {
   if (!changed.ok) throw new Error('Students outside this class already have work or a score on this task.');
 }
 
-export async function changeCourseItem(kind: Kind, id: string, patch: TaskPatch | LivePatch, info: UndoInfo) {
+export async function changeCourseItem(kind: Kind, id: string, patch: TaskPatch | LivePatch | OtherPatch, info: UndoInfo) {
   const [current] = await getDb().select().from(mainTable(kind)).where(eq(mainTable(kind).id, id));
   if (!current) throw new Error(GONE);
-  const { sectionId, ...rest } = patch;
+  const { sectionId, ...rest } = patch as TaskPatch;
   const oldClass = current.sectionId;
   const moveClass = sectionId !== undefined && sectionId !== oldClass;
   if (kind === 'task' && moveClass) await changeTaskClass(id, sectionId);

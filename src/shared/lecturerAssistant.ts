@@ -8,6 +8,7 @@ import type {
 } from '../types/lms';
 import type { GradeSetupPayload } from './gradeSetup';
 import type { CourseItemChangePayload } from './courseItemChange';
+import type { PeopleStepPayload } from './peopleStep';
 import type { GradingActionPayload } from './gradingAction';
 import type { ScoreBatchPayload } from './scoreBatch';
 
@@ -65,7 +66,8 @@ export type LecturerActionType =
   | 'update_scores'
   | 'update_grade_setup'
   | 'grading_step'
-  | 'change_course_item';
+  | 'change_course_item'
+  | 'people_step';
 
 export interface CreateCourseWithRpsActionPayload {
   code: string;
@@ -218,7 +220,8 @@ export type LecturerActionPayload =
   | ScoreBatchPayload
   | GradeSetupPayload
   | GradingActionPayload
-  | CourseItemChangePayload;
+  | CourseItemChangePayload
+  | PeopleStepPayload;
 
 export interface LecturerActionProposal {
   id: string;
@@ -243,7 +246,10 @@ export interface ExecutedLecturerActionResult {
     | 'exam'
     | 'attendance'
     | 'rps'
-    | 'gradebook';
+    | 'gradebook'
+    | 'file'
+    | 'roster'
+    | 'question';
   draft?: boolean;
   /** Number of scores saved or students reached. */
   count?: number;

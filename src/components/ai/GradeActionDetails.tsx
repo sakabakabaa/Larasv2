@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Undo2 } from 'lucide-react';
 import type { CourseItemChangePayload } from '../../shared/courseItemChange';
+import type { PeopleStepPayload } from '../../shared/peopleStep';
 import type { GradingActionPayload } from '../../shared/gradingAction';
 import type { GradeSetupPayload } from '../../shared/gradeSetup';
 import {
@@ -325,6 +326,11 @@ export const CourseItemDetails: React.FC<{ payload: CourseItemChangePayload }> =
     if (c.field === 'class') return c[`${side}Name`] ?? t('aiStudio.grading.allClasses');
     if (c.field === 'posted') return t(value ? 'aiStudio.item.posted' : 'aiStudio.item.draft');
     if (c.field === 'results') return t(value ? 'aiStudio.item.shown' : 'aiStudio.item.hidden');
+    if (c.field === 'inTrash') return t(value ? 'aiStudio.item.inTrash' : 'aiStudio.item.notInTrash');
+    if (c.field === 'folder') return c[`${side}Name`] ?? t('aiStudio.item.noFolder');
+    if (c.field === 'visibleTo') {
+      return value === 'all' ? t('aiStudio.item.everyone') : value === 'lecturer_only' ? t('aiStudio.item.onlyMe') : c[`${side}Name`] ?? '-';
+    }
     if (c.field === 'status') return t(`aiStudio.item.status.${value as 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled'}`);
     if ((c.field === 'dueDate' || c.field === 'date') && value) return formatDate(`${value}T12:00:00`);
     return value === null || value === '' ? '-' : String(value);
@@ -333,13 +339,15 @@ export const CourseItemDetails: React.FC<{ payload: CourseItemChangePayload }> =
     <div className="space-y-2 text-xs">
       <div>
         <p className="font-semibold text-sm text-[var(--text-ink)]">{payload.title}</p>
-        <p className="text-[var(--text-ink-3)]">
-          {payload.className ? t('aiStudio.scores.class', { name: payload.className }) : t('aiStudio.grading.allClasses')}
-        </p>
+        {(payload.kind === 'task' || payload.kind === 'live_class') && (
+          <p className="text-[var(--text-ink-3)]">
+            {payload.className ? t('aiStudio.scores.class', { name: payload.className }) : t('aiStudio.grading.allClasses')}
+          </p>
+        )}
       </div>
       {payload.remove ? (
         <p className="font-medium text-[var(--semantic-danger)]">
-          {t(payload.kind === 'task' ? 'aiStudio.item.removeTask' : 'aiStudio.item.removeLive')}
+          {t(`aiStudio.item.remove.${payload.kind}`)}
           {payload.answerCount > 0 ? ` ${t('aiStudio.item.removeAnswers', { count: payload.answerCount })}` : ''}
         </p>
       ) : (
@@ -353,6 +361,63 @@ export const CourseItemDetails: React.FC<{ payload: CourseItemChangePayload }> =
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+};
+
+/** Students who change class or course, or an answer to a question. The answer can be edited before it is posted. */
+export const PeopleStepDetails: React.FC<{
+  payload: PeopleStepPayload;
+  readOnly: boolean;
+  onChange: (next: PeopleStepPayload) => void;
+}> = ({ payload, readOnly, onChange }) => {
+  const { t } = useI18n();
+  if (payload.kind === 'answer_question') {
+    return (
+      <div className="space-y-2 text-xs">
+        <p className="font-semibold text-sm text-[var(--text-ink)]">{payload.question?.title}</p>
+        <p className="text-[var(--text-ink-3)]">{payload.question?.author}</p>
+        <p className="whitespace-pre-wrap break-words text-[var(--text-ink-2)]">{payload.question?.body}</p>
+        <label className="block space-y-1">
+          <span className="text-[var(--text-ink-3)]">{t('aiStudio.people.answer')}</span>
+          <textarea
+            className={`${FIELD} w-full`}
+            rows={5}
+            maxLength={5000}
+            value={payload.answer ?? ''}
+            readOnly={readOnly}
+            onChange={(e) => onChange({ ...payload, answer: e.target.value })}
+          />
+        </label>
+        <p className="text-[var(--text-ink-3)]">{t('aiStudio.people.answerNote')}</p>
+      </div>
+    );
+  }
+  const noClass = t('aiStudio.people.noClass');
+  return (
+    <div className="space-y-2 text-xs">
+      <p className={payload.kind === 'remove_students' ? 'font-medium text-[var(--semantic-danger)]' : 'font-semibold text-sm text-[var(--text-ink)]'}>
+        {t(`aiStudio.people.about.${payload.kind}`, { count: payload.students.length, name: payload.toName ?? noClass })}
+      </p>
+      {payload.kind === 'move_students' && <p className="text-[var(--text-ink-3)]">{t('aiStudio.people.scoresStay')}</p>}
+      <ul className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto">
+        {payload.students.map((s) => (
+          <li key={s.id} className="px-2.5 py-2 flex justify-between gap-3">
+            <span className="min-w-0">
+              <span className="block font-medium break-words text-[var(--text-ink)]">{s.name}</span>
+              <span className="block text-[var(--text-ink-3)]">{s.nim}</span>
+            </span>
+            {payload.kind === 'move_students' && (
+              <span className="shrink-0">
+                {s.from ?? noClass} → {payload.toName ?? noClass}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {payload.unknownNims.length > 0 && (
+        <p className="text-[var(--semantic-warning)]">{t('aiStudio.people.unknown', { names: payload.unknownNims.join(', ') })}</p>
       )}
     </div>
   );

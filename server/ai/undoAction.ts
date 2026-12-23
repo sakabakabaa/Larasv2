@@ -5,6 +5,7 @@ import { revertGradebookChangeSet } from '../repositories/gradebookRepo.ts';
 import { undoCourseItemChange, undoCourseItemRemoval } from '../repositories/courseItemRepo.ts';
 import { undoGradeSetup } from '../repositories/gradeSetupRepo.ts';
 import { undoGrades, undoSharing, type GradeUndoItem, type SharingUndo } from '../repositories/gradingUndoRepo.ts';
+import { undoAnswer, undoEnrollments, type EnrollmentUndo } from '../repositories/peopleUndoRepo.ts';
 import { cancelSubmissionRevisionRequest } from '../repositories/submissionsRepo.ts';
 
 export async function undoLecturerAction(
@@ -32,6 +33,10 @@ export async function undoLecturerAction(
     await undoCourseItemChange(undo.id, data);
   } else if (undo.kind === 'course_item_removed') {
     await undoCourseItemRemoval(undo.id, data);
+  } else if (undo.kind === 'enrollments') {
+    skipped = await undoEnrollments(undo.id, data as unknown as EnrollmentUndo);
+  } else if (undo.kind === 'answer') {
+    await undoAnswer(undo.id, String(data.replyId));
   } else if (undo.kind === 'grades') {
     skipped = await undoGrades(undo.id, data.items as GradeUndoItem[]);
   } else if (undo.kind === 'sharing') {
