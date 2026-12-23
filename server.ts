@@ -6674,6 +6674,10 @@ app.get('/api/submissions/:submissionId/attachment-download', requireAuth, async
       return res.status(403).json({ error: 'Access denied.' });
     }
 
+    if (user.role === 'mahasiswa' && submissionsRepo.isScanHiddenFromStudent(existing, versionParsed.version)) {
+      return res.status(403).json({ error: 'You can open this scan once your grade is shared.' });
+    }
+
     const target = resolveSubmissionAttachmentTarget(existing, versionParsed.version);
     if (!target) {
       return res.status(404).json({ error: 'Requested submission revision not found.' });
@@ -6724,6 +6728,10 @@ app.get('/api/submissions/:submissionId/attachment-content', requireAuth, async 
       }
     } else {
       return res.status(403).json({ error: 'Access denied.' });
+    }
+
+    if (user.role === 'mahasiswa' && submissionsRepo.isScanHiddenFromStudent(existing, versionParsed.version)) {
+      return res.status(403).json({ error: 'You can open this scan once your grade is shared.' });
     }
 
     const target = resolveSubmissionAttachmentTarget(existing, versionParsed.version);

@@ -57,14 +57,30 @@ function mapStudentAnnotations(raw: TextAnnotation[] | null | undefined): TextAn
 }
 
 /**
+ * A paper scan carries the lecturer's marks, so its student may open it only once the grade of that
+ * round is shared. Without a version this is about the current hand-in.
+ */
+export function isScanHiddenFromStudent(
+  row: { submissionMode?: string | null; released?: boolean | null; revisions?: unknown },
+  version?: number
+): boolean {
+  if (version === undefined) return row.submissionMode === 'paper_scan' && !row.released;
+  const revisions = Array.isArray(row.revisions) ? (row.revisions as SubmissionRevision[]) : [];
+  const rev = revisions.find((r) => r.version === version);
+  if (rev?.mode !== 'paper_scan' || rev.grade?.released === true) return false;
+  return rev !== revisions[revisions.length - 1] || !row.released;
+}
+
+/**
  * Students see an earlier round's grade only when that round was released, and never the
  * internal storage path of an earlier file.
  */
-function sanitizeRevisionsForStudent(raw: unknown): SubmissionRevision[] {
-  if (!Array.isArray(raw)) return [];
-  return (raw as SubmissionRevision[]).map((rev) => {
+function sanitizeRevisionsForStudent(row: typeof submissions.$inferSelect): SubmissionRevision[] {
+  if (!Array.isArray(row.revisions)) return [];
+  return (row.revisions as SubmissionRevision[]).map((rev) => {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { attachmentStoragePath: _p, attachmentText: _t, grade, ...rest } = rev;
+    if (isScanHiddenFromStudent(row, rev.version)) delete rest.attachmentName;
     if (!grade || grade.released !== true) return rest;
     return {
       ...rest,
@@ -131,6 +147,7 @@ export function mapSubmissionRow(
   }
 
   const isReleased = Boolean(row.released);
+  const scanHidden = isScanHiddenFromStudent(row);
   return {
     id: row.id,
     assignmentId: row.assignmentId,
@@ -140,8 +157,8 @@ export function mapSubmissionRow(
     submittedAt: row.submittedAt ?? undefined,
     submissionMode: (row.submissionMode as Submission['submissionMode']) ?? undefined,
     textResponse: row.textResponse ?? undefined,
-    attachmentName: row.attachmentName ?? undefined,
-    attachmentText: row.attachmentText ?? undefined,
+    attachmentName: scanHidden ? undefined : (row.attachmentName ?? undefined),
+    attachmentText: scanHidden ? undefined : (row.attachmentText ?? undefined),
     linkUrl: row.linkUrl ?? undefined,
     audioDurationSec: row.audioDurationSec ?? undefined,
     elementAnswers:
@@ -149,7 +166,7 @@ export function mapSubmissionRow(
     draftAnswers:
       (row.draftAnswers as Record<string, unknown> | null) ?? undefined,
     draftSavedAt: row.draftSavedAt ? row.draftSavedAt.toISOString() : undefined,
-    revisions: sanitizeRevisionsForStudent(row.revisions),
+    revisions: sanitizeRevisionsForStudent(row),
     revisionRequests: (row.revisionRequests as RevisionRequest[] | null) ?? [],
     extraAttempts: row.extraAttempts ?? 0,
     score: isReleased ? (row.overrideScore ?? row.score ?? undefined) : undefined,
