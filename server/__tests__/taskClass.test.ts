@@ -235,6 +235,44 @@ test('after a class change the score stays with the class task, and follows once
   assert.equal((await moveTo('a1', 'tc-A')).status, 200);
 });
 
+test('a marked paper scan opens for the student only while the score is shared', async () => {
+  const task = await newTask('Scan', null);
+  const sent = await submit('lec', task, {
+    mode: 'paper_scan',
+    textResponse: 'Text',
+    elementAnswers: undefined,
+    attachmentName: 'scan.pdf',
+    attachmentMimeType: 'application/pdf',
+    attachmentContentBase64: Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64'),
+    onBehalfOfStudentId: 'tc-b1',
+  });
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  const id = sent.data.submission.id as string;
+  const links = ['attachment-content', 'attachment-content?version=1', 'attachment-download', 'attachment-download?version=1'];
+  const statuses = async (who: string) => {
+    const out: number[] = [];
+    for (const link of links) out.push((await call(who, 'GET', `/api/submissions/${id}/${link}`)).status);
+    return out;
+  };
+  const own = async () =>
+    (await call('b1', 'GET', '/api/workspace')).data.submissions.find((s: Json) => s.id === id) as Json;
+
+  assert.deepEqual(await statuses('lec'), [200, 200, 200, 200]);
+  assert.deepEqual(await statuses('b1'), [403, 403, 403, 403]);
+  assert.equal((await own()).attachmentName, undefined);
+  assert.equal((await own()).revisions[0].attachmentName, undefined);
+  assert.equal((await own()).textResponse, 'Text');
+
+  const release = (released: boolean) =>
+    db.update(schema.submissions).set({ released, status: 'graded', score: 90 }).where(eq(schema.submissions.id, id));
+  await release(true);
+  assert.deepEqual(await statuses('b1'), [200, 200, 200, 200]);
+  assert.equal((await own()).attachmentName, 'scan.pdf');
+  assert.deepEqual(await statuses('a1'), [403, 403, 403, 403], 'a classmate never can');
+  await release(false);
+  assert.deepEqual(await statuses('b1'), [403, 403, 403, 403]);
+});
+
 test('an empty class with its own task cannot be removed, but the course can', async () => {
   await newTask('Only E', 'tc-E');
   const res = await call('lec', 'DELETE', '/api/courses/tc-c1/sections/tc-E');
