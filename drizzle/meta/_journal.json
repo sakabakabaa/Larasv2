@@ -330,6 +330,13 @@
       "when": 1796127000000,
       "tag": "0046_student_ai_studio_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798012800000,
+      "tag": "0047_foreign_key_indexes",
+      "breakpoints": true
     }
   ]
 }

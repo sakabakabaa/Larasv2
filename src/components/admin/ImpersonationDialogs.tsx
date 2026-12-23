@@ -775,15 +775,16 @@ export const AdminAccountActionDialog: React.FC<{
         return;
       }
 
+      let noticeSent: boolean | undefined;
       if (action === 'email') {
         await executeWithStepUpRetry(async () => {
-          unwrapResult(
+          ({ noticeSent } = unwrapResult(
             await api.admin.changeUserEmail(
               targetUser.id,
               { email: email.trim(), reason: cleanReason },
               generateRequestId()
             )
-          );
+          ));
         });
         pushToast(t('impersonation.accountAction.toast.emailUpdated', { name: targetUser.name }), 'success');
         onSuccess();
@@ -805,6 +806,7 @@ export const AdminAccountActionDialog: React.FC<{
             )
           );
           tempPw = res.temporaryPassword;
+          noticeSent = res.noticeSent;
         });
         onSuccess();
         if (tempPw) {
@@ -816,9 +818,9 @@ export const AdminAccountActionDialog: React.FC<{
         }
       } else if (action === 'deactivate') {
         await executeWithStepUpRetry(async () => {
-          unwrapResult(
+          ({ noticeSent } = unwrapResult(
             await api.admin.deactivateUser(targetUser.id, cleanReason, generateRequestId())
-          );
+          ));
         });
         pushToast(t('impersonation.accountAction.toast.deactivated', { name: targetUser.name }), 'info');
         onSuccess();
@@ -834,14 +836,15 @@ export const AdminAccountActionDialog: React.FC<{
         onClose();
       } else if (action === 'recovery_reset') {
         await executeWithStepUpRetry(async () => {
-          unwrapResult(
+          ({ noticeSent } = unwrapResult(
             await api.admin.resetUserRecovery(targetUser.id, cleanReason, generateRequestId())
-          );
+          ));
         });
         pushToast(t('impersonation.accountAction.toast.recoveryReset', { name: targetUser.name }), 'info');
         onSuccess();
         onClose();
       }
+      if (noticeSent === false) pushToast(t('impersonation.accountAction.toast.noticeNotSent', { name: targetUser.name }), 'error');
     } catch (err) {
       setError(mapImpersonationErrorMessage(toApiError(err)));
     } finally {

@@ -28,6 +28,7 @@ import {
   sendEmailChangedInfoToNewAddress,
   sendEmailVerificationEmail,
   sendPasswordResetEmail,
+  trySendMail,
 } from './server/mailer.ts';
 import {
   checkClientErrorRateLimit,
@@ -998,12 +999,12 @@ app.post('/api/auth/forgot-password', async (req, res, next) => {
     if (found) {
       const rec = await sessionsRepo.createResetToken(found.user.id);
       const resetUrl = `${getPublicBaseUrl(req)}/?reset=${encodeURIComponent(rec.token)}`;
-      await sendPasswordResetEmail({
+      const sent = await trySendMail(sendPasswordResetEmail({
         to: found.deliveryEmail,
         recipientName: found.user.name,
         resetUrl,
         validMinutes: 30,
-      });
+      }));
       await auditRepo.appendAudit({
         category: 'auth',
         actorId: found.user.id,
@@ -1012,7 +1013,9 @@ app.post('/api/auth/forgot-password', async (req, res, next) => {
         action: 'Password Reset Requested',
         target: found.deliveryEmail,
         targetId: found.user.id,
-        details: 'Issued 30-minute single-use password reset link via email.',
+        details: sent
+          ? 'Issued 30-minute single-use password reset link via email.'
+          : 'Password reset link could not be emailed.',
       });
     }
 
@@ -1083,13 +1086,13 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
 
     const ver = await sessionsRepo.createEmailVerificationToken(user.id, clean, 'recovery_email');
     const verifyUrl = `${getPublicBaseUrl(req)}/?verifyEmail=${encodeURIComponent(ver.token)}`;
-    await sendEmailVerificationEmail({
+    const mailed = await trySendMail(sendEmailVerificationEmail({
       to: clean,
       recipientName: updated.name,
       verifyUrl,
       validMinutes: 30,
       purpose: 'recovery_email',
-    });
+    }));
 
     if (req.impersonation?.active && req.authActor) {
       const { rawRevertToken } = await credentialNoticesRepo.recordImpersonatedCredentialNotice({
@@ -1102,7 +1105,7 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
         revokeTargetSessions: true,
       });
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(rawRevertToken)}`;
-      await sendCredentialChangeNoticeEmail({
+      await trySendMail(sendCredentialChangeNoticeEmail({
         to: updated.email,
         recipientName: updated.name,
         changeKind: 'recovery_email',
@@ -1110,7 +1113,7 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
         changedAtIso: new Date().toISOString(),
         reason: req.impersonation.reason,
         revertUrl,
-      });
+      }));
     }
 
     await auditRepo.appendAudit({
@@ -1121,12 +1124,14 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
       action: 'Recovery Email Verification Sent',
       target: maskEmail(clean),
       targetId: updated.id,
-      details: 'Dispatched single-use verification link for recovery email.',
+      details: mailed
+        ? 'Dispatched single-use verification link for recovery email.'
+        : 'Verification link for recovery email could not be sent.',
     });
 
     return res.json({
       user: usersRepo.sanitizeUser(updated),
-      verificationSent: true,
+      verificationSent: mailed,
     });
   } catch (err) {
     next(err);
@@ -1252,7 +1257,7 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
         revokeTargetSessions: true,
       });
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(rawRevertToken)}`;
-      await sendCredentialChangeNoticeEmail({
+      await trySendMail(sendCredentialChangeNoticeEmail({
         to: noticeEmail,
         recipientName: updated.name,
         changeKind: 'password',
@@ -1260,7 +1265,7 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
         changedAtIso: new Date().toISOString(),
         reason: req.impersonation?.reason ?? null,
         revertUrl,
-      });
+      }));
     }
 
     await auditRepo.appendAudit({
@@ -1345,6 +1350,7 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
     if (!result) return res.status(404).json({ error: 'Account not found.' });
 
     let verificationSent = false;
+    let verificationFailed = false;
     if (result.recoveryEmailChanged && result.user.recoveryEmail) {
       const ver = await sessionsRepo.createEmailVerificationToken(
         result.user.id,
@@ -1352,14 +1358,15 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
         'recovery_email'
       );
       const verifyUrl = `${getPublicBaseUrl(req)}/?verifyEmail=${encodeURIComponent(ver.token)}`;
-      await sendEmailVerificationEmail({
+      const mailed = await trySendMail(sendEmailVerificationEmail({
         to: result.user.recoveryEmail,
         recipientName: result.user.name,
         verifyUrl,
         validMinutes: 30,
         purpose: 'recovery_email',
-      });
-      verificationSent = true;
+      }));
+      verificationSent = mailed;
+      verificationFailed = !mailed;
     }
 
     if (
@@ -1378,7 +1385,7 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
         revokeTargetSessions: true,
       });
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(rawRevertToken)}`;
-      await sendCredentialChangeNoticeEmail({
+      await trySendMail(sendCredentialChangeNoticeEmail({
         to: result.user.email,
         recipientName: result.user.name,
         changeKind: 'recovery_email',
@@ -1386,7 +1393,7 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
         changedAtIso: new Date().toISOString(),
         reason: req.impersonation.reason,
         revertUrl,
-      });
+      }));
     }
 
     if (result.changedFields.length > 0) {
@@ -1402,7 +1409,7 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
       });
     }
 
-    return res.json({ user: usersRepo.sanitizeUser(result.user), verificationSent });
+    return res.json({ user: usersRepo.sanitizeUser(result.user), verificationSent, verificationFailed });
   } catch (err) {
     next(err);
   }
@@ -12677,7 +12684,7 @@ app.patch(
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
       const changedAtIso = outcome.changedAt.toISOString();
 
-      await sendCredentialChangeNoticeEmail({
+      const noticeSent = await trySendMail(sendCredentialChangeNoticeEmail({
         to: outcome.oldEmail,
         recipientName: outcome.user.name,
         changeKind: 'email',
@@ -12685,17 +12692,18 @@ app.patch(
         changedAtIso,
         reason: outcome.cleanReason,
         revertUrl,
-      });
+      }));
 
-      await sendEmailChangedInfoToNewAddress({
+      await trySendMail(sendEmailChangedInfoToNewAddress({
         to: outcome.newEmail,
         recipientName: outcome.user.name,
         adminDisplayName: actor.name,
         changedAtIso,
-      });
+      }));
 
       return res.json({
         ok: true,
+        noticeSent,
         user: usersRepo.sanitizeUser(outcome.user),
         sessionsRevoked: outcome.sessionsRevoked,
       });
@@ -12737,7 +12745,7 @@ app.post(
       });
 
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
-      await sendCredentialChangeNoticeEmail({
+      const noticeSent = await trySendMail(sendCredentialChangeNoticeEmail({
         to: outcome.noticeEmail,
         recipientName: outcome.user.name,
         changeKind: 'password',
@@ -12745,11 +12753,12 @@ app.post(
         changedAtIso: outcome.changedAt.toISOString(),
         reason: outcome.cleanReason,
         revertUrl,
-      });
+      }));
 
       res.setHeader('Cache-Control', 'private, no-store');
       return res.json({
         ok: true,
+        noticeSent,
         mode: outcome.mode,
         ...(outcome.temporaryPassword ? { temporaryPassword: outcome.temporaryPassword } : {}),
         mustChangePassword: outcome.mustChangePassword,
@@ -12791,7 +12800,7 @@ app.post(
       });
 
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
-      await sendCredentialChangeNoticeEmail({
+      const noticeSent = await trySendMail(sendCredentialChangeNoticeEmail({
         to: outcome.noticeEmail,
         recipientName: outcome.user.name,
         changeKind: 'deactivate',
@@ -12799,10 +12808,11 @@ app.post(
         changedAtIso: outcome.changedAt.toISOString(),
         reason: outcome.cleanReason,
         revertUrl,
-      });
+      }));
 
       return res.json({
         ok: true,
+        noticeSent,
         user: usersRepo.sanitizeUser(outcome.user),
         sessionsRevoked: outcome.sessionsRevoked,
         impersonationsCleared: outcome.impersonationsCleared,
@@ -12888,7 +12898,7 @@ app.post(
       });
 
       const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
-      await sendCredentialChangeNoticeEmail({
+      const noticeSent = await trySendMail(sendCredentialChangeNoticeEmail({
         to: outcome.noticeEmail,
         recipientName: outcome.user.name,
         changeKind: 'recovery_reset',
@@ -12896,10 +12906,11 @@ app.post(
         changedAtIso: outcome.changedAt.toISOString(),
         reason: outcome.cleanReason,
         revertUrl,
-      });
+      }));
 
       return res.json({
         ok: true,
+        noticeSent,
         user: usersRepo.sanitizeUser(outcome.user),
       });
     } catch (err) {
@@ -15903,6 +15914,17 @@ async function startServer() {
   // Start background poller for asynchronous Gemini Batch AI pre-grading jobs
   batchPreGradingService.startBatchPreGradingPoller();
 
+  // Continue AI grading runs the last restart interrupted
+  void Promise.all([
+    batchPreGradingService.recoverInterruptedBatches(),
+    liveAiGradingService.resumeInterruptedLiveBatches(),
+  ]).catch((err) => console.error('AI grading recovery failed.', err instanceof Error ? err.message : ''));
+
+  const purgeExpiredRows = () =>
+    void sessionsRepo.purgeExpiredAuthRows().catch(() => console.error('Expired session cleanup failed.'));
+  purgeExpiredRows();
+  setInterval(purgeExpiredRows, 24 * 60 * 60 * 1000).unref();
+
   // Opportunistic 30-day retention cleanup for error_events
   errorEventsRepo.runOpportunisticErrorRetention();
 
@@ -15988,6 +16010,8 @@ async function startServer() {
     closeDatabase,
     onShutdownStart: () => {
       shuttingDown = true;
+      batchPreGradingService.pauseBatchPreGrading();
+      liveAiGradingService.pauseLiveBatches();
     },
     timeoutMs: Number.isFinite(rawShutdownTimeout) && rawShutdownTimeout > 0 ? rawShutdownTimeout : 25_000,
   });

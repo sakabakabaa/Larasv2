@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { createHmac } from 'node:crypto';
 import { getDb } from './db/client.ts';
 import { assignments, attendanceRecords, attendanceSessions, enrollments, liveAttempts, liveSessions, submissions } from './db/schema.ts';
@@ -12,19 +12,21 @@ export async function courseAnalytics(courseId: string, role: string) {
   const cached = cache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
   const db = getDb();
-  const [attendance, attendanceRows, sessions, liveRows, assignmentRows, submissionRows, enrollmentRows] = await Promise.all([
+  const [attendance, relevantAttendance, sessions, relevantAttempts, assignmentRows, submissionRows, enrollmentRows] = await Promise.all([
     db.select().from(attendanceSessions).where(eq(attendanceSessions.courseId, courseId)),
-    db.select().from(attendanceRecords),
+    db
+      .select({ sessionId: attendanceRecords.sessionId, studentId: attendanceRecords.studentId, status: attendanceRecords.status })
+      .from(attendanceRecords)
+      .where(inArray(attendanceRecords.sessionId, db.select({ id: attendanceSessions.id }).from(attendanceSessions).where(eq(attendanceSessions.courseId, courseId)))),
     db.select().from(liveSessions).where(eq(liveSessions.courseId, courseId)),
-    db.select().from(liveAttempts),
+    db
+      .select({ sessionId: liveAttempts.sessionId, studentId: liveAttempts.studentId, checkedInAt: liveAttempts.checkedInAt })
+      .from(liveAttempts)
+      .where(inArray(liveAttempts.sessionId, db.select({ id: liveSessions.id }).from(liveSessions).where(eq(liveSessions.courseId, courseId)))),
     db.select().from(assignments).where(eq(assignments.courseId, courseId)),
     db.select().from(submissions).where(eq(submissions.courseId, courseId)),
     db.select().from(enrollments).where(and(eq(enrollments.courseId, courseId), eq(enrollments.status, 'active'))),
   ]);
-  const attendanceIds = new Set(attendance.map((x) => x.id));
-  const liveIds = new Set(sessions.map((x) => x.id));
-  const relevantAttendance = attendanceRows.filter((x) => attendanceIds.has(x.sessionId));
-  const relevantAttempts = liveRows.filter((x) => liveIds.has(x.sessionId));
   const participants = new Set([...relevantAttendance.map((x) => x.studentId), ...relevantAttempts.map((x) => x.studentId)]);
   const scores = submissionRows.flatMap((x) => x.score == null ? [] : [x.score]);
   const errors = new Map<string, number>();

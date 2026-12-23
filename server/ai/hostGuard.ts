@@ -112,6 +112,9 @@ async function resolvePinned(host: string, lookup: Lookup): Promise<string | nul
   } catch { return null; }
 }
 
+/** Well above any model answer or model list; stops a broken provider from filling the server's memory. */
+const MAX_PROVIDER_RESPONSE_BYTES = 8 * 1024 * 1024;
+
 export function fetchPinned(url: string, init: RequestInit, address: string): Promise<Response> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
@@ -132,7 +135,14 @@ export function fetchPinned(url: string, init: RequestInit, address: string): Pr
       signal: init.signal ?? undefined,
     }, (response) => {
       const chunks: Buffer[] = [];
-      response.on('data', (chunk: Buffer) => chunks.push(chunk));
+      let received = 0;
+      response.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+        if (received > MAX_PROVIDER_RESPONSE_BYTES) request.destroy(new Error('Provider response is too large.'));
+        else chunks.push(chunk);
+      });
+      // A connection cut mid-answer never emits 'end'.
+      response.on('error', reject);
       response.on('end', () => resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers: response.headers as HeadersInit })));
     });
     request.on('error', reject);

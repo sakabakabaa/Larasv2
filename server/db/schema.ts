@@ -484,7 +484,10 @@ export const attendanceSessions = pgTable(
     sectionId: text('section_id').references(() => courseSections.id, { onDelete: 'set null' }),
     ...timestamps,
   },
-  (table) => [index('attendance_sessions_course_id_idx').on(table.courseId)]
+  (table) => [
+    index('attendance_sessions_course_id_idx').on(table.courseId),
+    index('attendance_sessions_section_id_idx').on(table.sectionId),
+  ]
 );
 
 export const attendanceRecords = pgTable(
@@ -536,6 +539,7 @@ export const liveSessions = pgTable(
   },
   (table) => [
     index('live_sessions_course_id_idx').on(table.courseId),
+    index('live_sessions_section_id_idx').on(table.sectionId),
     check(
       'live_sessions_status_check',
       sql`${table.status} IN ('draft', 'scheduled', 'live', 'completed', 'cancelled')`
@@ -865,7 +869,10 @@ export const courseFolders = pgTable(
     starred: boolean('starred').notNull().default(false),
     ...timestamps,
   },
-  (table) => [index('course_folders_course_id_idx').on(table.courseId)]
+  (table) => [
+    index('course_folders_course_id_idx').on(table.courseId),
+    index('course_folders_parent_id_idx').on(table.parentId),
+  ]
 );
 
 export const courseFiles = pgTable(
@@ -900,6 +907,7 @@ export const courseFiles = pgTable(
   },
   (table) => [
     index('course_files_course_id_idx').on(table.courseId),
+    index('course_files_folder_id_idx').on(table.folderId),
     check(
       'course_files_kind_check',
       sql`${table.kind} IN ('pdf', 'doc', 'slides', 'dataset', 'image', 'audio')`
@@ -1076,6 +1084,7 @@ export const chatThreads = pgTable(
   },
   (table) => [
     index('chat_threads_updated_ms_idx').on(table.updatedAtMs),
+    index('chat_threads_student_id_idx').on(table.studentId),
     check('chat_threads_kind_check', sql`${table.kind} IN ('course', 'dm', 'guest')`),
   ]
 );
@@ -1450,6 +1459,7 @@ export const aiGradingBatches = pgTable(
     index('ai_grading_batches_assignment_id_idx').on(table.assignmentId),
     index('ai_grading_batches_status_idx').on(table.status),
     index('ai_grading_batches_usage_day_idx').on(table.usageDay),
+    index('ai_grading_batches_initiated_by_idx').on(table.initiatedById),
     check(
       'ai_grading_batches_status_check',
       sql`${table.status} IN ('queued', 'running', 'completed', 'partly_failed', 'failed', 'cancelled')`
@@ -1568,6 +1578,7 @@ export const liveAiGradingBatches = pgTable(
     index('live_ai_batches_session_id_idx').on(table.sessionId),
     index('live_ai_batches_status_idx').on(table.status),
     index('live_ai_batches_usage_day_idx').on(table.usageDay),
+    index('live_ai_batches_initiated_by_idx').on(table.initiatedById),
     check(
       'live_ai_grading_batches_status_check',
       sql`${table.status} IN ('queued', 'running', 'completed', 'partly_failed', 'failed', 'cancelled')`

@@ -24,18 +24,18 @@ Isolation: nothing is shared with the MangaFlow Supabase, so the Laras service k
 Production only ever builds code from GitHub. Nothing is copied to the server by hand.
 
 1. Commit and push to `main` on GitHub (`sakabakabaa/Larasv2`).
-2. On the server run `/opt/laras-v2/deploy.sh` (the script lives in `deploy/vps/deploy.sh`; copy it to `/opt/laras-v2/` when it changes).
+2. On the server run `/opt/laras-v2/deploy.sh` (it updates itself and `watchdog.sh` from `deploy/vps/`).
 
 ```bash
 ssh root@31.97.48.26 /opt/laras-v2/deploy.sh            # deploys origin/main
 ssh root@31.97.48.26 /opt/laras-v2/deploy.sh <sha>      # pin a commit, or roll back to one
 ```
 
-The script fetches with a dedicated read-only deploy key (`/root/.ssh/laras_v2_deploy`), exports the exact commit into `src/`, runs `./backup.sh` first when the change includes a new `drizzle/` migration, rebuilds the `app` image, waits for `/api/health`, and records the deployed commit in `/opt/laras-v2/.deployed-sha` and `deploy.log`. If the app is not healthy it prints the rollback command.
+The script fetches with a dedicated read-only deploy key (`/root/.ssh/laras_v2_deploy`), exports the exact commit into `src/`, and builds the image beside the running one, so a failed build changes nothing. When the change includes a new `drizzle/` file it first writes a database dump to `/opt/laras-v2/pre-migration/` (this host only, newest 3 kept). It then switches over and waits for the app's own `/api/health`. If the app is not healthy, it puts back the previous image and compose files, and exits with an error. The deployed commit is recorded in `.deployed-sha` and `deploy.log`.
 
 One-time setup: add the public key from `/root/.ssh/laras_v2_deploy.pub` to the GitHub repo under Settings, Deploy keys, with write access left off.
 
-Migrations run at start. Run `./backup.sh` first whenever `drizzle/` has a new file. Roll back with `deploy.sh <previous sha>`, or restore the dump below.
+Migrations run at start and are not undone by going back, so the previous version must still work with the new structure: add columns, tables and indexes in one release, and drop or rename in a later one. Go back by hand with `deploy.sh <previous sha>`, or restore a dump as below.
 
 ## Lesson media (imported v1 videos)
 
@@ -53,13 +53,13 @@ Check one file: signed in, open `https://v2.laraslernen.com/media/lessons/<id>/<
 
 ## Backups
 
-`/etc/cron.d/laras-v2` runs `backup.sh` at 03:10 WIB: custom-format dump of `laras`, the Storage metadata schema, and a tarball of stored files, kept 7 days in `/opt/laras-v2/backups`. A restore into a scratch database was tested on 2026-11-29 (62 tables, 27 migrations). **These are on the same disk. Copy them off the host before relying on them.**
+The nightly `backup.sh` in `/etc/cron.d/laras-v2` (03:10 WIB) was turned off on 2026-12-14 by the owner. When it runs, it makes a custom-format dump of `laras`, the Storage metadata schema, and a tarball of stored files, kept 7 days in `/opt/laras-v2/backups`. A restore into a scratch database was tested on 2026-11-29 (62 tables, 27 migrations). **These are on the same disk. Copy them off the host before relying on them.**
 
 Restore: `pg_restore -U supabase_admin -d <empty db> --no-owner <dump>` inside `laras-v2-db-1`.
 
 ## Watchdog and health
 
-`/etc/cron.d/laras-v2` also runs `watchdog.sh` every 5 minutes and restarts the app if Docker marks it unhealthy. Health: `https://v2.laraslernen.com/api/health`. Point an external uptime monitor at it too.
+`/etc/cron.d/laras-v2` also runs `watchdog.sh` every 5 minutes and restarts the app if Docker marks it unhealthy, except while a deploy is running. Health: `https://v2.laraslernen.com/api/health`. Point an external uptime monitor at it too.
 
 ## First admin
 

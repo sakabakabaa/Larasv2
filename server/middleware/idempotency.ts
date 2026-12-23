@@ -13,7 +13,15 @@ interface IdempotentRequest extends Request {
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const inFlightRequests = new Map<string, { requestHash: string; response: Promise<{ statusCode: number; responseBody: unknown }>; resolve: (result: { statusCode: number; responseBody: unknown }) => void }>();
+type FlightResult = { statusCode: number; responseBody: unknown };
+/** `response` resolves to null when the first request ended without a JSON answer that could be replayed. */
+const inFlightRequests = new Map<string, { requestHash: string; response: Promise<FlightResult | null>; resolve: (result: FlightResult | null) => void }>();
+/** How long a handler may keep working after its client disconnected before a retry is allowed to run again. */
+const ABANDONED_AFTER_MS = 30_000;
+
+export function inFlightRequestCount(): number {
+  return inFlightRequests.size;
+}
 
 /**
  * Routes whose responses contain one-time secrets, passwords, or session/reset tokens
@@ -91,15 +99,30 @@ export function idempotencyMiddleware(
           return;
         }
         const result = await pending.response;
+        if (!result) {
+          res.setHeader('Retry-After', '1');
+          res.status(409).json({ code: 'request_interrupted', error: 'The first attempt was interrupted. Check whether it was saved, then try again.' });
+          return;
+        }
         res.setHeader('X-Idempotent-Replay', 'true');
         res.status(result.statusCode).json(result.responseBody);
         return;
       }
 
-      let resolveResponse!: (result: { statusCode: number; responseBody: unknown }) => void;
-      const response = new Promise<{ statusCode: number; responseBody: unknown }>((resolve) => { resolveResponse = resolve; });
+      let resolveResponse!: (result: FlightResult | null) => void;
+      const response = new Promise<FlightResult | null>((resolve) => { resolveResponse = resolve; });
       const flight = { requestHash, response, resolve: resolveResponse };
       inFlightRequests.set(flightKey, flight);
+      const release = () => {
+        if (inFlightRequests.get(flightKey) === flight) inFlightRequests.delete(flightKey);
+        flight.resolve(null);
+      };
+      // Without this, a dropped connection or a non-JSON answer left the entry behind and every retry hung.
+      res.once('close', () => {
+        if (recorded) return;
+        if (res.writableFinished) release();
+        else setTimeout(() => { if (!recorded) release(); }, ABANDONED_AFTER_MS).unref();
+      });
       const origJson = res.json.bind(res);
       let recorded = false;
       res.json = ((body: unknown) => {

@@ -1,4 +1,4 @@
-import { and, eq, gt, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gt, lt, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { isImpersonationEnabled } from '../config.ts';
 import {
@@ -804,4 +804,19 @@ export async function saveIdempotencyResult(params: {
       updatedAt: now,
     })
     .onConflictDoNothing();
+}
+
+// ==========================================
+// 5. RETENTION
+// ==========================================
+/** Long enough that a phone coming back online after weeks still gets its original answer replayed. */
+const IDEMPOTENCY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Deletes rows nothing can use any more: expired sessions and links, and old replay records. */
+export async function purgeExpiredAuthRows(now: Date = new Date()): Promise<void> {
+  const db = getDb();
+  await db.delete(sessions).where(lt(sessions.expiresAt, now));
+  await db.delete(resetTokens).where(lt(resetTokens.expiresAt, now));
+  await db.delete(emailVerificationTokens).where(lt(emailVerificationTokens.expiresAt, now));
+  await db.delete(idempotencyKeys).where(lt(idempotencyKeys.createdAt, new Date(now.getTime() - IDEMPOTENCY_RETENTION_MS)));
 }

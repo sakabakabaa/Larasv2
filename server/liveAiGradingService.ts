@@ -55,6 +55,7 @@ const MAX_LIVE_ANSWER_CHARS = 18_000;
 const LIVE_BATCH_CONCURRENCY = 3;
 
 const activeBatchControllers = new Map<string, AbortController>();
+let shuttingDown = false;
 
 const LIVE_WRITTEN_GRADING_SCHEMA = {
   ...GRADING_DRAFT_SCHEMA,
@@ -802,7 +803,7 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
         .where(
           and(
             eq(liveAiGradingBatchItems.batchId, batchId),
-            eq(liveAiGradingBatchItems.status, 'queued')
+            inArray(liveAiGradingBatchItems.status, ['queued', 'running'])
           )
         )
         .orderBy(liveAiGradingBatchItems.requestIndex);
@@ -868,6 +869,14 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
 
         const eligibility = evaluateLiveAnswerAiEligibility(element, attempt, session.elements);
         if (!eligibility.eligible) {
+          if (item.status === 'running' && eligibility.reason === 'already_has_ai_suggestion') {
+            // The restart hit between saving the draft and ticking off this answer.
+            await db
+              .update(liveAiGradingBatchItems)
+              .set({ status: 'succeeded', processedAt: new Date(), updatedAt: new Date() })
+              .where(eq(liveAiGradingBatchItems.id, item.id));
+            return;
+          }
           await db
             .update(liveAiGradingBatchItems)
             .set({
@@ -930,6 +939,7 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
             })
             .where(eq(liveAiGradingBatchItems.id, item.id));
         } catch (err) {
+          if (shuttingDown) return;
           if (controller.signal.aborted) {
             await db
               .update(liveAiGradingBatchItems)
@@ -966,6 +976,7 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
       });
 
       await Promise.all(workers);
+      if (shuttingDown) return;
 
       if (controller.signal.aborted) {
         await db
@@ -981,6 +992,7 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
 
       await recomputeLiveBatchAggregates(batchId, true);
     } catch (err) {
+      if (shuttingDown) return;
       const msg = err instanceof Error ? err.message.slice(0, 400) : 'Batch worker failed.';
       await db
         .update(liveAiGradingBatches)
@@ -990,11 +1002,31 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
           completedAt: new Date(),
           updatedAt: new Date(),
         })
-        .where(eq(liveAiGradingBatches.id, batchId));
+        .where(eq(liveAiGradingBatches.id, batchId))
+        .catch(() => console.error(`[LiveBatchAi] Could not record that run ${batchId} stopped.`));
     } finally {
       activeBatchControllers.delete(batchId);
     }
   })();
+}
+
+/** Stops workers without recording an outcome, so the next start picks the runs up where they were. */
+export function pauseLiveBatches(): void {
+  shuttingDown = true;
+  for (const controller of activeBatchControllers.values()) controller.abort();
+}
+
+/** Runs once at startup: workers died with the old process, so continue their unfinished answers. */
+export async function resumeInterruptedLiveBatches(): Promise<void> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(liveAiGradingBatches)
+    .where(inArray(liveAiGradingBatches.status, ['queued', 'running']));
+  for (const row of rows) {
+    if (activeBatchControllers.has(row.id)) continue;
+    launchLiveBatchWorker(row.id, row.courseId, row.sessionId, row.initiatedById ?? 'system');
+  }
 }
 
 async function recomputeLiveBatchAggregates(batchId: string, finalize: boolean): Promise<void> {
