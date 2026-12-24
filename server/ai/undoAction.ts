@@ -3,9 +3,10 @@ import * as auditRepo from '../repositories/auditRepo.ts';
 import { claimUndo, type AiUndoRow } from '../repositories/aiUndoRepo.ts';
 import { revertGradebookChangeSet } from '../repositories/gradebookRepo.ts';
 import { undoCourseItemChange, undoCourseItemRemoval } from '../repositories/courseItemRepo.ts';
+import { undoTidy } from '../repositories/fileTidyRepo.ts';
 import { undoGradeSetup } from '../repositories/gradeSetupRepo.ts';
 import { undoGrades, undoSharing, type GradeUndoItem, type SharingUndo } from '../repositories/gradingUndoRepo.ts';
-import { undoAnswer, undoEnrollments, type EnrollmentUndo } from '../repositories/peopleUndoRepo.ts';
+import { undoAnswer, undoEnrollments, undoReminders, type EnrollmentUndo } from '../repositories/peopleUndoRepo.ts';
 import { cancelSubmissionRevisionRequest } from '../repositories/submissionsRepo.ts';
 
 export async function undoLecturerAction(
@@ -37,6 +38,10 @@ export async function undoLecturerAction(
     skipped = await undoEnrollments(undo.id, data as unknown as EnrollmentUndo);
   } else if (undo.kind === 'answer') {
     await undoAnswer(undo.id, String(data.replyId));
+  } else if (undo.kind === 'reminders') {
+    await undoReminders(undo.id, data.ids as string[]);
+  } else if (undo.kind === 'files_tidy') {
+    skipped = (await undoTidy({ courseId: undo.courseId, actorId: lecturer.id, undoId: undo.id })).keptNames;
   } else if (undo.kind === 'grades') {
     skipped = await undoGrades(undo.id, data.items as GradeUndoItem[]);
   } else if (undo.kind === 'sharing') {

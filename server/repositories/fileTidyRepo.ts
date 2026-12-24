@@ -156,7 +156,7 @@ export async function findTidyUndo(courseId: string, actorId: string): Promise<{
 }
 
 /** Puts files back that are still where the tidy left them; anything the lecturer changed since stays. */
-export async function undoTidy(params: { courseId: string; actorId: string; undoId: string }): Promise<{ restored: number; kept: number }> {
+export async function undoTidy(params: { courseId: string; actorId: string; undoId: string }): Promise<{ restored: number; kept: number; keptNames: string[] }> {
   const { courseId, actorId, undoId } = params;
   return await getDb().transaction(async (tx) => {
     await lockCourse(tx, courseId);
@@ -168,6 +168,7 @@ export async function undoTidy(params: { courseId: string; actorId: string; undo
     const data = row.data as UndoData;
     const now = new Date();
     let restored = 0;
+    const keptNames: string[] = [];
     for (const m of data.moved) {
       const rows = await tx
         .update(courseFiles)
@@ -177,6 +178,7 @@ export async function undoTidy(params: { courseId: string; actorId: string; undo
         )
         .returning({ id: courseFiles.id });
       restored += rows.length;
+      if (rows.length === 0) keptNames.push(m.name);
     }
     if (data.trashed.length > 0) {
       const rows = await tx
@@ -192,7 +194,7 @@ export async function undoTidy(params: { courseId: string; actorId: string; undo
       const [child] = await tx.select({ id: courseFolders.id }).from(courseFolders).where(eq(courseFolders.parentId, id)).limit(1);
       if (!file && !child) await tx.delete(courseFolders).where(and(eq(courseFolders.id, id), eq(courseFolders.courseId, courseId)));
     }
-    return { restored, kept: data.moved.length + data.trashed.length - restored };
+    return { restored, kept: data.moved.length + data.trashed.length - restored, keptNames };
   });
 }
 

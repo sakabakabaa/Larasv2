@@ -1,18 +1,22 @@
-/** AI helper tools for students in the course and their questions. */
+/** AI helper tools for students in the course, their questions and reminders. */
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentToolDeclaration } from '../aiService.ts';
+import { isTaskForClass } from '../../src/shared/taskClass.ts';
 import { saveUndo } from '../repositories/aiUndoRepo.ts';
+import * as assignmentsRepo from '../repositories/assignmentsRepo.ts';
 import * as auditRepo from '../repositories/auditRepo.ts';
 import * as courseSectionsRepo from '../repositories/courseSectionsRepo.ts';
 import * as coursesRepo from '../repositories/coursesRepo.ts';
 import * as enrollmentsRepo from '../repositories/enrollmentsRepo.ts';
-import { readEnrollments, type EnrollmentUndo } from '../repositories/peopleUndoRepo.ts';
+import { readEnrollments, sendReminders, type EnrollmentUndo } from '../repositories/peopleUndoRepo.ts';
+import * as submissionsRepo from '../repositories/submissionsRepo.ts';
 import * as usersRepo from '../repositories/usersRepo.ts';
 import { NIM_REGEX } from '../rosterLogic.ts';
 import type { ExecutedLecturerActionResult, LecturerActionProposal } from '../../src/shared/lecturerAssistant.ts';
 import type { PeopleStepPayload } from '../../src/shared/peopleStep.ts';
 import { matchStudent } from '../../src/shared/scoreBatch.ts';
 import { chooseClass, classFromCard } from './classChoice.ts';
+import { pickOne } from './courseItemTools.ts';
 import { text } from './gradeTools.ts';
 
 type Args = Record<string, unknown>;
@@ -43,6 +47,20 @@ export const PEOPLE_TOOLS: AgentToolDeclaration[] = [
     name: 'propose_remove_students',
     description: 'Prepare taking students out of this course. Their work is kept. Only when the lecturer asks for it.',
     parameters: { type: 'object', properties: { students: NAMES }, required: ['students'] },
+  },
+  {
+    name: 'propose_remind_students',
+    description:
+      'Prepare a reminder to students who have not handed in a posted task. They see it on their home page and under the bell. Works once per student per task. Leave out students and class to reach everyone who has not handed in.',
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Task title or ID from list_assignments.' },
+        class: { type: 'string', description: 'Only this class.' },
+        students: NAMES,
+      },
+      required: ['task'],
+    },
   },
   {
     name: 'list_questions',
@@ -105,6 +123,35 @@ async function addPayload(courseId: string, nims: string[], toId: string | null)
   return payload;
 }
 
+/** Students of the task who have not handed in and were not reminded yet. */
+async function remindPayload(courseId: string, taskId: string, only: (s: { id: string; fromId: string | null }) => boolean) {
+  const task = await assignmentsRepo.findAssignmentById(taskId);
+  if (!task || task.courseId !== courseId) throw new Error('This task no longer exists.');
+  if (task.published === false) throw new Error('This task is still a draft, so students cannot see it. Post it first.');
+  const [people, work, reminded] = await Promise.all([
+    roster(courseId), submissionsRepo.listSubmissionsForCourses([courseId]), assignmentsRepo.listRemindersForAssignments([taskId]),
+  ]);
+  const handedIn = new Set(work.filter((s) => s.assignmentId === taskId && (s.status === 'submitted' || s.status === 'graded')).map((s) => s.studentId));
+  const open = people.filter((s) => isTaskForClass(task, s.fromId) && !handedIn.has(s.id) && only(s));
+  const students = open.filter((s) => !reminded[`${taskId}:${s.id}`]);
+  const payload: PeopleStepPayload = { kind: 'remind_students', toId: null, toName: null, students, unknownNims: [], task: { id: task.id, title: task.title } };
+  return { payload, remindedBefore: open.length - students.length };
+}
+
+/** The students the lecturer named, or an error that says what to ask. */
+async function namedStudents(courseId: string, value: unknown): Promise<string[]> {
+  const people = await roster(courseId);
+  const ids = written(value).map((w) => {
+    const found = matchStudent(/^\d[\d .-]+$/.test(w) ? { nim: w } : { name: w }, people);
+    if (!found.studentId) {
+      const options = found.candidates?.map((id) => people.find((s) => s.id === id)!).map((s) => `${s.name} (${s.nim})`);
+      throw new Error(`"${w}" is not clear. ${options?.length ? `Ask which one: ${options.join(', ')}.` : 'No such student in this course.'}`);
+    }
+    return found.studentId;
+  });
+  return [...new Set(ids)];
+}
+
 /** Runs one of these tools. Returns null when the tool is not one of these. */
 export async function runPeopleTool(
   toolName: string,
@@ -113,6 +160,7 @@ export async function runPeopleTool(
 ): Promise<Record<string, unknown> | null> {
   const { courseId } = ctx;
   let payload: PeopleStepPayload;
+  let remindedBefore = 0;
   if (toolName === 'list_questions') {
     const posts = await coursesRepo.listQaPostsForCourses([courseId]);
     const shown = args.onlyUnanswered === true ? posts.filter((p) => !p.replies.some((r) => r.authorRole === 'dosen')) : posts;
@@ -133,28 +181,31 @@ export async function runPeopleTool(
       throw new Error(payload.unknownNims.length ? `No account for: ${payload.unknownNims.join(', ')}. An administrator has to create it first.` : 'They are all in this course already.');
     }
   } else if (toolName === 'propose_move_students' || toolName === 'propose_remove_students') {
-    const people = await roster(courseId);
-    const ids = written(args.students).map((w) => {
-      const found = matchStudent(/^\d[\d .-]+$/.test(w) ? { nim: w } : { name: w }, people);
-      if (!found.studentId) {
-        const options = found.candidates?.map((id) => people.find((s) => s.id === id)!).map((s) => `${s.name} (${s.nim})`);
-        throw new Error(`"${w}" is not clear. ${options?.length ? `Ask which one: ${options.join(', ')}.` : 'No such student in this course.'}`);
-      }
-      return found.studentId;
-    });
+    const ids = await namedStudents(courseId, args.students);
     const move = toolName === 'propose_move_students';
     const none = text(args.toClass).toLowerCase() === 'none';
     const target = move && !none ? await chooseClass(courseId, args.toClass) : { sectionId: null };
     if (move && !none && !target.sectionId) throw new Error('Ask which class the students should go to.');
-    payload = await studentPayload(courseId, move ? 'move_students' : 'remove_students', [...new Set(ids)], target.sectionId);
+    payload = await studentPayload(courseId, move ? 'move_students' : 'remove_students', ids, target.sectionId);
     if (payload.students.length === 0) throw new Error(move ? 'They are in this class already.' : 'Ask which students.');
+  } else if (toolName === 'propose_remind_students') {
+    const task = pickOne(await assignmentsRepo.listAssignmentsForCourses([courseId]), text(args.task));
+    const named = written(args.students).length > 0 ? new Set(await namedStudents(courseId, args.students)) : null;
+    const sectionId = text(args.class) ? (await chooseClass(courseId, args.class)).sectionId : null;
+    const found = await remindPayload(courseId, task.id, (s) => (!named || named.has(s.id)) && (!sectionId || s.fromId === sectionId));
+    payload = found.payload;
+    remindedBefore = found.remindedBefore;
+    if (payload.students.length === 0) {
+      throw new Error(remindedBefore > 0 ? 'Everyone who has not handed in was reminded of this task already. A second reminder is not possible.' : 'They have all handed in, or the task is not for them.');
+    }
   } else {
     return null;
   }
-  const what = { move_students: 'Move students', add_students: 'Add students', remove_students: 'Take students out', answer_question: 'Answer question' }[payload.kind];
+  const what = { move_students: 'Move students', add_students: 'Add students', remove_students: 'Take students out', answer_question: 'Answer question', remind_students: 'Remind students' }[payload.kind];
   const proposalId = ctx.propose({ actionType: 'people_step', summary: what, payload });
   return {
     status: 'proposed', proposalId, students: payload.students.length,
+    ...(remindedBefore ? { remindedBefore } : {}),
     ...(payload.unknownNims.length ? { noAccountFor: payload.unknownNims } : {}),
     message: 'The card is shown. Nothing has changed yet.',
   };
@@ -165,6 +216,7 @@ export async function executePeopleStep(lecturer: Lecturer, courseId: string, ra
   const ids = Array.isArray(shown.students) ? strings(shown.students.map((s) => s?.id)) : [];
   let now: PeopleStepPayload;
   if (shown.kind === 'answer_question') now = await answerPayload(courseId, text(shown.question?.id), text(shown.answer, 5000));
+  else if (shown.kind === 'remind_students') now = (await remindPayload(courseId, text(shown.task?.id), (s) => ids.includes(s.id))).payload;
   else if (shown.kind === 'add_students') {
     now = await addPayload(courseId, [...shown.students.map((s) => text(s?.nim)), ...strings(shown.unknownNims)], shown.toId);
   } else if (shown.kind === 'move_students' || shown.kind === 'remove_students') now = await studentPayload(courseId, shown.kind, ids, shown.toId);
@@ -185,6 +237,12 @@ export async function executePeopleStep(lecturer: Lecturer, courseId: string, ra
     createdId = now.question!.id;
     action = 'Answered Question';
     undo = await saveUndo({ ...base, kind: 'answer', title, data: { replyId: reply.id } });
+  } else if (now.kind === 'remind_students') {
+    if (now.students.length === 0) throw new Error('No students are listed.');
+    title = now.task!.title;
+    createdId = now.task!.id;
+    action = 'Reminded Students';
+    undo = await sendReminders({ ...base, title, assignmentId: createdId, studentIds: now.students.map((s) => s.id) });
   } else {
     if (now.students.length === 0) throw new Error('No students are listed.');
     const list = now.students.map((s) => s.id);
@@ -224,6 +282,6 @@ export async function executePeopleStep(lecturer: Lecturer, courseId: string, ra
   });
   return {
     ok: true, actionType: 'people_step', courseId, createdId, title, count: now.students.length || 1, undo,
-    entityKind: now.kind === 'answer_question' ? 'question' : 'roster',
+    entityKind: now.kind === 'answer_question' ? 'question' : now.kind === 'remind_students' ? 'assignment' : 'roster',
   };
 }

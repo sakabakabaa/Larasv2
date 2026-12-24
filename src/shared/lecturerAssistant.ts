@@ -67,7 +67,8 @@ export type LecturerActionType =
   | 'update_grade_setup'
   | 'grading_step'
   | 'change_course_item'
-  | 'people_step';
+  | 'people_step'
+  | 'tidy_files';
 
 export interface CreateCourseWithRpsActionPayload {
   code: string;
@@ -206,6 +207,16 @@ export interface UpdateRpsWeekActionPayload {
   cpmkCodes: string[];
 }
 
+/** What tidying the files would do. The full list is read again through the token. */
+export interface TidyFilesActionPayload {
+  token: string;
+  files: number;
+  renamed: number;
+  /** Exact copies that go to the trash. */
+  copies: number;
+  folders: Array<{ name: string; count: number }>;
+}
+
 export type LecturerActionPayload =
   | CreateCourseWithRpsActionPayload
   | CreateLessonActionPayload
@@ -221,7 +232,8 @@ export type LecturerActionPayload =
   | GradeSetupPayload
   | GradingActionPayload
   | CourseItemChangePayload
-  | PeopleStepPayload;
+  | PeopleStepPayload
+  | TidyFilesActionPayload;
 
 export interface LecturerActionProposal {
   id: string;

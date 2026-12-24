@@ -1,12 +1,12 @@
-/** A change to an existing task, live class, file, exam or own calendar entry that the AI helper prepared. */
+/** A change to an existing lesson, task, live class, file, exam or own calendar entry that the AI helper prepared. */
 export type CourseItemField =
   | 'title' | 'dueDate' | 'dueTime' | 'points' | 'tries' | 'posted'
   | 'date' | 'startTime' | 'duration' | 'week' | 'status' | 'results' | 'class'
-  | 'endTime' | 'room' | 'notes' | 'folder' | 'visibleTo' | 'inTrash';
+  | 'endTime' | 'room' | 'notes' | 'folder' | 'visibleTo' | 'inTrash' | 'topic';
 export type CourseItemValue = string | number | boolean | null;
 
 export interface CourseItemChangePayload {
-  kind: 'task' | 'live_class' | 'file' | 'exam' | 'event';
+  kind: 'lesson' | 'task' | 'live_class' | 'file' | 'exam' | 'event';
   targetId: string;
   title: string;
   /** null = every class. */

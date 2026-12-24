@@ -666,7 +666,9 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ initialCourseId }) =
           executedResult: result,
         }));
         pushToast(
-          result.actionType === 'grading_step' || result.actionType === 'change_course_item' || result.actionType === 'people_step'
+          result.actionType === 'tidy_files'
+            ? t('files.tidy.done', { count: result.count ?? 0 })
+            : result.actionType === 'grading_step' || result.actionType === 'change_course_item' || result.actionType === 'people_step'
             ? t('aiStudio.grading.done', { title: result.title })
             : result.entityKind === 'gradebook'
             ? t('aiStudio.scores.saved')

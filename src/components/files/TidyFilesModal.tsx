@@ -11,9 +11,11 @@ interface TidyFilesModalProps {
   open: boolean;
   courseId: string;
   onClose: () => void;
+  /** Only shows the plan; the helper card is where it gets confirmed. */
+  viewOnly?: boolean;
 }
 
-export const TidyFilesModal: React.FC<TidyFilesModalProps> = ({ open, courseId, onClose }) => {
+export const TidyFilesModal: React.FC<TidyFilesModalProps> = ({ open, courseId, onClose, viewOnly = false }) => {
   const { t, formatDateTime } = useI18n();
   const { pushToast, refreshWorkspace } = useLMS();
   const [plan, setPlan] = useState<TidyPlanResponse | null>(null);
@@ -111,7 +113,7 @@ export const TidyFilesModal: React.FC<TidyFilesModalProps> = ({ open, courseId, 
           </div>
         )}
 
-        {plan?.undo && (
+        {plan?.undo && !viewOnly && (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
             <span className="text-[var(--text-ink-2)]">{t('files.tidy.undoUntil', { date: formatDateTime(plan.undo.expiresAt) })}</span>
             <button
@@ -192,9 +194,9 @@ export const TidyFilesModal: React.FC<TidyFilesModalProps> = ({ open, courseId, 
           onClick={onClose}
           className="px-3.5 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
         >
-          {t('common.cancel')}
+          {t(viewOnly ? 'common.close' : 'common.cancel')}
         </button>
-        <button
+        {!viewOnly && <button
           type="button"
           disabled={busy || !plan || empty}
           onClick={() => void apply()}
@@ -202,7 +204,7 @@ export const TidyFilesModal: React.FC<TidyFilesModalProps> = ({ open, courseId, 
         >
           <WandSparkles className="w-3.5 h-3.5" aria-hidden="true" />
           {busy ? t('common.saving') : t('files.tidy.apply')}
-        </button>
+        </button>}
       </div>
     </AnimatedModal>
   );

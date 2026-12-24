@@ -14,6 +14,7 @@ let db: ReturnType<typeof import('../db/client.ts').getDb>;
 let schema: typeof import('../db/schema.ts');
 let runItem: typeof import('../ai/courseItemTools.ts').runCourseItemTool;
 let runPeople: typeof import('../ai/peopleTools.ts').runPeopleTool;
+let runTidy: typeof import('../ai/tidyTool.ts').runTidyTool;
 let closeDatabase: () => Promise<void>;
 const tokens: Record<string, string> = {};
 
@@ -37,7 +38,7 @@ async function propose(name: string, args: Json): Promise<{ result: Json; card: 
       return 'p1';
     },
   } as Parameters<typeof runItem>[2];
-  const result = (await runItem(name, args, ctx)) ?? (await runPeople(name, args, ctx));
+  const result = (await runItem(name, args, ctx)) ?? (await runPeople(name, args, ctx)) ?? (await runTidy(name, ctx));
   return { result: result as Json, card };
 }
 const confirm = (card: Json, who = 'lec') =>
@@ -58,6 +59,7 @@ before(async () => {
   schema = schemaMod;
   runItem = tools.runCourseItemTool;
   runPeople = (await import('../ai/peopleTools.ts')).runPeopleTool;
+  runTidy = (await import('../ai/tidyTool.ts')).runTidyTool;
   closeDatabase = client.closeDatabase;
   await client.runMigrations();
   db = client.getDb();
@@ -217,4 +219,77 @@ test('exams and own calendar entries only, never those of someone else', async (
   assert.equal((await db.select().from(schema.personalCalendarEvents)).length, 1);
   assert.equal((await undo(gone.data.undo.id)).status, 200);
   assert.equal((await db.select().from(schema.personalCalendarEvents)).length, 2);
+});
+
+const reminded = async () => (await db.select().from(schema.assignmentReminders)).map((r) => r.studentId).sort();
+
+test('reminders reach only who has not handed in, once, and can be taken back', async () => {
+  await db.insert(schema.assignments).values({
+    id: 'pp-rt', courseId: 'pp-c1', title: 'Erinnern', category: 'Assignments', dueDate: '2027-01-10', dueTime: '23:59', points: 100,
+    publicToken: 'pp-rt', brief: '', instructions: [], rubric: [], attachments: [], commonErrors: [],
+  } as any);
+  await db.insert(schema.submissions).values({
+    id: 'pp-rs', assignmentId: 'pp-rt', courseId: 'pp-c1', studentId: 'pp-budi', status: 'submitted', textResponse: 'Text',
+    submittedAt: '2026-12-01T00:00:00Z', revisions: [], annotations: [],
+  } as any);
+  await assert.rejects(propose('propose_remind_students', { task: 'Hausaufgabe' }), /still a draft/);
+  await assert.rejects(propose('propose_remind_students', { task: 'Erinnern', students: ['Budi Santoso'] }), /all handed in/);
+  const { card } = await propose('propose_remind_students', { task: 'Erinnern' });
+  const ids = card.payload.students.map((s: Json) => s.id).sort();
+  assert.ok(ids.length > 0 && !ids.includes('pp-budi'));
+  assert.deepEqual(await reminded(), [], 'nothing is sent before confirming');
+  assert.equal((await confirm(card, 'lec2')).status, 403);
+  const forged = JSON.parse(JSON.stringify(card));
+  forged.payload.students.push({ id: 'pp-budi', name: 'Budi Santoso', nim: '240400', fromId: 'pp-B', from: 'B' });
+  assert.equal((await confirm(forged)).status, 400);
+  const saved = await confirm(card);
+  assert.equal(saved.status, 201, JSON.stringify(saved.data));
+  assert.deepEqual(await reminded(), ids);
+  await assert.rejects(propose('propose_remind_students', { task: 'Erinnern' }), /reminded of this task already/);
+  assert.equal((await undo(saved.data.undo.id)).status, 200);
+  assert.deepEqual(await reminded(), []);
+});
+
+test('a lesson is renamed or deleted, and undo brings back who finished it and its questions', async () => {
+  await db.insert(schema.lessons).values({ id: 'pp-le', courseId: 'pp-c1', title: 'Kapitel 1', week: 1, topic: 'Hallo', duration: '10', summary: 's', contentBlocks: [], attachments: [] } as any);
+  await db.insert(schema.lessonCompletions).values({ id: 'pp-lc', lessonId: 'pp-le', studentId: 'pp-ani' });
+  await db.insert(schema.qaPosts).values({ id: 'pp-lq', courseId: 'pp-c1', lessonId: 'pp-le', authorId: 'pp-budi', authorName: 'Budi', title: 'Q', body: 'B', postedAt: 'x' });
+  const lesson = async () => (await db.select().from(schema.lessons).where(eq(schema.lessons.id, 'pp-le')))[0];
+  const question = async () => (await db.select().from(schema.qaPosts).where(eq(schema.qaPosts.id, 'pp-lq')))[0].lessonId;
+
+  const renamed = await confirm((await propose('propose_change_lesson', { lesson: 'kapitel 1', title: 'Guten Tag', week: 2 })).card);
+  assert.equal(renamed.status, 201, JSON.stringify(renamed.data));
+  assert.deepEqual([(await lesson()).title, (await lesson()).week], ['Guten Tag', 2]);
+  assert.equal((await undo(renamed.data.undo.id)).status, 200);
+  const before = await lesson();
+  assert.deepEqual([before.title, before.week], ['Kapitel 1', 1]);
+
+  const { card } = await propose('propose_change_lesson', { lesson: 'Kapitel 1', delete: true });
+  assert.equal((await confirm(card, 'lec2')).status, 403);
+  const removed = await confirm(card);
+  assert.equal(removed.status, 201, JSON.stringify(removed.data));
+  assert.equal(await lesson(), undefined);
+  assert.equal(await question(), null);
+  assert.equal((await undo(removed.data.undo.id)).status, 200);
+  assert.deepEqual({ ...(await lesson()), updatedAt: 0 }, { ...before, updatedAt: 0 });
+  assert.equal((await db.select().from(schema.lessonCompletions)).length, 1);
+  assert.equal(await question(), 'pp-le');
+});
+
+test('tidying from the chat uses the plan on the card, and undo puts the files back', async () => {
+  await db.insert(schema.courseFiles).values({ id: 'pp-tf', courseId: 'pp-c1', name: 'irgendwas.pdf', size: '1 KB', uploadedAt: 'x', tags: [], versions: [] } as any);
+  const where = async () => (await db.select().from(schema.courseFiles).where(eq(schema.courseFiles.id, 'pp-tf')))[0].folderId;
+  const old = (await propose('propose_tidy_files', {})).card;
+  await db.insert(schema.courseFiles).values({ id: 'pp-tf2', courseId: 'pp-c1', name: 'neu.pdf', size: '1 KB', uploadedAt: 'x', tags: [], versions: [] } as any);
+  assert.equal((await confirm(old)).status, 400, 'a new file makes the card out of date');
+  const { card } = await propose('propose_tidy_files', {});
+  assert.equal(await where(), null);
+  assert.equal((await confirm(card, 'lec2')).status, 403);
+  const saved = await confirm(card);
+  assert.equal(saved.status, 201, JSON.stringify(saved.data));
+  assert.ok(await where());
+  assert.equal((await undo(saved.data.undo.id, 'lec2')).status, 404);
+  const back = await undo(saved.data.undo.id);
+  assert.deepEqual([back.status, back.data.skipped], [200, []]);
+  assert.equal(await where(), null);
 });
