@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Undo2 } from 'lucide-react';
 import type { CourseItemChangePayload } from '../../shared/courseItemChange';
+import type { TidyFilesActionPayload } from '../../shared/lecturerAssistant';
+import { TidyFilesModal } from '../files/TidyFilesModal';
 import type { PeopleStepPayload } from '../../shared/peopleStep';
 import type { GradingActionPayload } from '../../shared/gradingAction';
 import type { GradeSetupPayload } from '../../shared/gradeSetup';
@@ -398,8 +400,9 @@ export const PeopleStepDetails: React.FC<{
   return (
     <div className="space-y-2 text-xs">
       <p className={payload.kind === 'remove_students' ? 'font-medium text-[var(--semantic-danger)]' : 'font-semibold text-sm text-[var(--text-ink)]'}>
-        {t(`aiStudio.people.about.${payload.kind}`, { count: payload.students.length, name: payload.toName ?? noClass })}
+        {t(`aiStudio.people.about.${payload.kind}`, { count: payload.students.length, name: payload.task?.title ?? payload.toName ?? noClass })}
       </p>
+      {payload.kind === 'remind_students' && <p className="text-[var(--text-ink-3)]">{t('aiStudio.people.remindNote')}</p>}
       {payload.kind === 'move_students' && <p className="text-[var(--text-ink-3)]">{t('aiStudio.people.scoresStay')}</p>}
       <ul className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto">
         {payload.students.map((s) => (
@@ -423,6 +426,33 @@ export const PeopleStepDetails: React.FC<{
   );
 };
 
+/** How many files go where, with the full before and after list one tap away. */
+export const TidyFilesDetails: React.FC<{ payload: TidyFilesActionPayload; courseId: string; canOpen: boolean }> = ({ payload, courseId, canOpen }) => {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-2 text-xs">
+      <p className="font-semibold text-sm text-[var(--text-ink)]">
+        {t('files.tidy.summary', { files: payload.files, folders: payload.folders.length, renamed: payload.renamed })}
+      </p>
+      <ul className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto text-[var(--text-ink)]">
+        {[...payload.folders, ...(payload.copies > 0 ? [{ name: t('files.tidy.duplicates'), count: payload.copies }] : [])].map((f) => (
+          <li key={f.name} className="px-2.5 py-2 flex justify-between gap-3">
+            <span className="min-w-0 break-words">{f.name}</span>
+            <span className="shrink-0 font-mono-tabular text-[var(--text-ink-3)]">{f.count}</span>
+          </li>
+        ))}
+      </ul>
+      {canOpen && (
+        <button type="button" onClick={() => setOpen(true)} className="font-medium text-[var(--brand-text)] underline underline-offset-2 min-h-9 sm:min-h-0">
+          {t('files.tidy.seeAll')}
+        </button>
+      )}
+      <TidyFilesModal open={open} courseId={courseId} onClose={() => setOpen(false)} viewOnly />
+    </div>
+  );
+};
+
 /** Take back a saved action, for as long as that is possible. */
 export const UndoAction: React.FC<{
   expiresAt: string;
@@ -430,7 +460,7 @@ export const UndoAction: React.FC<{
   busy: boolean;
   onUndo: () => void;
 }> = ({ expiresAt, undone, busy, onUndo }) => {
-  const { t, formatTime } = useI18n();
+  const { t, formatTime, formatDateTime } = useI18n();
   const [expired, setExpired] = useState(() => Date.parse(expiresAt) <= Date.now());
   useEffect(() => {
     if (expired) return;
@@ -455,7 +485,9 @@ export const UndoAction: React.FC<{
       className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-9 sm:min-h-0 rounded-lg text-xs font-semibold border border-[var(--border-strong)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
     >
       <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-      {t('aiStudio.undo.button', { time: formatTime(expiresAt, { hour: '2-digit', minute: '2-digit' }) })}
+      {t('aiStudio.undo.button', {
+        time: Date.parse(expiresAt) - Date.now() > 24 * 3_600_000 ? formatDateTime(expiresAt) : formatTime(expiresAt, { hour: '2-digit', minute: '2-digit' }),
+      })}
     </button>
   );
 };

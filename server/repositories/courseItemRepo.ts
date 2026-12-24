@@ -1,15 +1,15 @@
-/** Changes and deletes tasks, live classes, files, exams and calendar entries for the AI helper, keeping what is needed to put them back. */
-import { eq, getTableColumns, inArray } from 'drizzle-orm';
+/** Changes and deletes lessons, tasks, live classes, files, exams and calendar entries for the AI helper, keeping what is needed to put them back. */
+import { and, eq, getTableColumns, inArray, isNull } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { getDb } from '../db/client.ts';
 import {
   assignmentGradingRules, assignmentReminders, assignments, courseExams, courseFiles, gradingContextLinks, gradingContextMatrices, liveAiGradingBatches,
-  liveAiGradingBatchItems, liveAttempts, liveSessions, personalCalendarEvents, submissions, users,
+  liveAiGradingBatchItems, liveAttempts, liveSessions, lessonCompletions, lessons, personalCalendarEvents, qaPosts, submissions, users,
 } from '../db/schema.ts';
 import { claimUndo, saveUndo } from './aiUndoRepo.ts';
 import { setTaskClass } from './assignmentsRepo.ts';
 
-type Kind = 'task' | 'live_class' | 'file' | 'exam' | 'event';
+type Kind = 'lesson' | 'task' | 'live_class' | 'file' | 'exam' | 'event';
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 type Json = Record<string, unknown>;
 export type TaskPatch = Partial<
@@ -23,6 +23,7 @@ export type LivePatch = Partial<
   >
 >;
 export type OtherPatch =
+  | Partial<Pick<typeof lessons.$inferSelect, 'title' | 'topic' | 'week'>>
   | Partial<Pick<typeof courseFiles.$inferSelect, 'name' | 'folderId' | 'visibility' | 'visibleSectionIds' | 'trashed' | 'deletedAt'>>
   | Partial<Pick<typeof courseExams.$inferSelect, 'title' | 'date' | 'time' | 'room'>>
   | Partial<Pick<typeof personalCalendarEvents.$inferSelect, 'title' | 'eventDate' | 'startTime' | 'endTime' | 'location' | 'notes'>>;
@@ -34,8 +35,9 @@ interface UndoInfo {
 const GONE = 'This was changed after that, so it is left as it is.';
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value ?? null)) as T;
 
-/** Rows that vanish with a task or live class, parents first. */
+/** Rows that vanish with a lesson, task or live class, parents first. */
 const DEPENDENTS: Record<Kind, Array<{ name: string; table: PgTable; by: any; parent?: string }>> = {
+  lesson: [{ name: 'completions', table: lessonCompletions, by: lessonCompletions.lessonId }],
   task: [
     { name: 'reminders', table: assignmentReminders, by: assignmentReminders.assignmentId },
     { name: 'matrices', table: gradingContextMatrices, by: gradingContextMatrices.assignmentId },
@@ -51,7 +53,7 @@ const DEPENDENTS: Record<Kind, Array<{ name: string; table: PgTable; by: any; pa
   exam: [],
   event: [],
 };
-const TABLES = { task: assignments, live_class: liveSessions, file: courseFiles, exam: courseExams, event: personalCalendarEvents };
+const TABLES = { lesson: lessons, task: assignments, live_class: liveSessions, file: courseFiles, exam: courseExams, event: personalCalendarEvents };
 // Every table here has id and updatedAt; the class is only read for tasks and live classes.
 const mainTable = (kind: Kind) => TABLES[kind] as typeof assignments;
 
@@ -109,8 +111,10 @@ export async function deleteCourseItem(kind: Kind, id: string, info: UndoInfo) {
     }
     const rows: Record<string, unknown[]> = {};
     for (const d of DEPENDENTS[kind]) rows[d.name] = await tx.select().from(d.table).where(eq(d.by, id));
+    // Questions asked in a lesson stay, but lose their link to it.
+    const questions = kind === 'lesson' ? (await tx.select({ id: qaPosts.id }).from(qaPosts).where(eq(qaPosts.lessonId, id))).map((q) => q.id) : [];
     await tx.delete(mainTable(kind)).where(eq(mainTable(kind).id, id));
-    return await saveUndo({ ...info, kind: 'course_item_removed', data: plain({ kind, row, rows }) }, tx);
+    return await saveUndo({ ...info, kind: 'course_item_removed', data: plain({ kind, row, rows, questions }) }, tx);
   });
 }
 
@@ -145,7 +149,7 @@ export async function undoCourseItemChange(undoId: string, data: Json): Promise<
 }
 
 export async function undoCourseItemRemoval(undoId: string, data: Json): Promise<void> {
-  const { kind, row, rows } = data as { kind: Kind; row: Json; rows: Record<string, Json[]> };
+  const { kind, row, rows, questions = [] } = data as { kind: Kind; row: Json; rows: Record<string, Json[]>; questions?: string[] };
   await getDb().transaction(async (tx) => {
     if (!(await claimUndo(undoId, tx))) throw new Error('This can no longer be undone.');
     await tx.insert(mainTable(kind)).values(revive(mainTable(kind), row) as any);
@@ -159,5 +163,6 @@ export async function undoCourseItemRemoval(undoId: string, data: Json): Promise
       }
       if (list.length > 0) await tx.insert(d.table).values(list.map((r) => revive(d.table, r)) as any);
     }
+    if (questions.length > 0) await tx.update(qaPosts).set({ lessonId: String(row.id) }).where(and(inArray(qaPosts.id, questions), isNull(qaPosts.lessonId)));
   });
 }

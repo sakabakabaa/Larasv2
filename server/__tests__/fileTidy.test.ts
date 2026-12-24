@@ -99,7 +99,7 @@ test('tidy: plan, stale plan, apply, new uploads, undo, and only for the course 
     await db.update(s.courseFiles).set({ name: 'Mein Bild.png' }).where(eq(s.courseFiles.id, hero));
     const again = await call('td-lec', 'GET', '/tidy');
     const undone = await call('td-lec', 'POST', '/tidy/undo', { undoId: again.body.undo.id });
-    assert.deepEqual(undone.body, { restored: 3, kept: 1 });
+    assert.deepEqual(undone.body, { restored: 3, kept: 1, keptNames: ['hero_k11.png'] });
     assert.equal((await row(tabu)).name, 'tabu_tabu.docx');
     assert.equal((await row(tabu)).folderId, null);
     assert.equal((await row(trashedId)).trashed, false);

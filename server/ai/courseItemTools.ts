@@ -1,4 +1,4 @@
-/** AI helper tools for changing, posting and deleting things that already exist: tasks, live classes, files, exams, calendar entries. */
+/** AI helper tools for changing, posting and deleting things that already exist: lessons, tasks, live classes, files, exams, calendar entries. */
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentToolDeclaration } from '../aiService.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
@@ -22,14 +22,31 @@ type Lecturer = { id: string; name: string };
 type Kind = CourseItemChangePayload['kind'];
 type Wanted = Partial<Record<CourseItemField, unknown>>;
 
-const KIND_NAME: Record<Kind, string> = { task: 'task', live_class: 'live class', file: 'file', exam: 'exam', event: 'calendar entry' };
+const KIND_NAME: Record<Kind, string> = { lesson: 'lesson', task: 'task', live_class: 'live class', file: 'file', exam: 'exam', event: 'calendar entry' };
 const CLASS = { type: 'string', description: 'Give it to this class only, or "all" for every class.' };
+
+const HAS_WORK = 'Students already have work on this task. It cannot be deleted, taken back to draft or given other points here, so do not offer any of these.';
 
 export const COURSE_ITEM_TOOLS: AgentToolDeclaration[] = [
   {
+    name: 'propose_change_lesson',
+    description: 'Prepare a change to an existing lesson: title, topic or week, or deleting it. Send only what changes. One call per lesson. For what is inside the lesson use propose_update_visual_blocks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        lesson: { type: 'string', description: 'Lesson title or ID from list_lessons.' },
+        title: { type: 'string' },
+        topic: { type: 'string' },
+        week: { type: 'integer' },
+        delete: { type: 'boolean', description: 'true deletes the lesson. Only when the lecturer asks for it.' },
+      },
+      required: ['lesson'],
+    },
+  },
+  {
     name: 'propose_change_task',
     description:
-      'Prepare a change to an existing task: title, deadline, points, number of tries, class, posting it to students or taking it back to draft, or deleting it. Send only what changes. One call per task.',
+      'Prepare a change to an existing task: title, deadline, points, number of tries, class, posting it to students or taking it back to draft, or deleting it. Once students have work on it, deleting, taking it back to draft and changing points are not possible. Send only what changes. One call per task.',
     parameters: {
       type: 'object',
       properties: {
@@ -108,7 +125,7 @@ export const COURSE_ITEM_TOOLS: AgentToolDeclaration[] = [
   },
 ];
 
-function pickOne<T extends { id: string; title: string }>(items: T[], wanted: string): T {
+export function pickOne<T extends { id: string; title: string }>(items: T[], wanted: string): T {
   const same = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
   const exact = items.filter((i) => i.id === wanted || same(i.title) === same(wanted));
   const hits = exact.length > 0 ? exact : wanted ? items.filter((i) => same(i.title).includes(same(wanted))) : [];
@@ -166,7 +183,7 @@ async function plan(lecturerId: string, courseId: string, kind: Kind, target: st
     const task = pickOne(await assignmentsRepo.listAssignmentsForCourses([courseId], { includeLecturerInsights: true }), target);
     const handIns = await assignmentsRepo.countSubmissionsForAssignment(task.id);
     if (remove) {
-      if (handIns > 0) throw new Error('Students already have work on this task, so it cannot be deleted.');
+      if (handIns > 0) throw new Error(HAS_WORK);
       return { kind, targetId: task.id, title: task.title, className: await addClass(task.sectionId ?? null), changes: [], remove, answerCount: 0 };
     }
     add('title', task.title, name);
@@ -178,7 +195,7 @@ async function plan(lecturerId: string, courseId: string, kind: Kind, target: st
     const className = await addClass(task.sectionId ?? null);
     const rubric = (task.rubric ?? []).reduce((sum, c) => sum + c.maxPoints, 0);
     if (changes.some((c) => c.field === 'points')) {
-      if (handIns > 0) throw new Error('Students already have work on this task. Changing the points would change what their scores mean, so do it in the task settings.');
+      if (handIns > 0) throw new Error(HAS_WORK);
       if (rubric > 0 && rubric !== after('points', task.points)) throw new Error(`The rubric adds up to ${rubric} points. Change the rubric in the task settings first.`);
     }
     if (after<boolean>('posted', false)) {
@@ -186,7 +203,7 @@ async function plan(lecturerId: string, courseId: string, kind: Kind, target: st
       if (after('points', task.points) <= 0) throw new Error('The task needs points before it can be posted.');
     }
     if (changes.some((c) => c.field === 'posted' && c.after === false) && handIns > 0) {
-      throw new Error('Students already have work on this task, so it cannot go back to draft.');
+      throw new Error(HAS_WORK);
     }
     return { kind, targetId: task.id, title: task.title, className, changes, remove, answerCount: 0 };
   }
@@ -194,6 +211,13 @@ async function plan(lecturerId: string, courseId: string, kind: Kind, target: st
   const done = (item: { id: string; title: string }) => ({
     kind, targetId: item.id, title: item.title, className: null, changes: remove ? [] : changes, remove, answerCount: 0,
   });
+  if (kind === 'lesson') {
+    const lesson = pickOne(await coursesRepo.listLessonsForCourses([courseId], lecturerId, true), target);
+    add('title', lesson.title, name);
+    add('topic', lesson.topic, (v) => text(v));
+    add('week', lesson.week, (v) => whole(v, 1, 100, 'Week'));
+    return done(lesson);
+  }
   if (kind === 'file') {
     const all = await filesRepo.listFilesForCourses([courseId], { includeTrashed: true });
     const wantsTrash = wanted.inTrash === false;
@@ -299,7 +323,10 @@ export async function runCourseItemTool(
   let kind: Kind = toolName === 'propose_change_task' ? 'task' : 'live_class';
   let target = text(kind === 'task' ? args.task : args.liveClass);
   const wanted: Wanted = { ...args };
-  if (toolName === 'propose_change_file') {
+  if (toolName === 'propose_change_lesson') {
+    kind = 'lesson';
+    target = text(args.lesson);
+  } else if (toolName === 'propose_change_file') {
     kind = 'file';
     target = text(args.file);
     if (args.name !== undefined) wanted.title = args.name;
@@ -366,6 +393,9 @@ export async function executeCourseItemChange(lecturer: Lecturer, courseId: stri
         ...(has('class') ? { sectionId: v.class } : {}),
       };
       undo = await changeCourseItem('task', now.targetId, patch, info);
+    } else if (now.kind === 'lesson') {
+      const patch: OtherPatch = { ...(has('title') ? { title: v.title } : {}), ...(has('topic') ? { topic: v.topic } : {}), ...(has('week') ? { week: v.week } : {}) };
+      undo = await changeCourseItem('lesson', now.targetId, patch, info);
     } else if (now.kind === 'file') {
       const patch: OtherPatch = {
         ...(has('title') ? { name: v.title } : {}),
@@ -432,6 +462,6 @@ export async function executeCourseItemChange(lecturer: Lecturer, courseId: stri
   });
   return {
     ok: true, actionType: 'change_course_item', courseId, createdId: now.targetId, title: String(wanted.title ?? now.title),
-    entityKind: ({ task: 'assignment', live_class: 'live_session', file: 'file', exam: 'exam', event: 'exam' } as const)[now.kind], undo,
+    entityKind: ({ lesson: 'lesson', task: 'assignment', live_class: 'live_session', file: 'file', exam: 'exam', event: 'exam' } as const)[now.kind], undo,
   };
 }

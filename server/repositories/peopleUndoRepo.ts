@@ -1,8 +1,8 @@
-/** Takes back changes to who is in a course or class, and answers to questions. */
+/** Takes back changes to who is in a course or class, answers to questions, and reminders. */
 import { and, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { courseSections, enrollments, qaReplies } from '../db/schema.ts';
-import { claimUndo } from './aiUndoRepo.ts';
+import { assignmentReminders, courseSections, enrollments, qaReplies } from '../db/schema.ts';
+import { claimUndo, saveUndo } from './aiUndoRepo.ts';
 import { moveStudentsToTheirBook } from './classGradebooksRepo.ts';
 
 export interface EnrollmentUndo {
@@ -56,5 +56,24 @@ export async function undoAnswer(undoId: string, replyId: string): Promise<void>
   await getDb().transaction(async (tx) => {
     if (!(await claimUndo(undoId, tx))) throw new Error('This can no longer be undone.');
     await tx.delete(qaReplies).where(eq(qaReplies.id, replyId));
+  });
+}
+
+export async function sendReminders(info: { courseId: string; actorId: string; title: string; assignmentId: string; studentIds: string[] }) {
+  const { assignmentId, studentIds, ...base } = info;
+  return await getDb().transaction(async (tx) => {
+    const sent = await tx
+      .insert(assignmentReminders)
+      .values(studentIds.map((studentId) => ({ id: `rem-${assignmentId}-${studentId}`, assignmentId, studentId, sentById: info.actorId })))
+      .onConflictDoNothing()
+      .returning({ id: assignmentReminders.id });
+    return await saveUndo({ ...base, kind: 'reminders', data: { ids: sent.map((r) => r.id) } }, tx);
+  });
+}
+
+export async function undoReminders(undoId: string, ids: string[]): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    if (!(await claimUndo(undoId, tx))) throw new Error('This can no longer be undone.');
+    if (ids.length > 0) await tx.delete(assignmentReminders).where(inArray(assignmentReminders.id, ids));
   });
 }

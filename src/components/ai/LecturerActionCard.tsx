@@ -18,6 +18,7 @@ import {
   Radio,
   UserCheck,
   Users,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import type { ActivityElement, ActivityMeta, AttendanceStatus, LessonType } from '../../types/lms';
@@ -34,6 +35,7 @@ import type {
   LecturerActionPayload,
   LecturerActionProposal,
   LecturerActionType,
+  TidyFilesActionPayload,
   UpdateAttendanceCellsActionPayload,
   UpdateRpsWeekActionPayload,
   UpdateVisualBlocksActionPayload,
@@ -46,7 +48,7 @@ import { planScoreBatch, type ScoreBatchPayload } from '../../shared/scoreBatch'
 import { canUndoGrading, type GradingActionPayload } from '../../shared/gradingAction';
 import type { CourseItemChangePayload } from '../../shared/courseItemChange';
 import type { PeopleStepPayload } from '../../shared/peopleStep';
-import { CourseItemDetails, GradeSetupDetails, PeopleStepDetails, GradingStepDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
+import { CourseItemDetails, GradeSetupDetails, TidyFilesDetails, PeopleStepDetails, GradingStepDetails, ScoreBatchDetails, UndoAction } from './GradeActionDetails';
 import { VisualBlocksPreviewStage } from './VisualBlocksPreviewStage';
 import { useI18n } from '../../i18n';
 
@@ -177,6 +179,13 @@ const ACTION_META: Record<
     confirmId: 'Konfirmasi',
     confirmEn: 'Confirm',
     icon: Users,
+  },
+  tidy_files: {
+    labelId: 'Rapikan file',
+    labelEn: 'Tidy files',
+    confirmId: 'Pindahkan',
+    confirmEn: 'Move files',
+    icon: WandSparkles,
   },
   grading_step: {
     labelId: 'Penilaian',
@@ -392,11 +401,14 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
   const grading = proposal.actionType === 'grading_step' ? (draftPayload as unknown as GradingActionPayload) : null;
   const itemChange = proposal.actionType === 'change_course_item' ? (draftPayload as unknown as CourseItemChangePayload) : null;
   const people = proposal.actionType === 'people_step' ? (draftPayload as unknown as PeopleStepPayload) : null;
+  const tidy = proposal.actionType === 'tidy_files' ? (draftPayload as unknown as TidyFilesActionPayload) : null;
   const showsResults = itemChange?.changes.some((c) => c.field === 'results') ?? false;
   const gradingCount = grading ? grading.readCount ?? grading.rows.filter((r) => r.include).length : 0;
   const scoresToSave = scoreBatch ? planScoreBatch(scoreBatch).saveCount : 0;
   const deletes = (gradeSetup?.remove.length ?? 0) > 0 || Boolean(itemChange?.remove) || people?.kind === 'remove_students';
-  const confirmLabel = scoreBatch
+  const confirmLabel = tidy
+    ? t('files.tidy.apply')
+    : scoreBatch
     ? t('aiStudio.scores.confirm', { count: scoresToSave })
     : people
       ? t(`aiStudio.people.confirm.${people.kind}`)
@@ -431,6 +443,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
         />
       );
     }
+    if (tidy) return <TidyFilesDetails payload={tidy} courseId={proposal.courseId} canOpen={status === 'pending'} />;
     if (itemChange) return <CourseItemDetails payload={itemChange} />;
     if (grading) {
       return (
@@ -1335,6 +1348,7 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
   const hasBuilderTarget =
     !grading &&
     !itemChange &&
+    !people &&
     Boolean(
       executedResult?.builderTarget ||
         executedResult?.entityKind === 'lesson' ||
@@ -1347,10 +1361,10 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--brand-text)]">
           <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{scoreBatch ? t('aiStudio.scores.label') : itemChange ? t(`aiStudio.item.kind.${itemChange.kind}`) : people ? t(people.kind === 'answer_question' ? 'aiStudio.people.question' : 'aiStudio.people.students') : grading ? t('aiStudio.grading.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
+          <span>{tidy ? t('files.tidy.title') : scoreBatch ? t('aiStudio.scores.label') : itemChange ? t(`aiStudio.item.kind.${itemChange.kind}`) : people ? t(people.kind === 'answer_question' ? 'aiStudio.people.question' : people.kind === 'remind_students' ? 'aiStudio.people.reminder' : 'aiStudio.people.students') : grading ? t('aiStudio.grading.label') : gradeSetup ? t('aiStudio.gradeTable.label') : isEn ? meta.labelEn : meta.labelId}</span>
         </div>
 
-        {status === 'pending' && !gradeSetup && !grading && !itemChange && !people && (
+        {status === 'pending' && !gradeSetup && !grading && !itemChange && !people && !tidy && (
           <button
             type="button"
             onClick={() => setEditing((v) => !v)}
@@ -1425,9 +1439,9 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
         </div>
       )}
 
-      {(scoreBatch || gradeSetup || itemChange || people || (grading && canUndoGrading(grading.kind))) && status === 'pending' && (
+      {(scoreBatch || gradeSetup || itemChange || people || tidy || (grading && canUndoGrading(grading.kind))) && status === 'pending' && (
         <p className="text-[11px] text-[var(--text-ink-3)]">
-          {t(grading?.kind === 'share' || showsResults ? 'aiStudio.grading.shareUndoHint' : 'aiStudio.undo.hint')}
+          {t(tidy ? 'files.tidy.undoHint' : grading?.kind === 'share' || showsResults ? 'aiStudio.grading.shareUndoHint' : 'aiStudio.undo.hint')}
         </p>
       )}
 
@@ -1463,6 +1477,8 @@ export const LecturerActionCard: React.FC<LecturerActionCardProps> = ({
               <span>
                 {executedResult.entityKind === 'gradebook'
                   ? t('aiStudio.scores.openGrades')
+                  : tidy
+                  ? t('files.tidy.openFiles')
                   : `${isEn ? 'View' : 'Buka'} ${executedResult.title}`}
               </span>
             </button>
