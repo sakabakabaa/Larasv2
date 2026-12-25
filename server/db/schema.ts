@@ -572,6 +572,8 @@ export const liveAttempts = pgTable(
     answers: jsonb('answers').notNull(),
     revision: integer('revision').notNull().default(0),
     feedback: text('feedback'),
+    // The part of `feedback` that AI wrote (lecturer-only).
+    aiFeedback: text('ai_feedback'),
     score: integer('score'),
     answerOverrides: jsonb('answer_overrides').$type<Record<string, 'correct' | 'wrong'> | null>(),
     annotations: jsonb('annotations'),
@@ -688,8 +690,10 @@ export const submissions = pgTable(
     feedbackReadAt: text('feedback_read_at'),
     feedbackActedOn: boolean('feedback_acted_on').notNull().default(false),
     // True when the grade and feedback came from AI (for example imported Gemini grading) and the
-    // lecturer has not edited them since. Students then see "AI feedback" instead of "Lecturer feedback".
+    // lecturer has not edited them since.
     gradedByAi: boolean('graded_by_ai').notNull().default(false),
+    // The part of `feedback` that AI wrote. Lecturer-only: students get the feedback without it.
+    aiFeedback: text('ai_feedback'),
     lastActedByAdminId: text('last_acted_by_admin_id'),
     lastActedByAdminName: text('last_acted_by_admin_name'),
     ...timestamps,

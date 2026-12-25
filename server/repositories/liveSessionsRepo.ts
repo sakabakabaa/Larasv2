@@ -39,6 +39,8 @@ import { parseLiveStart } from '../liveClassTime.ts';
 import { appendAudit } from './auditRepo.ts';
 import { resolveSectionStudentScope } from './courseSectionsRepo.ts';
 
+import { aiOriginOf, aiPartOfFeedback, feedbackForStudent, notesForStudent } from '../../src/shared/aiComments.ts';
+
 export { sanitizeActivityElementForStudent };
 
 function sanitizeAnnotationsForStudent(
@@ -48,12 +50,9 @@ function sanitizeAnnotationsForStudent(
   const out: LiveAttemptAnnotations = {};
   for (const [elId, list] of Object.entries(raw)) {
     if (!Array.isArray(list) || list.length === 0) continue;
-    const clean = list
-      .filter((ann) => ann && typeof ann === 'object' && typeof ann.comment === 'string')
-      .map((ann): TextAnnotation => {
-        const { sourceFindingId: _internal, ...visible } = ann;
-        return visible;
-      });
+    const clean = notesForStudent(
+      list.filter((ann) => ann && typeof ann === 'object' && typeof ann.comment === 'string')
+    );
     if (clean.length > 0) {
       out[elId] = clean;
     }
@@ -66,11 +65,12 @@ export function sanitizeLiveAttemptForStudent(
   released: boolean
 ): LiveStudentAttempt {
   // aiDraft is strictly lecturer/admin only and MUST NEVER be serialized to students.
-  const { aiDraft: _aiDraft, ...withoutAi } = attempt;
+  const { aiDraft: _aiDraft, aiFeedback: _aiFeedback, ...withoutAi } = attempt;
   if (released) {
     const cleanAnnotations = sanitizeAnnotationsForStudent(withoutAi.annotations);
     return {
       ...withoutAi,
+      feedback: feedbackForStudent(attempt),
       annotations: cleanAnnotations,
     };
   }
@@ -702,16 +702,7 @@ export async function checkInLiveAttemptRecord(
     .limit(1);
 
   if (existing) {
-    return {
-      studentId: existing.studentId,
-      checkedInAt: existing.checkedInAt,
-      submittedAt: existing.submittedAt ?? undefined,
-      lastSavedAt: existing.lastSavedAt,
-      answers: (existing.answers as Record<string, unknown>) ?? {},
-      feedback: existing.feedback ?? undefined,
-      score: existing.score ?? undefined,
-      revision: existing.revision,
-    };
+    return mapAttempt(existing);
   }
 
   await db
@@ -827,6 +818,7 @@ function mapAttempt(row: typeof liveAttempts.$inferSelect): LiveStudentAttempt {
     ...(hasAnnotations ? { annotations: rawAnnotations } : {}),
     ...(hasAiDraft ? { aiDraft: rawAiDraft } : {}),
     feedback: row.feedback ?? undefined,
+    aiFeedback: row.aiFeedback ?? undefined,
     score: row.score ?? undefined,
     gradedAt: row.gradedAt ? row.gradedAt.toISOString() : undefined,
     revision: row.revision,
@@ -946,6 +938,7 @@ export async function gradeLiveAttemptRecord(
       .set({
         score,
         feedback,
+        aiFeedback: aiPartOfFeedback(feedback, existing, Object.values(cloneAiDraftMap(existing.aiDraft))),
         answerOverrides: nextOverrides,
         gradedAt: now,
         revision: existing.revision + 1,
@@ -1090,6 +1083,7 @@ function upsertPromotedAnnotation(
       ...nextList[existingIdx],
       quote: finding.quote,
       comment: commentText,
+      aiComment: finding.comment,
       severity: finding.severity ?? nextList[existingIdx].severity ?? 'minor',
       author: lecturerName,
       updatedAt: nowIso,
@@ -1103,6 +1097,7 @@ function upsertPromotedAnnotation(
     severity: finding.severity ?? 'minor',
     author: lecturerName,
     createdAt: nowIso,
+    aiComment: finding.comment,
     sourceFindingId: finding.id,
   });
   return nextList;
@@ -1228,6 +1223,7 @@ export async function updateAnnotationOnLiveAttempt(params: {
     const target = list[idx];
     const updatedAnn: TextAnnotation = {
       ...target,
+      ...aiOriginOf(target),
       ...(params.quote !== undefined ? { quote: params.quote } : {}),
       ...(params.comment !== undefined ? { comment: params.comment } : {}),
       ...(params.severity !== undefined ? { severity: params.severity } : {}),
@@ -1616,6 +1612,7 @@ export async function acceptHighConfidenceLiveAttempts(params: {
           aiDraft: aiDraftMap,
           score: nextScore,
           feedback: nextFeedback,
+          aiFeedback: aiPartOfFeedback(nextFeedback, row, Object.values(aiDraftMap)),
           gradedAt: now,
           revision: row.revision + 1,
           updatedAt: now,

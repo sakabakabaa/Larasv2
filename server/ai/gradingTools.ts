@@ -56,7 +56,7 @@ export const GRADING_TOOLS: AgentToolDeclaration[] = [
               nim: { type: 'string' },
               name: { type: 'string', description: 'Exactly as the lecturer wrote it.' },
               score: { type: 'integer' },
-              feedback: { type: 'string', description: 'Feedback for the student. Leave out to keep what is there.' },
+              feedback: { type: 'string', description: 'Only the words the lecturer dictated for the student. Never write, complete or polish it yourself: comments written by AI are for the lecturer and are not shown to students. Leave out to keep what is there.' },
               rubric: {
                 type: 'array',
                 description: 'Points per rubric criterion, only if the lecturer gave them.',

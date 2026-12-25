@@ -393,6 +393,8 @@ export interface LiveStudentAttempt {
   /** Lecturer-only AI draft evaluations per written elementId. NEVER returned in student payloads. */
   aiDraft?: LiveAttemptAiDraftMap;
   feedback?: string;
+  /** The part of `feedback` that AI wrote. Never returned to students. */
+  aiFeedback?: string;
   score?: number;
   gradedAt?: string;
   revision?: number;
@@ -477,6 +479,8 @@ export interface RevisionGrade {
   overrideReason?: string;
   rubricScores?: Record<string, number>;
   feedback?: string;
+  /** The part of `feedback` that AI wrote. Never returned to students. */
+  aiFeedback?: string;
   annotations: TextAnnotation[];
   gradedAt?: string;
   gradedByAi?: boolean;
@@ -526,6 +530,8 @@ export interface TextAnnotation {
   author: string;
   createdAt: string;
   updatedAt?: string;
+  /** What AI wrote before the lecturer edited this note (stripped for students). */
+  aiComment?: string;
   /** Optional internal link to the AI finding that was promoted into this lecturer annotation (stripped for students). */
   sourceFindingId?: string;
 }
@@ -599,6 +605,8 @@ export interface PreviousGradeSnapshot {
   overrideReason?: string;
   rubricScores?: Record<string, number>;
   feedback?: string;
+  aiFeedback?: string;
+  gradedByAi?: boolean;
   gradedAt?: string;
   clearedAt: string;
   wasReleased?: boolean;
@@ -627,6 +635,8 @@ export interface Submission {
   rubricScores?: Record<string, number>;
   annotations: TextAnnotation[];
   feedback?: string;
+  /** The part of `feedback` that AI wrote. Never returned to students. */
+  aiFeedback?: string;
   gradedAt?: string;
   released: boolean; // Students ONLY see grade & feedback when released === true
   releasedAt?: string;

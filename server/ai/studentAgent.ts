@@ -213,7 +213,7 @@ export async function runStudentStudyAgent(
       coursesRepo.findCourseRowById(courseId),
       filesRepo.listCourseContextFiles(courseId),
       assignmentsRepo.listAssignmentsForCourses([courseId]),
-      isStudent ? submissionsRepo.listSubmissionsForCourses([courseId]) : Promise.resolve([]),
+      isStudent ? submissionsRepo.listSubmissionsForCourses([courseId], { studentId: user.id }) : Promise.resolve([]),
       isStudent
         ? learningProfilesRepo.getLearningProfileForStudent(user.id)
         : Promise.resolve(null),
@@ -466,7 +466,7 @@ export async function runStudentStudyAgent(
           const releasedLive = liveSessions
             .filter((ls) => Boolean(ls.resultsReleasedAt) && Boolean(ls.attempts?.[user.id]))
             .map((ls) => {
-              const att = ls.attempts![user.id];
+              const att = liveSessionsRepo.sanitizeLiveAttemptForStudent(ls.attempts![user.id], true);
               return {
                 sessionId: ls.id,
                 title: ls.title,

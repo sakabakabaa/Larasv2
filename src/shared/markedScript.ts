@@ -7,6 +7,7 @@ import type {
 } from '../types/lms';
 import type { AssignmentParticipantRow } from './gradingRules';
 import { MAX_FEEDBACK_LENGTH } from './gradingRules';
+import { noteForStudent } from './aiComments';
 
 const AI_ANNOTATION_AUTHORS = new Set(['laras ai', 'ai', 'ai grader', 'ai assistant']);
 
@@ -109,7 +110,7 @@ export function buildScriptMarks(
     items.push({
       id: ann.id,
       source: 'lecturer',
-      authoredByAi: isAiAnnotationAuthor(ann.author),
+      authoredByAi: isAiAnnotationAuthor(ann.author) || Boolean(ann.aiComment && !noteForStudent(ann)),
       quote: (ann.quote ?? '').trim(),
       comment: (ann.comment ?? '').trim(),
       severity: ann.severity ?? 'minor',

@@ -992,7 +992,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         })()}
 
         {/* Feedback Uptake Tracking */}
-        {role === 'mahasiswa' && (
+        {role === 'mahasiswa' && (submission.feedback || submission.annotations.length > 0) && (
           <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-[var(--text-ink-3)]">
               {submission.feedbackActedOn

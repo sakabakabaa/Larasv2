@@ -1,3 +1,4 @@
+import { aiPartOfFeedback } from '../../src/shared/aiComments.ts';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { assignments, gradeReleases, submissions } from '../db/schema.ts';
@@ -247,6 +248,9 @@ export async function gradeSubmissionRecord(params: {
         score: params.score,
         rubricScores: effectiveRubricScores,
         feedback: params.feedback,
+        aiFeedback: params.gradedByAi
+          ? params.feedback || null
+          : aiPartOfFeedback(params.feedback, existing, [existingDraft]),
         gradedAt: nowIso,
         released: shouldRelease,
         releasedAt: newlyReleased || (params.releaseNow && existing.released) ? now : existing.releasedAt,
@@ -388,6 +392,8 @@ export async function overrideSubmissionGradeRecord(params: {
         overrideReason: params.reason,
         // A lecturer override means the lecturer, not the AI, decided this grade.
         gradedByAi: false,
+        // The score is the lecturer's now; the feedback is still who wrote it.
+        aiFeedback: aiPartOfFeedback(existing.feedback, existing, []),
         ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })

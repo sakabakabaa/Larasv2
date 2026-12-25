@@ -89,6 +89,8 @@ import { GradingWorkspaceFrame } from './GradingWorkspaceFrame';
 import { LiveAiReviewPanel } from './LiveAiReviewPanel';
 import { LiveGradingAnswers } from './LiveGradingAnswers';
 import { LivePollDistributionCard } from './LivePollDistributionCard';
+import { AiCommentHint } from './AiCommentHint';
+import { aiPartOfFeedback } from '../../shared/aiComments';
 
 type LiveRailSort = 'roster' | 'name-asc' | 'needs-review-first';
 type LiveRailStatusFilter = LiveAttemptGradingStatus | 'ai_suggested';
@@ -1677,6 +1679,11 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                 placeholder={t('liveGrading.feedbackPlaceholder')}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs leading-relaxed text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/35 disabled:opacity-60 disabled:bg-[var(--bg-surface-2)] resize-y"
               />
+              {selectedAttempt && (
+                <AiCommentHint
+                  aiText={aiPartOfFeedback(feedbackText, selectedAttempt, Object.values(selectedAttempt.aiDraft ?? {}))}
+                />
+              )}
             </div>
 
             {/* Save actions */}
