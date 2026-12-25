@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 
-test('graded_by_ai: survives a plain release, clears when the lecturer edits, students see it only once released', async () => {
+test('graded_by_ai: survives a plain release, clears when the lecturer edits, students never get the AI feedback', async () => {
   process.env.NODE_ENV = 'test';
   process.env.PGLITE_DATA_DIR = 'memory://';
   delete process.env.DATABASE_URL;
@@ -66,11 +66,12 @@ test('graded_by_ai: survives a plain release, clears when the lecturer edits, st
   });
   assert.equal(await flag('gba-sub-2'), false, 'a lecturer override clears gradedByAi');
 
-  // Students only see the marker after release.
   const rows = await db.select().from(schema.submissions);
   const [unreleased] = rows.filter((r) => r.id === 'gba-sub-2');
   const [releasedRow] = rows.filter((r) => r.id === 'gba-sub-1');
-  assert.equal(submissionsRepo.mapSubmissionRow(releasedRow!, true).gradedByAi, true);
+  // Students get the released score, but neither the AI feedback nor any trace of it.
+  const seen = submissionsRepo.mapSubmissionRow(releasedRow!, true);
+  assert.deepEqual([seen.score, seen.feedback, seen.aiFeedback, seen.gradedByAi], [80, undefined, undefined, undefined]);
   assert.equal(submissionsRepo.mapSubmissionRow({ ...unreleased!, gradedByAi: true }, true).gradedByAi, undefined);
 
   // Future AI JSON imports set gradedByAi = true and record LARAS AI in grade history.

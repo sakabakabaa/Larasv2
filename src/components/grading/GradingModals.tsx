@@ -14,6 +14,7 @@ import { countDraftFindings, describeGradingMessage } from '../../shared/grading
 import { useT } from '../../i18n';
 import { t as translateNow } from '../../i18n/store';
 import { Select } from '../ui/controls';
+import { aiPartOfFeedback, splitAiText } from '../../shared/aiComments';
 
 // ==========================================
 // 1. PUBLISH CONFIRMATION MODAL (G5)
@@ -46,6 +47,8 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
   const t = useT();
   if (!open) return null;
   const counts = countDraftFindings(submission.aiDraft);
+  const aiText = aiPartOfFeedback(feedbackPreview, submission, [submission.aiDraft]);
+  const studentFeedback = splitAiText(feedbackPreview, [aiText]).own;
 
   return (
     <div
@@ -100,7 +103,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
               {t('gradingModals.feedbackPreview')}
             </p>
             <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] whitespace-pre-wrap max-h-44 overflow-y-auto leading-relaxed">
-              {feedbackPreview.trim() || t('gradingModals.feedbackEmpty')}
+              {studentFeedback || t('gradingModals.feedbackEmpty')}
             </div>
           </div>
 
@@ -294,6 +297,7 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
                 <p className="text-[var(--text-ink-3)]">
                   {t('gradingModals.bulkOneFailure')}
                 </p>
+                <p className="text-[var(--text-ink-3)]">{t('grading.aiCommentHidden')}</p>
               </div>
 
               {pendingFindingsSubmissionsCount > 0 && (

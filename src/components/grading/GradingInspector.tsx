@@ -34,6 +34,8 @@ import {
   CountBadgePop,
 } from '../motion';
 import { InspectorTabs, WorkspacePanel } from '../workspace';
+import { AiCommentHint } from './AiCommentHint';
+import { aiPartOfFeedback } from '../../shared/aiComments';
 
 export type GradingInspectorTab = 'grade' | 'ai_draft' | 'history';
 
@@ -498,6 +500,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 placeholder={t('gradingInspector.feedbackPlaceholder')}
                 className="w-full px-3 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 focus:bg-[var(--bg-surface)] focus:border-[var(--border-strong)] text-xs text-[var(--text-ink)] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/25 resize-y"
               />
+              <AiCommentHint aiText={aiPartOfFeedback(feedback, submission, [submission.aiDraft])} />
             </section>
 
             {/* Quiet Disclosure for Secondary Actions (Override & Unrelease) */}

@@ -16,6 +16,8 @@ import {
   type QuickGradeEligibility,
 } from '../../shared/mobileHome';
 import type { Assignment, Submission } from '../../types/lms';
+import { AiCommentHint } from '../grading/AiCommentHint';
+import { aiPartOfFeedback } from '../../shared/aiComments';
 
 /** Responses longer than this get a hint to finish reading on desktop. */
 const LONG_RESPONSE_CHARS = 1500;
@@ -364,6 +366,7 @@ const GradeItem: React.FC<GradeItemProps> = ({
                 }}
                 className="w-full min-h-[112px] rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-base text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
               />
+              <AiCommentHint aiText={aiPartOfFeedback(feedback, submission, [submission.aiDraft])} />
             </section>
           </>
         )}

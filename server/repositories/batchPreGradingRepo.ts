@@ -901,6 +901,7 @@ export async function acceptSubmissionAiSuggestion(params: {
         score,
         rubricScores,
         feedback,
+        aiFeedback: feedback || null,
         gradedAt: nowIso,
         // CRITICAL: Never auto-release when accepting an AI suggestion!
         released: existing.released,
@@ -1083,6 +1084,7 @@ export async function acceptAllHighConfidenceForAssignment(params: {
           score,
           rubricScores,
           feedback,
+          aiFeedback: feedback || null,
           gradedAt: nowIso,
           // CRITICAL: Always keep unreleased until lecturer explicitly releases!
           released: false,

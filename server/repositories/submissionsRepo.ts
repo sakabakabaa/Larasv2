@@ -27,6 +27,7 @@ import { appendAudit } from './auditRepo.ts';
 import { insertGradeReleaseRecord } from './gradesRepo.ts';
 import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
 import { getStudentJudgedAgainstByAssignmentIds } from './gradingContextMatrixRepo.ts';
+import { aiOriginOf, feedbackForStudent, notesForStudent } from '../../src/shared/aiComments.ts';
 import {
   applyRevisionRequest,
   buildRevisionRequest,
@@ -41,7 +42,7 @@ function mapStudentPreviousSnapshot(
   return {
     score: raw.overrideScore ?? raw.score,
     rubricScores: raw.rubricScores,
-    feedback: raw.feedback,
+    feedback: feedbackForStudent(raw),
     gradedAt: raw.gradedAt,
     clearedAt: raw.clearedAt,
     wasReleased: true,
@@ -50,10 +51,11 @@ function mapStudentPreviousSnapshot(
 
 function mapStudentAnnotations(raw: TextAnnotation[] | null | undefined): TextAnnotation[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((ann) => {
+  const shared = raw.filter((ann) => {
     const status = (ann as { status?: string }).status;
     return !status || status === 'approved' || status === 'edited';
   });
+  return notesForStudent(shared);
 }
 
 /**
@@ -87,10 +89,9 @@ function sanitizeRevisionsForStudent(row: typeof submissions.$inferSelect): Subm
       grade: {
         score: grade.overrideScore ?? grade.score,
         rubricScores: grade.rubricScores,
-        feedback: grade.feedback,
+        feedback: feedbackForStudent(grade),
         annotations: mapStudentAnnotations(grade.annotations),
         gradedAt: grade.gradedAt,
-        ...(grade.gradedByAi ? { gradedByAi: true } : {}),
         released: true,
         releasedAt: grade.releasedAt,
       },
@@ -131,6 +132,7 @@ export function mapSubmissionRow(
       rubricScores: (row.rubricScores as Record<string, number> | null) ?? undefined,
       annotations: row.annotations as TextAnnotation[],
       feedback: row.feedback ?? undefined,
+      aiFeedback: row.aiFeedback ?? undefined,
       gradedAt: row.gradedAt ?? undefined,
       released: row.released,
       releasedAt: row.releasedAt
@@ -176,7 +178,7 @@ export function mapSubmissionRow(
     annotations: isReleased
       ? mapStudentAnnotations(row.annotations as TextAnnotation[])
       : [],
-    feedback: isReleased ? (row.feedback ?? undefined) : undefined,
+    feedback: isReleased ? feedbackForStudent(row) : undefined,
     gradedAt: isReleased ? (row.gradedAt ?? undefined) : undefined,
     released: isReleased,
     releasedAt: isReleased
@@ -190,7 +192,6 @@ export function mapSubmissionRow(
       : undefined,
     feedbackReadAt: row.feedbackReadAt ?? undefined,
     feedbackActedOn: row.feedbackActedOn,
-    ...(isReleased ? { gradedByAi: row.gradedByAi } : {}),
     ...(isReleased && studentJudgedAgainst && Object.keys(studentJudgedAgainst).length > 0
       ? { studentJudgedAgainst }
       : {}),
@@ -445,6 +446,8 @@ export async function upsertStudentSubmission(params: {
             rubricScores:
               (existing.rubricScores as Record<string, number> | null) ?? undefined,
             feedback: existing.feedback ?? undefined,
+            aiFeedback: existing.aiFeedback ?? undefined,
+            gradedByAi: existing.gradedByAi,
             gradedAt: existing.gradedAt ?? undefined,
             clearedAt: now.toISOString(),
             wasReleased: Boolean(existing.released),
@@ -483,6 +486,7 @@ export async function upsertStudentSubmission(params: {
             overrideReason: existing.overrideReason ?? undefined,
             rubricScores: (existing.rubricScores as Record<string, number> | null) ?? undefined,
             feedback: existing.feedback ?? undefined,
+            aiFeedback: existing.aiFeedback ?? undefined,
             annotations: (existing.annotations as TextAnnotation[]) ?? [],
             gradedAt: existing.gradedAt ?? undefined,
             ...(existing.gradedByAi ? { gradedByAi: true } : {}),
@@ -529,6 +533,7 @@ export async function upsertStudentSubmission(params: {
           overrideReason: hadPreviousGrade ? null : existing.overrideReason,
           rubricScores: hadPreviousGrade ? null : existing.rubricScores,
           feedback: hadPreviousGrade ? null : existing.feedback,
+          aiFeedback: hadPreviousGrade ? null : existing.aiFeedback,
           gradedAt: resolvedGradedAt,
           gradedByAi: false,
           annotations: [],
@@ -759,6 +764,7 @@ export async function updateAnnotationOnSubmission(
     const updatedList = [...list];
     updatedList[idx] = {
       ...updatedList[idx],
+      ...aiOriginOf(updatedList[idx]),
       ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
       ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
       ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
