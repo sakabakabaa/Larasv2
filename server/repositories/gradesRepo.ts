@@ -239,6 +239,9 @@ export async function gradeSubmissionRecord(params: {
       feedbackChanged ||
       rubricChanged
     );
+    const nextAiFeedback = params.gradedByAi
+      ? params.feedback || null
+      : aiPartOfFeedback(params.feedback, existing, [existingDraft]);
     const isAiImport = Boolean(params.gradedByAi && !params.releaseNow && !existing.released);
 
     const [updated] = await tx
@@ -248,9 +251,9 @@ export async function gradeSubmissionRecord(params: {
         score: params.score,
         rubricScores: effectiveRubricScores,
         feedback: params.feedback,
-        aiFeedback: params.gradedByAi
-          ? params.feedback || null
-          : aiPartOfFeedback(params.feedback, existing, [existingDraft]),
+        aiFeedback: nextAiFeedback,
+        // Showing the AI part was a choice about exactly that text.
+        aiFeedbackShown: existing.aiFeedbackShown && nextAiFeedback === existing.aiFeedback,
         gradedAt: nowIso,
         released: shouldRelease,
         releasedAt: newlyReleased || (params.releaseNow && existing.released) ? now : existing.releasedAt,

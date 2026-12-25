@@ -481,6 +481,7 @@ export interface RevisionGrade {
   feedback?: string;
   /** The part of `feedback` that AI wrote. Never returned to students. */
   aiFeedback?: string;
+  aiFeedbackShown?: boolean;
   annotations: TextAnnotation[];
   gradedAt?: string;
   gradedByAi?: boolean;
@@ -532,6 +533,8 @@ export interface TextAnnotation {
   updatedAt?: string;
   /** What AI wrote before the lecturer edited this note (stripped for students). */
   aiComment?: string;
+  /** The lecturer's explicit choice to show an AI note to the student (stripped for students). */
+  showToStudent?: boolean;
   /** Optional internal link to the AI finding that was promoted into this lecturer annotation (stripped for students). */
   sourceFindingId?: string;
 }
@@ -606,6 +609,7 @@ export interface PreviousGradeSnapshot {
   rubricScores?: Record<string, number>;
   feedback?: string;
   aiFeedback?: string;
+  aiFeedbackShown?: boolean;
   gradedByAi?: boolean;
   gradedAt?: string;
   clearedAt: string;
@@ -637,6 +641,8 @@ export interface Submission {
   feedback?: string;
   /** The part of `feedback` that AI wrote. Never returned to students. */
   aiFeedback?: string;
+  /** The lecturer explicitly shows the AI part to the student. */
+  aiFeedbackShown?: boolean;
   gradedAt?: string;
   released: boolean; // Students ONLY see grade & feedback when released === true
   releasedAt?: string;

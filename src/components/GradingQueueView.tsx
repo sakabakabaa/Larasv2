@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ShowToStudentButton, StudentNotePreview } from './grading/AiCommentHint';
 import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
-  Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
@@ -57,6 +57,7 @@ import {
 } from '../shared/gradingRules';
 import {
   buildScriptMarks,
+  type ScriptMarkItem,
   computeScoreStats,
   mergeAiFeedback,
 } from '../shared/markedScript';
@@ -174,6 +175,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     addSubmissionAnnotation,
     updateSubmissionAnnotation,
     deleteSubmissionAnnotation,
+    showAiComments,
     reviewSubmissionAiDraft,
     flagAIMissedError,
     sendReminder,
@@ -1400,6 +1402,23 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     setReviewBusy(false);
   };
 
+  const setMarksShown = async (marks: ScriptMarkItem[], show: boolean) => {
+    if (!selectedSub) return;
+    setReviewBusy(true);
+    await showAiComments(selectedSub.id, {
+      show,
+      noteIds: marks.filter((m) => m.source === 'lecturer').map((m) => m.id),
+      findingIds: marks.filter((m) => m.source === 'ai').map((m) => m.id),
+    });
+    setReviewBusy(false);
+  };
+
+  const handleShowToStudent = async (mark: ScriptMarkItem, show: boolean) => {
+    await setMarksShown([mark], show);
+    // A shown AI finding becomes a note; keep it selected.
+    if (mark.source === 'ai') setActiveMarkId(`ann-${mark.id}`);
+  };
+
   // Unified inline script marks (active AI findings + lecturer annotations)
   const scriptMarks = useMemo(() => {
     if (!selectedSub) return [];
@@ -1408,6 +1427,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       includeRejected: false,
     });
   }, [selectedSub, selectedReadiness?.isStale]);
+
+  /** AI notes the student does not see yet (whole-answer remarks from old drafts cannot be shown). */
+  const hiddenAiMarks = scriptMarks.filter(
+    (m) =>
+      (m.source === 'ai' || m.authoredByAi) &&
+      typeof m.studentText !== 'string' &&
+      !m.id.startsWith('ai-ann-')
+  );
 
   const rejectedAiFindings = useMemo(
     () => (selectedSub?.aiDraft?.findings ?? []).filter((f) => f.status === 'rejected'),
@@ -2382,6 +2409,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                 await deleteSubmissionAnnotation(selectedSub.id, annId);
                               }}
                               onReviewAiFinding={handleReviewAiFinding}
+                              onShowToStudent={handleShowToStudent}
                               onFocusFeedback={() => {
                                 rightPanel.open();
                                 setFeedbackFocusSignal((n) => n + 1);
@@ -2419,6 +2447,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                 await deleteSubmissionAnnotation(selectedSub.id, annId);
                               }}
                               onReviewAiFinding={handleReviewAiFinding}
+                              onShowToStudent={handleShowToStudent}
                               onFocusFeedback={() => {
                                 rightPanel.open();
                                 setFeedbackFocusSignal((n) => n + 1);
@@ -2520,6 +2549,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                       await deleteSubmissionAnnotation(selectedSub.id, annId);
                                     }}
                                     onReviewAiFinding={handleReviewAiFinding}
+                                    onShowToStudent={handleShowToStudent}
                                     onFocusFeedback={() => {
                                       rightPanel.open();
                                       setFeedbackFocusSignal((n) => n + 1);
@@ -2614,17 +2644,15 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                 </span>
                               </button>
 
-                              {pendingFindingsForSelected > 0 && (
+                              {hiddenAiMarks.length > 0 && (
                                 <button
                                   type="button"
                                   disabled={reviewBusy}
-                                  onClick={() =>
-                                    void handleReviewAiFinding({ action: 'approve_all' })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] disabled:opacity-45"
+                                  onClick={() => void setMarksShown(hiddenAiMarks, true)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint)] disabled:opacity-45"
                                 >
-                                  <CheckCheck className="w-3.5 h-3.5" />
-                                  {t('aiReview.approveAll', { count: pendingFindingsForSelected })}
+                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {t('grading.showAllToStudent', { count: hiddenAiMarks.length })}
                                 </button>
                               )}
                             </div>
@@ -2775,24 +2803,18 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               className="flex items-center gap-0.5 shrink-0"
                                               onClick={(e) => e.stopPropagation()}
                                             >
+                                              {(mark.source === 'ai' || mark.authoredByAi) &&
+                                                !mark.id.startsWith('ai-ann-') && (
+                                                  <ShowToStudentButton
+                                                    shown={typeof mark.studentText === 'string'}
+                                                    disabled={reviewBusy}
+                                                    onToggle={(show) =>
+                                                      void handleShowToStudent(mark, show)
+                                                    }
+                                                  />
+                                                )}
                                               {mark.source === 'ai' ? (
                                                 <>
-                                                  {mark.status !== 'approved' && (
-                                                    <button
-                                                      type="button"
-                                                      disabled={reviewBusy}
-                                                      aria-label={t('aiReview.approveFinding')}
-                                                      onClick={() =>
-                                                        void handleReviewAiFinding({
-                                                          action: 'approve',
-                                                          findingId: mark.id,
-                                                        })
-                                                      }
-                                                      className="p-1 rounded-md text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] disabled:opacity-45"
-                                                    >
-                                                      <Check className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  )}
                                                   <button
                                                     type="button"
                                                     disabled={reviewBusy}
@@ -2843,6 +2865,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                           <p className="text-[var(--text-ink-2)] leading-relaxed">
                                             {mark.comment}
                                           </p>
+                                          {(mark.source === 'ai' || mark.authoredByAi) && (
+                                            <StudentNotePreview text={mark.studentText} />
+                                          )}
                                         </>
                                       )}
                                     </div>

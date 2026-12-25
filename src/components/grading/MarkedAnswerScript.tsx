@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useMotionPreference } from '../../context/MotionContext';
 import { CALM_EASE } from '../motion';
+import { ShowToStudentButton, StudentNotePreview } from './AiCommentHint';
 import type { AnnotationSeverity } from '../../types/lms';
 import { useT, type TKey } from '../../i18n';
 import {
@@ -41,6 +42,8 @@ export interface MarkedAnswerScriptProps {
     findingId: string;
     editedComment?: string;
   }) => Promise<void>;
+  /** Lets the lecturer decide whether the student sees an AI note. */
+  onShowToStudent?: (mark: ScriptMarkItem, show: boolean) => void;
   onFocusFeedback?: () => void;
   onOpenManualNote?: () => void;
   reviewBusy?: boolean;
@@ -95,6 +98,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
   onUpdateAnnotation,
   onDeleteAnnotation,
   onReviewAiFinding,
+  onShowToStudent,
   onFocusFeedback,
   onOpenManualNote,
   reviewBusy = false,
@@ -726,9 +730,23 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                   </p>
                 )}
 
+                {!readOnly && (activeMark.source === 'ai' || activeMark.authoredByAi) && (
+                  <StudentNotePreview text={activeMark.studentText} />
+                )}
+
                 {!readOnly && (
                   <div className="flex items-center justify-end gap-1 pt-1 border-t border-[var(--border-subtle)]/70">
-                    {activeMark.source === 'ai' &&
+                    {onShowToStudent &&
+                      !isLegacyAiAnnotation &&
+                      (activeMark.source === 'ai' || activeMark.authoredByAi) && (
+                        <ShowToStudentButton
+                          shown={typeof activeMark.studentText === 'string'}
+                          disabled={reviewBusy}
+                          onToggle={(show) => onShowToStudent(activeMark, show)}
+                        />
+                      )}
+                    {!onShowToStudent &&
+                      activeMark.source === 'ai' &&
                       !isLegacyAiAnnotation &&
                       activeMark.status !== 'approved' && (
                         <button

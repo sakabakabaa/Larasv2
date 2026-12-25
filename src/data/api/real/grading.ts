@@ -164,6 +164,16 @@ export function createRealGradingApi(): GradingApi {
         return res;
       });
     },
+    showAiComments(submissionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/ai-comments-shown`,
+          { method: 'POST', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     setAiDraft(submissionId, draft, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

@@ -48,3 +48,20 @@ test('AI notes stay with the lecturer until rewritten', () => {
   assert.equal(mine?.comment, 'Ingat rumus yang kita bahas minggu lalu.');
   assert.equal(mine && 'aiComment' in mine, false);
 });
+
+test('a note the lecturer shows gives a hint, never the correction', () => {
+  const read = (comment: string, over: Partial<TextAnnotation> = {}) =>
+    noteForStudent({ id: 'n', quote: 'ein Tisch', comment, aiComment: comment, showToStudent: true, author: 'Frau Novia', createdAt: '', ...over })?.comment;
+  assert.equal(read('Koreksi: einen Tisch — Akkusativ nach „es gibt“'), 'Akkusativ nach „es gibt“');
+  // Unedited template text or long AI prose: the coloured mark alone.
+  assert.equal(read('Koreksi: einen Tisch'), '');
+  assert.equal(read('Perbaiki menjadi einen Tisch'), '');
+  assert.equal(read('ein → einen'), '');
+  assert.equal(read('Kalimat ini sudah cukup baik namun masih memerlukan perhatian khusus pada akhiran artikelnya.'), '');
+  // Shortened by the lecturer: their words.
+  assert.equal(read('Akkusativ!', { aiComment: 'Perbaiki menjadi einen Tisch' }), 'Akkusativ!');
+  // Hiding wins, also over a rewritten note; a lecturer's own note needs no approval.
+  assert.equal(read('Akkusativ!', { aiComment: 'x y z', showToStudent: false }), undefined);
+  assert.equal(noteForStudent({ id: 'n', quote: 'q', comment: 'Koreksi: einen — Akkusativ', author: 'Frau Novia', createdAt: '' })?.comment, 'Akkusativ');
+  assert.equal(feedbackForStudent({ feedback: AI, aiFeedback: AI, aiFeedbackShown: true }), AI);
+});

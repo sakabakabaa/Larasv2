@@ -49,6 +49,7 @@ interface InteractiveSubmissionViewProps {
     payload: { quote?: string; comment?: string; severity?: AnnotationSeverity }
   ) => Promise<void>;
   onDeleteAnnotation: (annId: string) => Promise<void>;
+  onShowToStudent?: (mark: ScriptMarkItem, show: boolean) => void;
   onReviewAiFinding: (payload: {
     action: 'approve' | 'edit' | 'reject' | 'approve_all';
     findingId?: string;
@@ -70,6 +71,7 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
   onUpdateAnnotation,
   onDeleteAnnotation,
   onReviewAiFinding,
+  onShowToStudent,
   onFocusFeedback,
   onOpenManualNote,
   reviewBusy,
@@ -794,6 +796,7 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
                                 onUpdateAnnotation={onUpdateAnnotation}
                                 onDeleteAnnotation={onDeleteAnnotation}
                                 onReviewAiFinding={onReviewAiFinding}
+                                onShowToStudent={onShowToStudent}
                                 onFocusFeedback={onFocusFeedback}
                                 onOpenManualNote={onOpenManualNote}
                                 reviewBusy={reviewBusy}

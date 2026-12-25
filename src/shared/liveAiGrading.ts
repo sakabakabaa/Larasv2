@@ -14,7 +14,7 @@ import type {
 import { buildLiveAnswerCards } from './liveAnswerCards';
 import { confidenceScoreToLevel } from './batchPreGrading';
 import { isAttemptLecturerGraded } from './liveClassHelpers';
-import { noteForStudent } from './aiComments';
+import { isAiNote, noteForStudent } from './aiComments';
 import { buildFeedbackFromApprovedFindings, countDraftFindings } from './gradingRules';
 import type { ScriptMarkItem } from './markedScript';
 import {
@@ -305,7 +305,8 @@ export function buildLiveElementScriptMarks(
     items.push({
       id: ann.id,
       source: 'lecturer',
-      authoredByAi: !noteForStudent(ann),
+      authoredByAi: isAiNote(ann),
+      studentText: noteForStudent(ann)?.comment ?? null,
       quote: (ann.quote ?? '').trim(),
       comment: (ann.comment ?? '').trim(),
       severity: ann.severity ?? 'minor',

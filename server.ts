@@ -8699,6 +8699,32 @@ app.patch('/api/submissions/:submissionId/annotations/:annotationId', requireAut
   }
 });
 
+// Which AI comments the student may see. Without ids or feedback it covers every AI note of the hand-in.
+app.post('/api/submissions/:submissionId/ai-comments-shown', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const submissionId = String(req.params.submissionId);
+    const existing = await submissionsRepo.findSubmissionById(submissionId);
+    if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+    const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const { show, noteIds, findingIds, feedback } = (isPlainObject(req.body) ? req.body : {}) as Record<string, unknown>;
+    const isIds = (v: unknown): v is string[] | undefined =>
+      v === undefined || (Array.isArray(v) && v.length <= 500 && v.every((id) => typeof id === 'string'));
+    if (typeof show !== 'boolean' || !isIds(noteIds) || !isIds(findingIds) || (feedback !== undefined && typeof feedback !== 'boolean')) {
+      return res.status(400).json({ error: 'show must be a boolean; noteIds and findingIds must be lists of ids.' });
+    }
+    const submission = await submissionsRepo.setAiCommentsShown({
+      submissionId, show, noteIds, findingIds, feedback, actor: { id: lecturer.id, name: lecturer.name },
+    });
+    if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+    res.json({ submission });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // G2: Delete a lecturer inline annotation
 app.delete('/api/submissions/:submissionId/annotations/:annotationId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {

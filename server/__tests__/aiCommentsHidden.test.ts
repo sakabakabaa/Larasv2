@@ -55,6 +55,31 @@ test('AI comments never reach a student: accept, re-score, release, new round an
   await subs.updateAnnotationOnSubmission('ac-s', 'n1', { comment: 'Hund ist maskulin, schau in dein Heft.', author: 'Frau Lec' });
   assert.deepEqual((await student()).annotations.map((n) => n.comment), ['Hund ist maskulin, schau in dein Heft.']);
 
+  // The lecturer decides per note, AI suggestion and feedback what the student may read.
+  const actor = { id: 'ac-lec', name: 'Frau Lec' };
+  const draftNow = lecturer.aiDraft!;
+  await db.update(schema.submissions).set({
+    aiDraft: { ...draftNow, findings: [
+      { id: 'f1', quote: 'Hund', comment: 'Genus prüfen', severity: 'major', status: 'pending' },
+      { id: 'f2', quote: 'schläft', comment: 'GEHEIM', severity: 'minor', status: 'pending' },
+    ] },
+  });
+  await subs.setAiCommentsShown({ submissionId: 'ac-s', show: true, findingIds: ['f1'], actor });
+  await subs.setAiCommentsShown({ submissionId: 'ac-s', show: true, findingIds: ['f1'], actor });
+  let seen = await student();
+  assert.deepEqual(seen.annotations.map((n) => [n.id, n.comment]), [['n1', 'Hund ist maskulin, schau in dein Heft.'], ['ann-f1', 'Genus prüfen']]);
+  assert.ok(!/GEHEIM|showToStudent|aiComment"|sourceFindingId/.test(JSON.stringify(seen)));
+  assert.equal(seen.feedback, 'Schön, dass du dich verbessert hast!');
+  await subs.setAiCommentsShown({ submissionId: 'ac-s', show: true, feedback: true, actor });
+  assert.ok((await student()).feedback!.includes(SECRET));
+  // Hiding takes notes back; a changed AI text needs a new decision.
+  await subs.setAiCommentsShown({ submissionId: 'ac-s', show: false, actor });
+  assert.deepEqual((await student()).annotations, []);
+  await db.update(schema.submissions).set({ aiFeedback: SECRET.slice(0, 40) });
+  await save(85, `${SECRET}\n\nSchön, dass du dich verbessert hast!`);
+  seen = await student();
+  assert.ok(!seen.feedback?.includes('runtut'));
+
   // An earlier round and its snapshot keep the rule.
   await db.update(schema.submissions).set({
     revisions: [

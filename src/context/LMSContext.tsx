@@ -711,6 +711,7 @@ interface LMSContextValue {
     patch: { quote?: string; comment?: string; severity?: AnnotationSeverity }
   ) => Promise<void>;
   deleteSubmissionAnnotation: (submissionId: string, annotationId: string) => Promise<void>;
+  showAiComments: (submissionId: string, payload: { show: boolean; noteIds?: string[]; findingIds?: string[]; feedback?: boolean }) => Promise<void>;
   setSubmissionAIDraft: (submissionId: string, draft: AIDraftEvaluation) => Promise<void>;
   reviewSubmissionAiDraft: (
     submissionId: string,
@@ -4764,6 +4765,19 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [applyUpdatedSubmission, pushToast]
   );
 
+  const showAiComments = useCallback(
+    async (submissionId: string, payload: { show: boolean; noteIds?: string[]; findingIds?: string[]; feedback?: boolean }) => {
+      try {
+        const data = unwrapResult(await api.grading.showAiComments(submissionId, payload, generateRequestId()));
+        applyUpdatedSubmission(data.submission);
+        pushToast(t(payload.show ? 'lms.toast.aiCommentsShown' : 'lms.toast.aiCommentsHidden'), 'info');
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.annotationUpdateFailed')), 'error');
+      }
+    },
+    [applyUpdatedSubmission, pushToast]
+  );
+
   const setSubmissionAIDraft = useCallback(
     async (submissionId: string, draft: AIDraftEvaluation) => {
       try {
@@ -5909,6 +5923,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addSubmissionAnnotation,
     updateSubmissionAnnotation,
     deleteSubmissionAnnotation,
+    showAiComments,
     setSubmissionAIDraft,
     reviewSubmissionAiDraft,
     flagAIMissedError,

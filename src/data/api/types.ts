@@ -2096,6 +2096,11 @@ export interface GradingApi {
     annotationId: string,
     requestId: string
   ): Promise<Result<{ submission: Submission }>>;
+  showAiComments(
+    submissionId: string,
+    payload: { show: boolean; noteIds?: string[]; findingIds?: string[]; feedback?: boolean },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
   setAiDraft(
     submissionId: string,
     draft: AIDraftEvaluation,
