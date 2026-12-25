@@ -1,11 +1,12 @@
 import type { AIDraftEvaluation, TextAnnotation } from '../types/lms';
 import { buildFeedbackFromApprovedFindings } from './gradingRules';
-import { isAiAnnotationAuthor } from './markedScript';
+import { isAiAnnotationAuthor, parseCorrectionComment } from './markedScript';
 
 /**
- * Comments written by AI are context for the lecturer and never reach a student. The grade keeps
- * which part of its feedback came from AI (`aiFeedback`); students get what is left. A sentence the
- * lecturer only touched up still counts as AI, one they rewrote is theirs.
+ * Comments written by AI are context for the lecturer. They reach a student only when the lecturer
+ * explicitly shows them. The grade keeps which part of its feedback came from AI (`aiFeedback`);
+ * students get what is left. A sentence the lecturer only touched up still counts as AI, one they
+ * rewrote is theirs.
  */
 
 const SENTENCE_END = /(?<=[.!?…])\s+/;
@@ -76,6 +77,7 @@ interface GradeFeedback {
   feedback?: string | null;
   aiFeedback?: string | null;
   gradedByAi?: boolean | null;
+  aiFeedbackShown?: boolean | null;
 }
 
 /** Grades marked as AI before `aiFeedback` existed: all of their feedback is AI. */
@@ -91,17 +93,35 @@ export function aiPartOfFeedback(
 }
 
 export function feedbackForStudent(grade: GradeFeedback): string | undefined {
+  if (grade.aiFeedbackShown) return grade.feedback?.trim() || undefined;
   return splitAiText(grade.feedback, [knownAiText(grade)]).own || undefined;
 }
 
-/** The note as its student may read it, or null when it is an AI note. */
+/** An AI note nobody rewrote is only quoted to the student when it is a short hint. */
+const SHORT_NOTE = 80;
+const GIVES_ANSWER = /→|->|perbaiki menjadi|ditandai oleh dosen|^koreksi\b/i;
+
+export const isAiNote = (note: TextAnnotation) =>
+  Boolean(note.aiComment || note.sourceFindingId) || isAiAnnotationAuthor(note.author);
+
+/**
+ * The note as its student may read it, or null when it stays with the lecturer. An empty comment
+ * means the student sees only the coloured mark; the exact correction is never given away.
+ */
 export function noteForStudent(note: TextAnnotation): TextAnnotation | null {
-  if (isAiAnnotationAuthor(note.author)) return null;
-  const { aiComment, sourceFindingId, ...visible } = note;
-  if (sourceFindingId && !aiComment) return null;
-  if (!aiComment) return visible;
-  const { own } = splitAiText(note.comment, [aiComment]);
-  return own ? { ...visible, comment: own } : null;
+  const { aiComment, sourceFindingId: _link, showToStudent, ...visible } = note;
+  const hint = (text: string) => parseCorrectionComment(text).explanation;
+  if (!isAiNote(note)) return { ...visible, comment: hint(note.comment) };
+  if (showToStudent === false) return null;
+
+  if (!showToStudent) {
+    const own = aiComment ? splitAiText(note.comment, [aiComment]).own : '';
+    return own ? { ...visible, comment: hint(own) } : null;
+  }
+  const rewritten = Boolean(aiComment) && note.comment.trim() !== aiComment!.trim();
+  const text = hint(note.comment);
+  const quotable = rewritten || (text.length <= SHORT_NOTE && !GIVES_ANSWER.test(text));
+  return { ...visible, comment: quotable ? text : '' };
 }
 
 export function notesForStudent(notes: TextAnnotation[] | null | undefined): TextAnnotation[] {
@@ -110,6 +130,6 @@ export function notesForStudent(notes: TextAnnotation[] | null | undefined): Tex
 
 /** What to remember when a lecturer edits a note that AI wrote. */
 export function aiOriginOf(note: TextAnnotation): Pick<TextAnnotation, 'aiComment'> {
-  const aiComment = note.aiComment ?? (isAiAnnotationAuthor(note.author) || note.sourceFindingId ? note.comment : undefined);
+  const aiComment = note.aiComment ?? (isAiNote(note) ? note.comment : undefined);
   return aiComment ? { aiComment } : {};
 }

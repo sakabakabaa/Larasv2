@@ -626,6 +626,18 @@ export function createMockGradingApi(store: MockStore): GradingApi {
         return { submission: sub };
       });
     },
+    showAiComments(submissionId, payload, requestId) {
+      return store.runMutation('grading.showAiComments', requestId, () => {
+        const sub = store.workspace.submissions.find((s) => s.id === submissionId);
+        if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const every = !payload.noteIds && !payload.findingIds && !payload.feedback;
+        if (payload.feedback) sub.aiFeedbackShown = payload.show;
+        sub.annotations = sub.annotations.map((a) =>
+          every || payload.noteIds?.includes(a.id) ? { ...a, showToStudent: payload.show } : a
+        );
+        return { submission: sub };
+      });
+    },
     setAiDraft(submissionId, draft, requestId) {
       return store.runMutation('grading.setAiDraft', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);

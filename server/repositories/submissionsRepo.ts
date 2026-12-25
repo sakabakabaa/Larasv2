@@ -27,7 +27,7 @@ import { appendAudit } from './auditRepo.ts';
 import { insertGradeReleaseRecord } from './gradesRepo.ts';
 import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
 import { getStudentJudgedAgainstByAssignmentIds } from './gradingContextMatrixRepo.ts';
-import { aiOriginOf, feedbackForStudent, notesForStudent } from '../../src/shared/aiComments.ts';
+import { aiOriginOf, feedbackForStudent, isAiNote, notesForStudent } from '../../src/shared/aiComments.ts';
 import {
   applyRevisionRequest,
   buildRevisionRequest,
@@ -133,6 +133,7 @@ export function mapSubmissionRow(
       annotations: row.annotations as TextAnnotation[],
       feedback: row.feedback ?? undefined,
       aiFeedback: row.aiFeedback ?? undefined,
+      aiFeedbackShown: row.aiFeedbackShown,
       gradedAt: row.gradedAt ?? undefined,
       released: row.released,
       releasedAt: row.releasedAt
@@ -447,6 +448,7 @@ export async function upsertStudentSubmission(params: {
               (existing.rubricScores as Record<string, number> | null) ?? undefined,
             feedback: existing.feedback ?? undefined,
             aiFeedback: existing.aiFeedback ?? undefined,
+            aiFeedbackShown: existing.aiFeedbackShown,
             gradedByAi: existing.gradedByAi,
             gradedAt: existing.gradedAt ?? undefined,
             clearedAt: now.toISOString(),
@@ -487,6 +489,7 @@ export async function upsertStudentSubmission(params: {
             rubricScores: (existing.rubricScores as Record<string, number> | null) ?? undefined,
             feedback: existing.feedback ?? undefined,
             aiFeedback: existing.aiFeedback ?? undefined,
+            aiFeedbackShown: existing.aiFeedbackShown,
             annotations: (existing.annotations as TextAnnotation[]) ?? [],
             gradedAt: existing.gradedAt ?? undefined,
             ...(existing.gradedByAi ? { gradedByAi: true } : {}),
@@ -534,6 +537,7 @@ export async function upsertStudentSubmission(params: {
           rubricScores: hadPreviousGrade ? null : existing.rubricScores,
           feedback: hadPreviousGrade ? null : existing.feedback,
           aiFeedback: hadPreviousGrade ? null : existing.aiFeedback,
+          aiFeedbackShown: hadPreviousGrade ? false : existing.aiFeedbackShown,
           gradedAt: resolvedGradedAt,
           gradedByAi: false,
           annotations: [],
@@ -778,6 +782,84 @@ export async function updateAnnotationOnSubmission(
       .where(eq(submissions.id, submissionId))
       .returning();
     return updated ? mapSubmissionRow(updated, false) : null;
+  });
+}
+
+/**
+ * The lecturer's explicit choice of which AI comments the student may see: single notes, AI
+ * suggestions (which then become notes), the AI part of the feedback, or every AI note at once.
+ */
+export async function setAiCommentsShown(params: {
+  submissionId: string;
+  show: boolean;
+  noteIds?: string[];
+  findingIds?: string[];
+  feedback?: boolean;
+  actor: { id: string; name: string };
+}): Promise<Submission | null> {
+  const { show, noteIds, findingIds, feedback, actor } = params;
+  const everyNote = !noteIds && !findingIds && !feedback;
+  return await getDb().transaction(async (tx) => {
+    const [existing] = await tx.select().from(submissions).where(eq(submissions.id, params.submissionId)).for('update');
+    if (!existing) return null;
+    const now = new Date();
+    const notes = ((existing.annotations as TextAnnotation[]) ?? []).map((note) =>
+      isAiNote(note) && (everyNote || noteIds?.includes(note.id))
+        ? { ...note, ...aiOriginOf(note), author: actor.name, showToStudent: show }
+        : note
+    );
+    const draft = existing.aiDraft as AIDraftEvaluation | null;
+    const chosen = show ? (draft?.findings ?? []).filter((f) => findingIds?.includes(f.id)) : [];
+    for (const f of chosen) {
+      if (notes.some((note) => note.sourceFindingId === f.id)) continue;
+      notes.push({
+        id: `ann-${f.id}`,
+        quote: f.quote,
+        comment: (f.status === 'edited' && f.editedComment ? f.editedComment : f.comment).trim(),
+        aiComment: f.comment,
+        severity: f.severity ?? 'minor',
+        author: actor.name,
+        createdAt: now.toISOString(),
+        sourceFindingId: f.id,
+        showToStudent: true,
+      });
+    }
+    const reviewed = new Set(chosen.map((f) => f.id));
+    const [updated] = await tx
+      .update(submissions)
+      .set({
+        annotations: notes,
+        ...(feedback ? { aiFeedbackShown: show } : {}),
+        ...(draft && reviewed.size > 0
+          ? {
+              aiDraft: {
+                ...draft,
+                findings: draft.findings!.map((f) =>
+                  reviewed.has(f.id) && f.status !== 'edited' ? { ...f, status: 'approved' as const } : f
+                ),
+              },
+            }
+          : {}),
+        ...getSubmissionAdminStampFields(),
+        updatedAt: now,
+      })
+      .where(eq(submissions.id, existing.id))
+      .returning();
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: 'dosen',
+        action: show ? 'Showed AI Comments To Student' : 'Hid AI Comments From Student',
+        target: `${existing.studentId} · ${existing.assignmentId}`,
+        targetId: existing.id,
+        courseId: existing.courseId,
+        details: feedback ? 'Overall feedback.' : everyNote ? 'All notes.' : `${(noteIds?.length ?? 0) + chosen.length} note(s).`,
+      },
+      tx
+    );
+    return mapSubmissionRow(updated, false);
   });
 }
 

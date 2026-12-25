@@ -7,7 +7,7 @@ import { claimUndo } from './aiUndoRepo.ts';
 import { insertGradeReleaseRecord, readinessToPublish } from './gradesRepo.ts';
 
 type Row = typeof submissions.$inferSelect;
-const GRADE_FIELDS = ['status', 'score', 'rubricScores', 'feedback', 'aiFeedback', 'gradedAt', 'gradedByAi', 'aiDraft'] as const;
+const GRADE_FIELDS = ['status', 'score', 'rubricScores', 'feedback', 'aiFeedback', 'aiFeedbackShown', 'gradedAt', 'gradedByAi', 'aiDraft'] as const;
 
 export interface GradeUndoItem {
   id: string;

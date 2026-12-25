@@ -692,8 +692,10 @@ export const submissions = pgTable(
     // True when the grade and feedback came from AI (for example imported Gemini grading) and the
     // lecturer has not edited them since.
     gradedByAi: boolean('graded_by_ai').notNull().default(false),
-    // The part of `feedback` that AI wrote. Lecturer-only: students get the feedback without it.
+    // The part of `feedback` that AI wrote. Students get the feedback without it,
+    // unless the lecturer explicitly shows it to them.
     aiFeedback: text('ai_feedback'),
+    aiFeedbackShown: boolean('ai_feedback_shown').notNull().default(false),
     lastActedByAdminId: text('last_acted_by_admin_id'),
     lastActedByAdminName: text('last_acted_by_admin_name'),
     ...timestamps,

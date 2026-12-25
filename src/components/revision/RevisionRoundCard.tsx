@@ -124,9 +124,9 @@ export const RevisionRoundCard: React.FC<{
               <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap">{round.feedback}</p>
             </div>
           ) : null}
-          {round.annotations.length > 0 && (
+          {round.annotations.some((a) => a.comment) && (
             <ul className="space-y-1.5">
-              {round.annotations.map((a) => (
+              {round.annotations.filter((a) => a.comment).map((a) => (
                 <li key={a.id} className="text-xs text-[var(--text-ink-2)]">
                   <span className="font-mono text-[11px] text-[var(--text-ink-3)]">“{a.quote}”</span>
                   {a.author && (

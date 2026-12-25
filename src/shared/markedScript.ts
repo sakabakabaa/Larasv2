@@ -7,7 +7,7 @@ import type {
 } from '../types/lms';
 import type { AssignmentParticipantRow } from './gradingRules';
 import { MAX_FEEDBACK_LENGTH } from './gradingRules';
-import { noteForStudent } from './aiComments';
+import { isAiNote, noteForStudent } from './aiComments';
 
 const AI_ANNOTATION_AUTHORS = new Set(['laras ai', 'ai', 'ai grader', 'ai assistant']);
 
@@ -27,6 +27,8 @@ export interface ScriptMarkItem {
   status: AIFindingReviewStatus | 'manual';
   criterionId?: string | null;
   author?: string;
+  /** What the student reads with this mark: null when it stays with the lecturer, '' for the mark alone. */
+  studentText?: string | null;
 }
 
 export interface MarkedSegment {
@@ -73,10 +75,14 @@ export function buildScriptMarks(
   const includeRejected = Boolean(options?.includeRejected);
   const items: ScriptMarkItem[] = [];
 
+  // A finding shown to the student lives on as a note.
+  const promoted = new Set((submission.annotations ?? []).map((ann) => ann.sourceFindingId).filter(Boolean));
+
   if (!isAiStale && submission.aiDraft) {
     if (submission.aiDraft.findings?.length) {
       for (const f of submission.aiDraft.findings as AIDraftFinding[]) {
         if (!includeRejected && f.status === 'rejected') continue;
+        if (promoted.has(f.id)) continue;
         items.push({
           id: f.id,
           source: 'ai',
@@ -110,7 +116,8 @@ export function buildScriptMarks(
     items.push({
       id: ann.id,
       source: 'lecturer',
-      authoredByAi: isAiAnnotationAuthor(ann.author) || Boolean(ann.aiComment && !noteForStudent(ann)),
+      authoredByAi: isAiNote(ann),
+      studentText: noteForStudent(ann)?.comment ?? null,
       quote: (ann.quote ?? '').trim(),
       comment: (ann.comment ?? '').trim(),
       severity: ann.severity ?? 'minor',

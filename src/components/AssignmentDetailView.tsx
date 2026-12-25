@@ -18,7 +18,6 @@ import {
   Paperclip,
   Play,
   RotateCcw,
-  Sparkles,
   Square,
   Trash2,
   Unlock,
@@ -53,7 +52,6 @@ import {
   filterRedundantPromptElements,
   getVisibleBriefData,
 } from '../shared/assignmentDetailPrompts';
-import { isAiAnnotationAuthor } from '../shared/markedScript';
 import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { isElementAnswered } from '../utils/answerCompleteness';
 import { createAutosaver } from '../utils/autosave';
@@ -77,13 +75,14 @@ import {
   SaveStatus,
   type SaveStatusKind,
 } from './states';
-import { AnimatedAccordion, AnimatedProgressBar, MilestoneCheckBurst, SlidingTabIndicator } from './motion';
+import { AnimatedAccordion, AnimatedProgressBar, SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { GradingContextMatrixEditor } from './grading/GradingContextMatrixEditor';
 import { ConfettiCongratulation } from './notifications/ConfettiCongratulation';
 import { isPerfectScoreAchievement } from '../shared/notifications';
 import { RevisionRoundCard } from './revision/RevisionRoundCard';
+import { GradedTaskView } from './student/GradedTaskView';
 import {
   effectiveAttemptLimit,
   getFinalGrade,
@@ -150,7 +149,6 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     updateAssignmentElements,
     deleteAssignment,
     markFeedbackRead,
-    openAssistantWithContext,
     unseenAssignmentNotificationIds,
     markNotificationTargetSeen,
     navigate,
@@ -159,8 +157,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     workspaceLoading,
   } = useLMS();
   const { openPreview } = useFilePreview();
-  const { locale, t } = useI18n();
-  const isEn = locale === 'en';
+  const { t } = useI18n();
 
   const course = getCourseById(courseId);
   const assignment = assignments.find((a) => a.id === assignmentId);
@@ -301,13 +298,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
   const autosaverRef = useRef<ReturnType<typeof createAutosaver> | null>(null);
 
-  // Track if this released grade was newly unseen when the student opened the detail page,
-  // and immediately mark the assignment notification seen upon opening.
-  const [openedUnseenGrade, setOpenedUnseenGrade] = useState(false);
+  // Opening the task marks its grade notification as seen.
   useEffect(() => {
     if (role !== 'mahasiswa' || !assignment || !submission?.released) return;
     if (unseenAssignmentNotificationIds.has(assignment.id)) {
-      setOpenedUnseenGrade(true);
       void markNotificationTargetSeen('grade_released', assignment.id);
     }
   }, [
@@ -317,6 +311,21 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     unseenAssignmentNotificationIds,
     markNotificationTargetSeen,
   ]);
+
+  // Opening a graded task counts as reading its feedback.
+  const unreadFeedbackId =
+    role === 'mahasiswa' &&
+    submission?.released &&
+    !submission.feedbackReadAt &&
+    (submission.feedback || submission.annotations.length > 0)
+      ? submission.id
+      : null;
+  const markedReadRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!unreadFeedbackId || isOffline || markedReadRef.current === unreadFeedbackId) return;
+    markedReadRef.current = unreadFeedbackId;
+    void markFeedbackRead(unreadFeedbackId, false);
+  }, [unreadFeedbackId, isOffline, markFeedbackRead]);
 
   // Opening the task answers the lecturer's reminder.
   const openedTaskId = assignment?.id;
@@ -816,6 +825,54 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     }
   };
 
+  /** The grade is out and the student is not working on a new try. */
+  const showResult =
+    role === 'mahasiswa' && isReleased && Boolean(submission) && effScore !== undefined && !isEditingRevision;
+
+  const renderResult = () => {
+    if (!submission || effScore === undefined) return null;
+    const hasElementAnswers = Object.keys(submission.elementAnswers ?? {}).length > 0;
+    return (
+      <GradedTaskView
+        assignment={assignment}
+        submission={submission}
+        courseCode={course.code}
+        lecturerName={course.instructor}
+        score={effScore}
+        answerText={resolveSubmissionMarkedText()}
+        celebration={
+          isPerfectScoreAchievement({ released: true, score: effScore, maxPoints: assignment.points }) ? (
+            <ConfettiCongratulation
+              studentId={authUser?.id ?? submission.studentId}
+              studentName={authUser?.name ?? ''}
+              targetKey={`assignment:${assignment.id}`}
+              workTitle={assignment.title}
+            />
+          ) : null
+        }
+        banner={renderRevisionBanner()}
+        questions={
+          isInteractive && hasElementAnswers ? (
+            <VisualBlocksRenderer
+              elements={visibleInteractiveElements}
+              answers={elementAnswers}
+              onAnswerChange={handleInteractiveAnswerChange}
+              readOnly
+              showResults
+              questionMetaById={questionMetaById}
+            />
+          ) : null
+        }
+        brief={renderBriefBody(isInteractive && !hasElementAnswers)}
+        history={submission.revisions.length > 1 ? renderRevisionHistory() : null}
+        attemptsLeft={attemptsLeft}
+        onImprove={isInteractive ? startInteractiveRevision : undefined}
+        improveForm={renderPlainForm()}
+        improveOpen={Boolean(openRevisionRequest)}
+      />
+    );
+  };
+
   const startInteractiveRevision = () => {
     setIsEditingRevision(true);
     setPart1Unlocked(false);
@@ -859,193 +916,6 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     return '';
   };
 
-  const renderReleasedFeedbackCard = () => {
-    if (!isReleased || !submission || effScore === undefined) return null;
-    const isPerfect =
-      role === 'mahasiswa' &&
-      isPerfectScoreAchievement({
-        released: isReleased,
-        score: effScore,
-        maxPoints: assignment.points,
-      });
-    return (
-      <section className="bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 rounded-xl p-5 space-y-4">
-        {isPerfect && (
-          <ConfettiCongratulation
-            studentId={authUser?.id ?? submission.studentId}
-            studentName={authUser?.name ?? ''}
-            targetKey={`assignment:${assignment.id}`}
-            workTitle={assignment.title}
-          />
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <p className="text-xs font-medium uppercase tracking-wider text-[var(--semantic-success)]">
-                {t('assignmentDetail.releasedGrade')}
-              </p>
-              {role === 'mahasiswa' && openedUnseenGrade && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-action)]" aria-hidden="true" />
-                  {t('notifications.pill.newGrade')}
-                </span>
-              )}
-            </div>
-            <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-0.5">
-              {effScore} / {assignment.points}{' '}
-              <span className="text-sm text-[var(--semantic-success)]">
-                ({Math.round((effScore / assignment.points) * 100)}%)
-              </span>
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            {isInteractive && role === 'mahasiswa' && attemptsLeft > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isEditingRevision) {
-                    setIsEditingRevision(false);
-                    setPart1Unlocked(false);
-                  } else {
-                    startInteractiveRevision();
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                {isEditingRevision
-                  ? t('assignmentDetail.interactive.viewReleasedResults')
-                  : t('assignmentDetail.interactive.startNewRevision', {
-                      number: revisionsUsed + 1,
-                    })}
-              </button>
-            )}
-            <MilestoneCheckBurst size={28} />
-          </div>
-        </div>
-
-        {submission.feedback && (
-          <div className="p-3.5 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 space-y-1">
-            <p className="text-xs font-semibold text-[var(--semantic-success)]">
-              {t(submission.gradedByAi ? 'assignmentDetail.aiFeedback' : 'assignmentDetail.lecturerFeedback')}
-            </p>
-            <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">{submission.feedback}</p>
-          </div>
-        )}
-
-        {/* Inline Text Annotations + Marked Script Preview */}
-        {submission.annotations.length > 0 && (() => {
-          const markedText = resolveSubmissionMarkedText();
-          const segments = markedText
-            ? segmentTextWithAnnotations(markedText, submission.annotations)
-            : [];
-          return (
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
-                <MessageSquareText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                {t('assignmentDetail.annotations', { count: submission.annotations.length })}
-              </p>
-              {markedText && (
-                <div className="p-3.5 rounded-lg bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)]">
-                  <p className="text-sm leading-6 text-[var(--text-ink)] whitespace-pre-wrap break-words">
-                    {segments.map((seg, idx) =>
-                      seg.annotation ? (
-                        <mark
-                          key={idx}
-                          title={seg.annotation.comment}
-                          className={`rounded-sm px-0.5 text-[var(--text-ink)] ${
-                            SEVERITY_MARK_CLASS[seg.annotation.severity ?? 'minor']
-                          }`}
-                        >
-                          {seg.text}
-                        </mark>
-                      ) : (
-                        <React.Fragment key={idx}>{seg.text}</React.Fragment>
-                      )
-                    )}
-                  </p>
-                </div>
-              )}
-              {submission.annotations.map((ann) => (
-                <div
-                  key={ann.id}
-                  className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1"
-                >
-                  <p
-                    className={`font-mono text-[11px] px-2 py-0.5 rounded inline-block ${
-                      SEVERITY_PILL_CLASS[ann.severity ?? 'minor']
-                    }`}
-                  >
-                    &ldquo;{ann.quote}&rdquo;
-                  </p>
-                  <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
-                  <p className="text-[11px] text-[var(--text-ink-3)]">
-                    {ann.author && isAiAnnotationAuthor(ann.author)
-                      ? t('markedScript.source.ai')
-                      : ann.author}{' '}
-                    · {ann.createdAt}
-                  </p>
-                </div>
-              ))}
-            </div>
-          );
-        })()}
-
-        {/* Feedback Uptake Tracking */}
-        {role === 'mahasiswa' && (submission.feedback || submission.annotations.length > 0) && (
-          <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-[var(--text-ink-3)]">
-              {submission.feedbackActedOn
-                ? t('assignmentDetail.markedRead')
-                : submission.feedbackReadAt
-                ? t('assignmentDetail.readAt', { at: submission.feedbackReadAt })
-                : t('assignmentDetail.confirmReviewed')}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {course?.studentAILimits?.enabled &&
-                (course.studentAILimits.allowedFeatures ?? ['assistant', 'practice']).includes('assistant') && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openAssistantWithContext({
-                        courseId: course.id,
-                        mode: 'assistant',
-                        prompt: isEn
-                          ? `Help me understand my released feedback on "${assignment.title}" and give me 2 concrete ways to improve next time: `
-                          : `Bantu saya memahami umpan balik yang sudah dirilis untuk tugas "${assignment.title}" dan berikan 2 langkah konkret agar lebih baik ke depannya: `,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:opacity-90 transition-opacity"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Ask AI about feedback' : 'Tanya AI soal umpan balik'}</span>
-                  </button>
-                )}
-              {!submission.feedbackReadAt && (
-                <button
-                  type="button"
-                  onClick={() => markFeedbackRead(submission.id, false)}
-                  className="px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                >
-                  {t('assignmentDetail.markRead')}
-                </button>
-              )}
-              {!submission.feedbackActedOn && (
-                <button
-                  type="button"
-                  onClick={() => markFeedbackRead(submission.id, true)}
-                  className="px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
-                >
-                  {t('assignmentDetail.applyAct')}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-    );
-  };
-
   const renderUnreleasedNotice = () => {
     if (!(role === 'mahasiswa' && submission?.status === 'graded' && !submission.released)) {
       return null;
@@ -1064,28 +934,204 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     );
   };
 
-  const renderBriefSection = (options?: {
-    allowElementFallback?: boolean;
-    showEmptyPlaceholder?: boolean;
-  }) => {
-    const { briefText, instructions } = getVisibleBriefData(assignment, {
-      allowElementFallback: options?.allowElementFallback,
-    });
-    const hasContent =
-      Boolean(briefText) || instructions.length > 0 || assignment.attachments.length > 0;
-    if (!hasContent && !options?.showEmptyPlaceholder) {
-      return null;
-    }
+  const renderPlainForm = () => (
+    <div className="space-y-4">
+                {/* Submission Mode Switcher: Typed | File | Audio */}
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[var(--bg-surface-3)]">
+                  {(
+                    [
+                      { id: 'typed', labelKey: 'assignmentDetail.tab.typed' },
+                      { id: 'file', labelKey: 'assignmentDetail.tab.file' },
+                      { id: 'audio', labelKey: 'assignmentDetail.tab.audio' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setMode(m.id);
+                        setSubmitError(null);
+                      }}
+                      className={`relative py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        mode === m.id
+                          ? 'text-[var(--text-ink)]'
+                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                      }`}
+                    >
+                      {mode === m.id && (
+                        <SlidingTabIndicator
+                          layoutId="assignment-submit-mode"
+                          className="rounded-md bg-[var(--bg-surface)] shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">{t(m.labelKey)}</span>
+                    </button>
+                  ))}
+                </div>
 
+                <form onSubmit={(e) => void handlePlainSubmit(e)} className="space-y-3.5">
+                  {mode === 'typed' && (
+                    <textarea
+                      rows={6}
+                      value={textResponse}
+                      onChange={(e) => {
+                        setTextResponse(e.target.value);
+                        setSubmitError(null);
+                      }}
+                      placeholder={t('assignmentDetail.responsePlaceholder')}
+                      className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                    />
+                  )}
+
+                  {mode === 'file' && (
+                    <div className="space-y-2.5">
+                      <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
+                        <Upload className="w-5 h-5 text-[var(--brand-text)]" />
+                        <span className="text-center break-all">
+                          {attachmentName || t('assignmentDetail.choosePlaceholder')}
+                        </span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => handlePickAttachmentFile(e.target.files?.[0])}
+                        />
+                      </label>
+                      {attachmentName && (
+                        <div className="flex items-center justify-between gap-2">
+                          {(attachmentFile || submission?.attachmentName === attachmentName) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (attachmentFile) {
+                                  openPreview({ kind: 'localFile', file: attachmentFile });
+                                } else if (submission) {
+                                  openPreview({
+                                    kind: 'submission',
+                                    submissionId: submission.id,
+                                    fileName: attachmentName,
+                                    fallbackText: submission.attachmentText || submission.textResponse,
+                                  });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              {t('preview.action.preview')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={clearSelectedAttachment}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] ml-auto"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('assignmentDetail.interactive.clearAttachment')}
+                          </button>
+                        </div>
+                      )}
+                      <textarea
+                        rows={2}
+                        value={textResponse}
+                        onChange={(e) => setTextResponse(e.target.value)}
+                        placeholder={t('assignmentDetail.notePlaceholder')}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
+                      />
+                    </div>
+                  )}
+
+                  {mode === 'audio' && (
+                    <div className="p-5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-center space-y-3">
+                      <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
+                        {Math.floor(audioSec / 60)}:{String(audioSec % 60).padStart(2, '0')}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleRecording}
+                          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
+                            recording
+                              ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
+                              : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
+                          }`}
+                        >
+                          {recording ? (
+                            <Square className="w-3.5 h-3.5" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5" />
+                          )}
+                          {recording
+                            ? t('assignmentDetail.stopRecording')
+                            : capturedAudio
+                            ? t('assignmentDetail.reRecord')
+                            : t('assignmentDetail.startRecording')}
+                        </button>
+                        {capturedAudio && !recording && (
+                          <button
+                            type="button"
+                            onClick={audioRecorder.clear}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('assignmentDetail.interactive.clearRecording')}
+                          </button>
+                        )}
+                      </div>
+                      {capturedAudio && !recording && capturedAudio.url && (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={capturedAudio.url}
+                          aria-label={t('assignmentDetail.audioPreviewLabel')}
+                          className="w-full max-w-md mx-auto"
+                        />
+                      )}
+                      {audioErrorText && (
+                        <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)]">
+                          {audioErrorText}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-[var(--text-ink-3)]">
+                        {t('assignmentDetail.recordHint')}
+                      </p>
+                    </div>
+                  )}
+
+                  {submitError && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/35 text-xs font-medium text-[var(--semantic-danger)] flex items-start gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={
+                      attemptsLeft === 0 ||
+                      submitting ||
+                      (mode === 'audio' && (recording || !capturedAudio || audioRecorder.isOverLimit))
+                    }
+                    className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 transition-colors"
+                  >
+                    {submitting
+                      ? t('assignmentDetail.interactive.submitting')
+                      : attemptsLeft === 0
+                      ? t('assignmentDetail.maxAttempts')
+                      : revisionsUsed > 0
+                      ? t('assignmentDetail.submitRevision', { number: revisionsUsed + 1 })
+                      : t('assignmentDetail.submit')}
+                  </button>
+                </form>
+    </div>
+  );
+
+  const renderBriefBody = (allowElementFallback?: boolean) => {
+    const { briefText, instructions } = getVisibleBriefData(assignment, { allowElementFallback });
+    if (!briefText && instructions.length === 0 && assignment.attachments.length === 0) return null;
     return (
-      <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-          {t('assignmentDetail.briefTitle')}
-        </h2>
-        {!hasContent ? (
-          <p className="text-sm text-[var(--text-ink-3)]">{t('assignmentDetail.lecturer.noBrief')}</p>
-        ) : (
-          <>
+      <div className="space-y-4">
             {briefText && (
               <p className="text-sm text-[var(--text-ink-2)] leading-relaxed whitespace-pre-line break-words">
                 {briefText}
@@ -1098,9 +1144,6 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 ))}
               </ol>
             )}
-          </>
-        )}
-
         {assignment.attachments.length > 0 && (
           <div className="pt-2 space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
@@ -1158,6 +1201,27 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               </div>
             ))}
           </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderBriefSection = (options?: {
+    allowElementFallback?: boolean;
+    showEmptyPlaceholder?: boolean;
+  }) => {
+    const body = renderBriefBody(options?.allowElementFallback);
+    if (!body && !options?.showEmptyPlaceholder) {
+      return null;
+    }
+
+    return (
+      <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+          {t('assignmentDetail.briefTitle')}
+        </h2>
+        {body ?? (
+          <p className="text-sm text-[var(--text-ink-3)]">{t('assignmentDetail.lecturer.noBrief')}</p>
         )}
       </section>
     );
@@ -1454,7 +1518,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       )}
 
       {/* Header Card */}
-      {isLecturerView ? (
+      {showResult ? null : isLecturerView ? (
         <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 sm:p-6 space-y-4">
           <div className="space-y-2 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -2020,6 +2084,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             </div>
           )}
         </div>
+      ) : showResult ? (
+        renderResult()
       ) : isInteractive ? (
         <div className="space-y-6">
           {renderRevisionBanner()}
@@ -2087,7 +2153,19 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             </section>
           )}
 
-          {renderReleasedFeedbackCard()}
+          {isEditingRevision && isReleased && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditingRevision(false);
+                setPart1Unlocked(false);
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--brand-text)] hover:underline"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('assignmentDetail.interactive.viewReleasedResults')}
+            </button>
+          )}
           {renderUnreleasedNotice()}
 
           {/* Brief, instructions, reference attachments */}
@@ -2168,7 +2246,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                             >
                               &ldquo;{ann.quote}&rdquo;
                             </span>
-                            <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
+                            {ann.comment && <p className="text-[var(--text-ink-2)]">{ann.comment}</p>}
                           </li>
                         ))}
                       </ul>
@@ -2644,7 +2722,6 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
           {/* Right: Student Hand-In / Released Grade & Feedback */}
           <div className="lg:col-span-5 space-y-5">
-            {renderReleasedFeedbackCard()}
             {renderUnreleasedNotice()}
 
             {/* Student Hand-In Box */}
@@ -2674,194 +2751,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   </span>
                 </div>
 
-                {/* Submission Mode Switcher: Typed | File | Audio */}
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[var(--bg-surface-3)]">
-                  {(
-                    [
-                      { id: 'typed', labelKey: 'assignmentDetail.tab.typed' },
-                      { id: 'file', labelKey: 'assignmentDetail.tab.file' },
-                      { id: 'audio', labelKey: 'assignmentDetail.tab.audio' },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setMode(m.id);
-                        setSubmitError(null);
-                      }}
-                      className={`relative py-1.5 rounded-md text-xs font-medium transition-colors ${
-                        mode === m.id
-                          ? 'text-[var(--text-ink)]'
-                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                      }`}
-                    >
-                      {mode === m.id && (
-                        <SlidingTabIndicator
-                          layoutId="assignment-submit-mode"
-                          className="rounded-md bg-[var(--bg-surface)] shadow-xs"
-                        />
-                      )}
-                      <span className="relative z-10">{t(m.labelKey)}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <form onSubmit={(e) => void handlePlainSubmit(e)} className="space-y-3.5">
-                  {mode === 'typed' && (
-                    <textarea
-                      rows={6}
-                      value={textResponse}
-                      onChange={(e) => {
-                        setTextResponse(e.target.value);
-                        setSubmitError(null);
-                      }}
-                      placeholder={t('assignmentDetail.responsePlaceholder')}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
-                    />
-                  )}
-
-                  {mode === 'file' && (
-                    <div className="space-y-2.5">
-                      <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
-                        <Upload className="w-5 h-5 text-[var(--brand-text)]" />
-                        <span className="text-center break-all">
-                          {attachmentName || t('assignmentDetail.choosePlaceholder')}
-                        </span>
-                        <input
-                          type="file"
-                          className="hidden"
-                          onChange={(e) => handlePickAttachmentFile(e.target.files?.[0])}
-                        />
-                      </label>
-                      {attachmentName && (
-                        <div className="flex items-center justify-between gap-2">
-                          {(attachmentFile || submission?.attachmentName === attachmentName) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (attachmentFile) {
-                                  openPreview({ kind: 'localFile', file: attachmentFile });
-                                } else if (submission) {
-                                  openPreview({
-                                    kind: 'submission',
-                                    submissionId: submission.id,
-                                    fileName: attachmentName,
-                                    fallbackText: submission.attachmentText || submission.textResponse,
-                                  });
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
-                            >
-                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                              {t('preview.action.preview')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={clearSelectedAttachment}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] ml-auto"
-                          >
-                            <X className="w-3.5 h-3.5" aria-hidden="true" />
-                            {t('assignmentDetail.interactive.clearAttachment')}
-                          </button>
-                        </div>
-                      )}
-                      <textarea
-                        rows={2}
-                        value={textResponse}
-                        onChange={(e) => setTextResponse(e.target.value)}
-                        placeholder={t('assignmentDetail.notePlaceholder')}
-                        className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
-                      />
-                    </div>
-                  )}
-
-                  {mode === 'audio' && (
-                    <div className="p-5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-center space-y-3">
-                      <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                        {Math.floor(audioSec / 60)}:{String(audioSec % 60).padStart(2, '0')}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        <button
-                          type="button"
-                          onClick={toggleRecording}
-                          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
-                            recording
-                              ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
-                              : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
-                          }`}
-                        >
-                          {recording ? (
-                            <Square className="w-3.5 h-3.5" />
-                          ) : (
-                            <Mic className="w-3.5 h-3.5" />
-                          )}
-                          {recording
-                            ? t('assignmentDetail.stopRecording')
-                            : capturedAudio
-                            ? t('assignmentDetail.reRecord')
-                            : t('assignmentDetail.startRecording')}
-                        </button>
-                        {capturedAudio && !recording && (
-                          <button
-                            type="button"
-                            onClick={audioRecorder.clear}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
-                          >
-                            <X className="w-3.5 h-3.5" aria-hidden="true" />
-                            {t('assignmentDetail.interactive.clearRecording')}
-                          </button>
-                        )}
-                      </div>
-                      {capturedAudio && !recording && capturedAudio.url && (
-                        <audio
-                          controls
-                          preload="metadata"
-                          src={capturedAudio.url}
-                          aria-label={t('assignmentDetail.audioPreviewLabel')}
-                          className="w-full max-w-md mx-auto"
-                        />
-                      )}
-                      {audioErrorText && (
-                        <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)]">
-                          {audioErrorText}
-                        </p>
-                      )}
-                      <p className="text-[11px] text-[var(--text-ink-3)]">
-                        {t('assignmentDetail.recordHint')}
-                      </p>
-                    </div>
-                  )}
-
-                  {submitError && (
-                    <div
-                      role="alert"
-                      className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/35 text-xs font-medium text-[var(--semantic-danger)] flex items-start gap-2"
-                    >
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                      <span>{submitError}</span>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={
-                      attemptsLeft === 0 ||
-                      submitting ||
-                      (mode === 'audio' && (recording || !capturedAudio || audioRecorder.isOverLimit))
-                    }
-                    className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 transition-colors"
-                  >
-                    {submitting
-                      ? t('assignmentDetail.interactive.submitting')
-                      : attemptsLeft === 0
-                      ? t('assignmentDetail.maxAttempts')
-                      : revisionsUsed > 0
-                      ? t('assignmentDetail.submitRevision', { number: revisionsUsed + 1 })
-                      : t('assignmentDetail.submit')}
-                  </button>
-                </form>
+                {renderPlainForm()}
 
                 {renderRevisionHistory()}
               </section>

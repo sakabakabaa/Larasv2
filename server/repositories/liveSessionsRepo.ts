@@ -1071,7 +1071,8 @@ function upsertPromotedAnnotation(
   list: TextAnnotation[],
   finding: AIDraftFinding,
   lecturerName: string,
-  nowIso: string
+  nowIso: string,
+  showToStudent = false
 ): TextAnnotation[] {
   const commentText = (
     finding.status === 'edited' && finding.editedComment ? finding.editedComment : finding.comment
@@ -1084,6 +1085,7 @@ function upsertPromotedAnnotation(
       quote: finding.quote,
       comment: commentText,
       aiComment: finding.comment,
+      ...(showToStudent ? { showToStudent } : {}),
       severity: finding.severity ?? nextList[existingIdx].severity ?? 'minor',
       author: lecturerName,
       updatedAt: nowIso,
@@ -1098,6 +1100,7 @@ function upsertPromotedAnnotation(
     author: lecturerName,
     createdAt: nowIso,
     aiComment: finding.comment,
+    ...(showToStudent ? { showToStudent } : {}),
     sourceFindingId: finding.id,
   });
   return nextList;
@@ -1440,7 +1443,7 @@ export async function reviewAiDraftFindingOnLiveAttempt(params: {
         const updatedFindings = findings.map((f) => {
           if (f.status !== 'pending') return f;
           const approvedFinding: AIDraftFinding = { ...f, status: 'approved' };
-          list = upsertPromotedAnnotation(list, approvedFinding, params.lecturerName, nowIso);
+          list = upsertPromotedAnnotation(list, approvedFinding, params.lecturerName, nowIso, true);
           return approvedFinding;
         });
         annotationsMap[elId] = list;
@@ -1467,7 +1470,7 @@ export async function reviewAiDraftFindingOnLiveAttempt(params: {
       if (params.action === 'approve') {
         const nextFinding: AIDraftFinding = { ...findings[idx], status: 'approved' };
         findings[idx] = nextFinding;
-        list = upsertPromotedAnnotation(list, nextFinding, params.lecturerName, nowIso);
+        list = upsertPromotedAnnotation(list, nextFinding, params.lecturerName, nowIso, true);
       } else if (params.action === 'edit') {
         const nextFinding: AIDraftFinding = {
           ...findings[idx],
@@ -1475,7 +1478,7 @@ export async function reviewAiDraftFindingOnLiveAttempt(params: {
           editedComment: (params.editedComment ?? findings[idx].comment).trim(),
         };
         findings[idx] = nextFinding;
-        list = upsertPromotedAnnotation(list, nextFinding, params.lecturerName, nowIso);
+        list = upsertPromotedAnnotation(list, nextFinding, params.lecturerName, nowIso, true);
       } else if (params.action === 'reject') {
         findings[idx] = { ...findings[idx], status: 'rejected' };
         list = list.filter((ann) => ann.sourceFindingId !== findings[idx].id);
