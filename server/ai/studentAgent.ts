@@ -348,6 +348,7 @@ export async function runStudentStudyAgent(
     messages,
     tools: activeTools,
     maxSteps: 5,
+    hasOtherResult: () => practiceArtifacts.length > 0,
     lecturerId: lecturerOwnerId,
     studentId: isStudent ? user.id : undefined,
     courseId,

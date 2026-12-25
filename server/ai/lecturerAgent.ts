@@ -1009,6 +1009,7 @@ export async function runLecturerAssistantAgent(params: {
     messages,
     tools: LECTURER_AGENT_TOOLS,
     maxSteps: 6,
+    hasOtherResult: () => proposedActions.length > 0,
     lecturerId: lecturer.id,
     signal,
     onToolCall: async (name, args) => {

@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { FunctionCallingConfigMode, GoogleGenAI, Type } from '@google/genai';
 import { fetchWithProviderGuard } from './ai/hostGuard.ts';
 import type { ProviderDnsLookup } from './ai/hostGuard.ts';
 import { resolveAiRoute } from './ai/routingResolver.ts';
@@ -98,6 +98,22 @@ function extractOpenAiTotalTokens(usage: unknown): number | undefined {
       : 0);
   return sum > 0 ? Math.round(sum) : undefined;
 }
+
+/**
+ * Models that think first spend this limit on thinking too, and answer with nothing once it is
+ * used up. So the caller's limit is for the answer, with room to think on top.
+ */
+const THINKING_TOKENS = 12_288;
+const outputTokenLimit = (answerTokens = 4096) =>
+  Math.min(32_768, Math.max(256, Math.round(answerTokens)) + THINKING_TOKENS);
+
+const emptyAnswerError = () =>
+  new AiProviderCallError(
+    'The AI gave no answer. Please try again.',
+    502,
+    'AI_INVALID_OUTPUT',
+    'AI provider returned an empty answer.'
+  );
 
 function classifyAiFailure(
   error: unknown,
@@ -212,7 +228,7 @@ export async function generateTextWithAI(options: {
             { type: 'image_url', image_url: { url: `data:${options.inlineAudioOrImage.mimeType};base64,${options.inlineAudioOrImage.data}` } },
           ] : options.prompt },
         ],
-        max_tokens: Math.max(256, Math.min(32768, Math.round(options.maxOutputTokens ?? 4096))),
+        max_tokens: outputTokenLimit(options.maxOutputTokens),
         ...(options.jsonSchema ? { response_format: { type: 'json_schema', json_schema: { name: 'response', strict: true, schema: options.jsonSchema } } } : {}),
       });
       const providerEndpoint = /\/chat\/completions\/?$/.test(provider.baseUrl)
@@ -321,7 +337,7 @@ export async function generateTextWithAI(options: {
             ...(options.jsonSchema
               ? { responseMimeType: 'application/json', responseSchema: options.jsonSchema }
               : {}),
-            maxOutputTokens: Math.max(256, Math.min(32768, Math.round(options.maxOutputTokens ?? 4096))),
+            maxOutputTokens: outputTokenLimit(options.maxOutputTokens),
           },
         });
         break;
@@ -391,13 +407,15 @@ export async function runAgenticChatWithAI(
     courseId?: string;
     signal?: AbortSignal;
     countRequest?: boolean;
+    /** True when a tool already produced something to show, so an answer without text is fine. */
+    hasOtherResult?: () => boolean;
   },
   transportDeps: { fetch?: typeof fetch; lookup?: ProviderDnsLookup; timeoutMs?: number } = {}
 ): Promise<{ text: string; modelUsed: string; providerName: string; toolsUsed: string[] }> {
   const aiRoute = `ai:${options.feature}`;
   let resolvedProviderId: string | null = null;
   const maxSteps = Math.max(1, Math.min(8, options.maxSteps ?? 5));
-  const timeoutSignal = AbortSignal.timeout(transportDeps.timeoutMs ?? 60_000);
+  const timeoutSignal = AbortSignal.timeout(transportDeps.timeoutMs ?? 120_000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
   const toolsUsed: string[] = [];
 
@@ -458,8 +476,8 @@ export async function runAgenticChatWithAI(
         const payload = JSON.stringify({
           model,
           messages: openAiMessages,
-          ...(openAiTools ? { tools: openAiTools, tool_choice: 'auto' } : {}),
-          max_tokens: 4096,
+          ...(openAiTools ? { tools: openAiTools, tool_choice: step === maxSteps - 1 ? 'none' : 'auto' } : {}),
+          max_tokens: outputTokenLimit(),
         });
 
         let resp: Response | null = null;
@@ -582,6 +600,7 @@ export async function runAgenticChatWithAI(
           courseId: options.courseId,
         }
       );
+      if (!out && !options.hasOtherResult?.()) throw emptyAnswerError();
       return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
     }
 
@@ -618,7 +637,10 @@ export async function runAgenticChatWithAI(
             config: {
               systemInstruction: options.systemInstruction,
               ...(geminiTools ? { tools: geminiTools } : {}),
-              maxOutputTokens: 4096,
+              ...(geminiTools && step === maxSteps - 1
+                ? { toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } } }
+                : {}),
+              maxOutputTokens: outputTokenLimit(),
             },
           });
           break;
@@ -700,6 +722,7 @@ export async function runAgenticChatWithAI(
         courseId: options.courseId,
       }
     );
+    if (!out && !options.hasOtherResult?.()) throw emptyAnswerError();
     return { text: out, modelUsed: model, providerName: provider.name, toolsUsed };
   } catch (error) {
     const callerCancelled = Boolean(options.signal?.aborted && !timeoutSignal.aborted);
