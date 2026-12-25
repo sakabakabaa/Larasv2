@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateTextWithAI } from '../aiService.ts';
+import { generateTextWithAI, runAgenticChatWithAI } from '../aiService.ts';
 
 test('OpenAI-compatible AI calls retry transient errors, honor aborts, skip 4xx retries, pass schemas and cap output', async () => {
   process.env.NODE_ENV = 'test';
@@ -61,6 +61,21 @@ test('OpenAI-compatible AI calls retry transient errors, honor aborts, skip 4xx 
     await assert.rejects(() => generateTextWithAI({
       lecturerId: 'ai-service-owner', feature: 'lecturerAssistant', systemInstruction: '', prompt: 'audio', inlineAudioOrImage: { mimeType: 'audio/wav', data: 'AA==' },
     }, { lookup, fetch: async () => { throw new Error('must not call transport'); } }), /does not support inline audio/);
+    // A chat leaves room to think, answers on its last step, and never returns an empty answer.
+    const sent: Array<Record<string, unknown>> = [];
+    const chat = (answer: string | null, hasOtherResult?: () => boolean) => runAgenticChatWithAI({
+      lecturerId: 'ai-service-owner', feature: 'lecturerAssistant', systemInstruction: '', messages: [{ role: 'user', text: 'nilai kosong' }],
+      tools: [{ name: 'read', description: '', parameters: { type: 'object', properties: {} } }], onToolCall: async () => ({ ok: true }), maxSteps: 2, hasOtherResult,
+    }, { lookup, fetch: async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ choices: [sent.length % 2 === 1
+        ? { message: { content: null, tool_calls: [{ id: 'c1', function: { name: 'read', arguments: '{}' } }] } }
+        : { finish_reason: answer ? 'stop' : 'length', message: { content: answer } }] });
+    } });
+    assert.equal((await chat('Ada 3 nilai kosong.')).text, 'Ada 3 nilai kosong.');
+    assert.deepEqual(sent.map((b) => [b.tool_choice, Number(b.max_tokens) >= 16_000]), [['auto', true], ['none', true]]);
+    await assert.rejects(() => chat(null), /no answer/);
+    assert.equal((await chat(null, () => true)).text, '');
   } finally {
     await closeDatabase();
     delete process.env.AI_KEY_ENCRYPTION_SECRET;
