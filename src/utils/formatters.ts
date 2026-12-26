@@ -1,4 +1,4 @@
-import { getFinalGrade } from '../shared/submissionRevisions';
+import { getFinalGrade, getOpenRevisionRequest } from '../shared/submissionRevisions';
 import { Assignment, Submission } from '../types/lms';
 import { api } from '../data/api';
 import { formatDate, formatDateTime, formatNumber, formatTime } from '../i18n/core';
@@ -56,6 +56,10 @@ export function getStudentAssignmentStatus(
   assignment: Assignment,
   submission?: Submission
 ): StatusDisplay {
+  // An open revision request puts the task back in the student's to-do list.
+  if (submission && getOpenRevisionRequest(submission)) {
+    return { label: t('formatters.status.revisionRequested'), tone: 'amber' };
+  }
   // Students only see grades after lecturer releases them
   const effScore = getEffectiveScore(submission);
   if (submission?.status === 'graded' && submission.released && effScore !== undefined) {

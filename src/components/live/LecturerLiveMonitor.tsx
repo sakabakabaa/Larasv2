@@ -269,8 +269,14 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         };
       case 'completed':
         return {
-          label: t('liveClass.lecturer.statusEnded'),
-          cls: 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] border-[var(--border-subtle)]',
+          label:
+            session.status === 'completed'
+              ? t('liveClass.lecturer.statusEnded')
+              : t('liveClass.lecturer.statusTimeEnded'),
+          cls:
+            session.status === 'completed'
+              ? 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] border-[var(--border-subtle)]'
+              : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/35',
           dot: false,
         };
       case 'cancelled':
@@ -412,7 +418,9 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     : isCancelled
     ? t('liveClass.lecturer.cancelClassAlreadyReason')
     : !isCompleted
-    ? t('liveClass.lecturer.releaseDisabledNotEnded')
+    ? windowInfo.displayStatus === 'completed'
+      ? t('liveClass.lecturer.releaseDisabledCloseFirst')
+      : t('liveClass.lecturer.releaseDisabledNotEnded')
     : null;
 
   const cancelDisabledReason = isCompleted

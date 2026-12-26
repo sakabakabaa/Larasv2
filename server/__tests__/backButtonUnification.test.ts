@@ -221,7 +221,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tEn
     ),
-    'DAF 101 · Files'
+    'DAF 101 · Lessons'
   );
   assert.equal(
     describeRouteForBack(
@@ -229,7 +229,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tEn
     ),
-    'Files'
+    'Lessons'
   );
 
   // assignment with and without title lookup
