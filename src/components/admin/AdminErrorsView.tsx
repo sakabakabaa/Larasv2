@@ -139,6 +139,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
   const [page, setPage] = useState(1);
 
   const [loading, setLoading] = useState(true);
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [errors, setErrors] = useState<ErrorEventDTO[]>([]);
   const [total, setTotal] = useState(0);
@@ -291,6 +292,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       setError(toApiError(err));
     } finally {
       setLoading(false);
+      setFirstLoadDone(true);
     }
   }, [buildQueryParams, role, setErrors24hCount]);
 
@@ -520,6 +522,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
         secondaryValue: item.warn,
       }));
   }, [errors, timePreset]);
+
+  // First load: one loader for the whole page, so the timeline cannot push the filters down later.
+  if (!firstLoadDone) return <LogoLoader label={t('adminErrors.loading')} />;
 
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4 pb-12 space-y-6">

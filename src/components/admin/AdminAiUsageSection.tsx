@@ -569,7 +569,7 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
         <div className="bento-card p-4 space-y-2">
           <p className="text-xs text-[var(--text-ink-3)]">{t('adminAiUsage.kpi.tokens')}</p>
           {loading && !data ? (
-            <div className="h-7 w-24 rounded bg-[var(--bg-surface-2)]" />
+            <div className="h-8 w-24 rounded bg-[var(--bg-surface-2)]" />
           ) : (
             <p
               className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums"
@@ -600,7 +600,7 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
         <div className="bento-card p-4 space-y-2">
           <p className="text-xs text-[var(--text-ink-3)]">{t('adminAiUsage.kpi.requests')}</p>
           {loading && !data ? (
-            <div className="h-7 w-20 rounded bg-[var(--bg-surface-2)]" />
+            <div className="h-8 w-20 rounded bg-[var(--bg-surface-2)]" />
           ) : (
             <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
               {formatNumber(data?.totals.requests ?? 0)}
@@ -630,7 +630,7 @@ export const AdminAiUsageSection: React.FC<AdminAiUsageSectionProps> = ({
             {isId ? 'Pengguna Aktif (Dosen & Mhs)' : 'Active Users (Lec & Stu)'}
           </p>
           {loading && !data ? (
-            <div className="h-7 w-16 rounded bg-[var(--bg-surface-2)]" />
+            <div className="h-8 w-16 rounded bg-[var(--bg-surface-2)]" />
           ) : (
             <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
               {formatNumber(data?.totals.activeLecturers ?? 0)}

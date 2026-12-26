@@ -325,6 +325,9 @@ export const AdminCoursesView: React.FC = () => {
     );
   }
 
+  // First load: one loader for the whole page, so the summary cannot push the filters down later.
+  if (rows === null && !error) return <LogoLoader label={t('states.loading.adminCourses')} />;
+
   const lastActivityText = (iso: string | null) => {
     const days = daysSince(iso);
     if (days === null) return t('adminCourses.activity.never');
@@ -697,9 +700,7 @@ export const AdminCoursesView: React.FC = () => {
 
       {error ? (
         <ErrorState error={error} onRetry={() => void load()} />
-      ) : rows === null ? (
-        <LogoLoader label={t('states.loading.adminCourses')} />
-      ) : visible.length === 0 ? (
+      ) : rows === null ? null : visible.length === 0 ? (
         <EmptyState
           title={t('adminCourses.empty.title')}
           description={rows.length === 0 ? t('adminCourses.empty.none') : t('adminCourses.empty.noMatch')}

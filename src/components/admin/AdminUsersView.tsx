@@ -88,6 +88,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
   const [users, setUsers] = useState<AdminUserDirectoryRowDTO[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [impersonateTarget, setImpersonateTarget] = useState<AuthUser | null>(null);
 
@@ -160,6 +161,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
       setError(toApiError(err));
     } finally {
       setLoading(false);
+      setFirstLoadDone(true);
     }
   }, [filters, role]);
 
@@ -251,9 +253,12 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'di
 
       {tab === 'roster' ? (
         <RosterManagerPanel onChanged={() => void loadDirectory()} />
+      ) : !firstLoadDone ? (
+        <LogoLoader label={t('adminUsers.loading')} />
       ) : (
         <div className="space-y-4">
-          {users.length > 0 && (() => {
+          {/* Stays in place when a search finds nobody, so the search box does not move */}
+          {!(error && users.length === 0) && (() => {
             const activeCount = users.filter((u) => u.status !== 'deactivated' && u.activated).length;
             const pendingCount = users.filter((u) => u.status !== 'deactivated' && !u.activated).length;
             const deactivatedCount = users.filter((u) => u.status === 'deactivated').length;

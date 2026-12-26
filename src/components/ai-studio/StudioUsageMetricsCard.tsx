@@ -60,20 +60,24 @@ export const StudioUsageMetricsCard: React.FC<StudioUsageMetricsCardProps> = ({
   if (loading && !usage) {
     return (
       <div
-        className="px-3.5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 space-y-2.5"
+        className="px-3.5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0"
         aria-busy="true"
       >
-        <div className="flex items-center justify-between">
-          <div className="h-3 w-24 rounded bg-[var(--bg-surface-2)]" />
-          <div className="h-3 w-12 rounded bg-[var(--bg-surface-2)]" />
+        {/* Same line heights as the loaded card, so the panel above it does not move */}
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="w-24 rounded bg-[var(--bg-surface-2)]">&nbsp;</span>
+          <span className="w-12 rounded bg-[var(--bg-surface-2)]">&nbsp;</span>
         </div>
-        <div className="space-y-1.5">
-          <div className="h-2.5 w-full rounded bg-[var(--bg-surface-2)]" />
-          <div className="h-1 w-full rounded-full bg-[var(--bg-surface-2)]" />
-        </div>
-        <div className="space-y-1.5">
-          <div className="h-2.5 w-full rounded bg-[var(--bg-surface-2)]" />
-          <div className="h-1 w-full rounded-full bg-[var(--bg-surface-2)]" />
+        <div className="mt-2.5 space-y-2">
+          {[0, 1].map((row) => (
+            <div key={row} className="space-y-1">
+              <div className="flex items-baseline text-[11px]">
+                <span className="w-full rounded bg-[var(--bg-surface-2)]">&nbsp;</span>
+                <span className="font-mono">&nbsp;</span>
+              </div>
+              <div className="h-1 w-full rounded-full bg-[var(--bg-surface-2)]" />
+            </div>
+          ))}
         </div>
       </div>
     );

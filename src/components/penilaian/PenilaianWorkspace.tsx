@@ -240,6 +240,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     Boolean(baseCourse),
     knownSections
   );
+  const [classesSeen, setClassesSeen] = useState(sectionsReady);
+  useEffect(() => {
+    if (sectionsReady) setClassesSeen(true);
+  }, [sectionsReady]);
   const { map: rosterClasses, status: rosterStatus } = useStudentClassesState(
     baseCourse?.id ?? '',
     Boolean(baseCourse)
@@ -1757,6 +1761,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         </div>
       </div>
     );
+  }
+
+  // First open: the class picker decides whether the header takes one or two lines, so wait for it.
+  if (!classesSeen && !sectionsReady) {
+    return <LogoLoader embedded={isEmbedded} label={t('states.loading.penilaian')} />;
   }
 
   return (

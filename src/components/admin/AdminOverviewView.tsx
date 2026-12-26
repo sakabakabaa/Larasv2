@@ -144,7 +144,7 @@ export const AdminOverviewView: React.FC = () => {
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4 pb-12 space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="min-h-5 flex flex-wrap items-center gap-2">
             <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
               {t('adminOverview.eyebrow')}
             </p>
