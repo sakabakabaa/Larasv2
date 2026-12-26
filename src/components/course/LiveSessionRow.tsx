@@ -423,13 +423,13 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                   required
                   value={editDate}
                   onChange={(e) => setEditDate(e.target.value)}
-                  className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs tabular-nums bg-[var(--bg-surface)] text-[var(--text-ink)]"
                 />
                 <TimeField
                   required
                   value={editStartTime}
                   onChange={(e) => setEditStartTime(e.target.value)}
-                  className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs tabular-nums bg-[var(--bg-surface)] text-[var(--text-ink)]"
                 />
               </div>
             </div>

@@ -23,6 +23,8 @@ import {
   buildCourseActionStrip,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
+  isDueWithinTwoDays,
+  pickNextLesson,
 } from '../shared/courseWorkspaceHelpers';
 import { formatJakartaTime24, getJakartaTodayIso } from '../shared/liveClassHelpers';
 import type { SectionSelection } from '../shared/penilaianSort';
@@ -312,12 +314,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     setCreatingLesson(true);
     try {
       const created = await addLesson(course.id, {
-        title: `Week ${week} Interactive Lesson`,
-        topic: topic?.trim() || 'Interactive Module',
+        title: t('courseOv.newLesson.title', { week }),
+        topic: topic?.trim() || t('courseOv.newLesson.topic'),
         week,
         type: 'reading',
         duration: '15 min',
-        summary: 'Built with the visual drag-and-drop lesson studio.',
+        summary: t('courseOv.newLesson.summary'),
         content: '',
       });
       if (!created) return;
@@ -388,9 +390,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   );
   const unfinishedInPast = folded.reduce((sum, w) => sum + w.materiCount - w.completedMateriCount, 0);
   const completedLessons = courseLessons.filter((l) => l.completed).length;
-  const nextLesson = courseLessons.find((l) => !l.completed) ?? null;
+  const nextLesson = pickNextLesson(courseLessons, overviewModel.currentWeekNumber);
   const liveNow = actionStrip.liveHighlight?.isLiveNow ? actionStrip.liveHighlight.session : null;
-  const dueTask = role === 'mahasiswa' ? actionStrip.dueHighlight : null;
+  // Later tasks are already in their week, so they do not need a card of their own yet
+  const dueTask =
+    role === 'mahasiswa' &&
+    actionStrip.dueHighlight &&
+    isDueWithinTwoDays(actionStrip.dueHighlight.assignment.dueDate, todayIso)
+      ? actionStrip.dueHighlight
+      : null;
   const toGradeCount = courseSubmissions.filter((s) => s.status === 'submitted').length;
   const unsharedCount = courseSubmissions.filter((s) => s.status === 'graded' && !s.released).length;
 

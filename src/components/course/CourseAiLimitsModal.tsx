@@ -108,7 +108,7 @@ export const CourseAiLimitsModal: React.FC<CourseAiLimitsModalProps> = ({ course
                 dailyMessageLimit: Math.max(1, Number(e.target.value) || 10),
               })
             }
-            className="w-16 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono-tabular text-xs"
+            className="w-16 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums text-xs"
           />
         </label>
       </div>

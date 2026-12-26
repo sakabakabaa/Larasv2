@@ -458,7 +458,7 @@ export const WeeklyScheduleModal: React.FC<WeeklyScheduleModalProps> = ({
                     setFieldErrors((prev) => (prev.time ? { ...prev, time: undefined } : prev));
                     setSubmitError(null);
                   }}
-                  className={`${INPUT_CLASS} font-mono-tabular`}
+                  className={`${INPUT_CLASS} tabular-nums`}
                 />
               </div>
               <div className="min-w-0 space-y-1">
@@ -476,7 +476,7 @@ export const WeeklyScheduleModal: React.FC<WeeklyScheduleModalProps> = ({
                     setFieldErrors((prev) => (prev.time ? { ...prev, time: undefined } : prev));
                     setSubmitError(null);
                   }}
-                  className={`${INPUT_CLASS} font-mono-tabular`}
+                  className={`${INPUT_CLASS} tabular-nums`}
                 />
               </div>
             </div>
@@ -535,7 +535,7 @@ export const WeeklyScheduleModal: React.FC<WeeklyScheduleModalProps> = ({
                     setFieldErrors((prev) => (prev.credits ? { ...prev, credits: undefined } : prev));
                     setSubmitError(null);
                   }}
-                  className={`${INPUT_CLASS} font-mono-tabular`}
+                  className={`${INPUT_CLASS} tabular-nums`}
                 />
                 <p className="text-[11px] text-[var(--text-ink-3)]">{t('weeklySchedule.creditsHint')}</p>
                 {fieldErrors.credits && (
@@ -552,7 +552,7 @@ export const WeeklyScheduleModal: React.FC<WeeklyScheduleModalProps> = ({
               {t('weeklySchedule.previewLabel')}
             </p>
             {previewLine ? (
-              <p className="text-xs sm:text-sm font-medium text-[var(--text-ink)] font-mono-tabular break-words">
+              <p className="text-xs sm:text-sm font-medium text-[var(--text-ink)] tabular-nums break-words">
                 {previewLine}
               </p>
             ) : (

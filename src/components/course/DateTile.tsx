@@ -59,10 +59,12 @@ export const MeetingTile: React.FC<MeetingTileProps> = ({ meeting, isNext, dayLa
     <li className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] p-2 pr-3 min-w-0">
       <DateTile dateIso={meeting.dateIso} tone={isNext ? 'accent' : 'neutral'} />
       <div className="min-w-0 flex-1">
-        {time && (
+        {time ? (
           <p className="text-[17px] leading-6 font-bold tracking-tight tabular-nums text-[var(--text-ink)] whitespace-nowrap">
             {time}
           </p>
+        ) : (
+          <p className="text-[13px] text-[var(--text-ink-3)]">{t('weeklyOv.meeting.noTime')}</p>
         )}
         {details.length > 0 && (
           <p className="text-xs text-[var(--text-ink-3)] truncate">{details.join(' · ')}</p>

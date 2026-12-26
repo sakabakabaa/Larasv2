@@ -95,7 +95,7 @@ export const AddStudentModal: React.FC<Props> = ({
             value={nim}
             onChange={(e) => setNim(e.target.value)}
             placeholder={t('sections.nimPlaceholder')}
-            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm font-mono text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm tabular-nums text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
           />
         </div>
 

@@ -5,6 +5,8 @@ import {
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
   groupLiveSessionsByWeek,
+  isDueWithinTwoDays,
+  pickNextLesson,
   resolveLecturerLiveAction,
 } from '../../src/shared/courseWorkspaceHelpers.ts';
 import type {
@@ -279,4 +281,27 @@ describe('resolveLecturerLiveAction', () => {
     assert.equal(action('live', '2026-09-08T03:30:00Z'), 'monitor');
     assert.equal(action('scheduled', '2026-09-07T03:00:00Z'), 'monitor');
   });
+});
+
+test('continue learning opens this week first, then older unfinished lessons, then what comes next', () => {
+  const w1 = makeLesson({ id: 'l-1', week: 1 });
+  const w4done = makeLesson({ id: 'l-4a', week: 4, completed: true });
+  const w4 = makeLesson({ id: 'l-4b', week: 4 });
+  const w5 = makeLesson({ id: 'l-5', week: 5 });
+
+  assert.equal(pickNextLesson([w1, w4done, w4, w5], 4)?.id, 'l-4b');
+  assert.equal(pickNextLesson([w5, w1, w4done], 4)?.id, 'l-1');
+  assert.equal(pickNextLesson([w4done, w5], 4)?.id, 'l-5');
+  assert.equal(pickNextLesson([w4done], 4), null);
+  // Without a current week (no semester dates, a holiday) the oldest unfinished lesson is next
+  assert.equal(pickNextLesson([w5, w4, w1], null)?.id, 'l-1');
+});
+
+test('a task gets the top card only when it is late or due within two days', () => {
+  const today = '2026-12-30';
+  assert.equal(isDueWithinTwoDays('2026-12-20', today), true);
+  assert.equal(isDueWithinTwoDays('2026-12-30', today), true);
+  assert.equal(isDueWithinTwoDays('2027-01-01', today), true);
+  assert.equal(isDueWithinTwoDays('2027-01-02', today), false);
+  assert.equal(isDueWithinTwoDays('', today), false);
 });
