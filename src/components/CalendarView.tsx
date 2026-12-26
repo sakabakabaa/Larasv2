@@ -684,7 +684,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         closePanelLabel={t('workspace.closePanel')}
         toolbar={
           <WorkspaceToolbar
-            steadyCenter
             leading={
               <>
                 <PanelToggle
@@ -721,7 +720,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   </button>
                 </div>
 
-                <ToolbarTitle as="h1" className="ml-0.5 w-[120px] sm:w-auto sm:min-w-[120px] sm:max-w-[240px] lg:max-w-[280px]">
+                <ToolbarTitle as="h1" className="ml-0.5 w-[128px] md:w-[168px] lg:w-auto lg:max-w-[280px]">
                   <CalendarHeadingFlip
                     headingKey={`${activePeriodKey}-${rangeHeading}`}
                     direction={navDirection}

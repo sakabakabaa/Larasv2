@@ -19,11 +19,6 @@ export interface WorkspaceToolbarProps {
    * so the trailing actions are never pushed out of view on narrow desktops.
    */
   fluid?: boolean;
-  /**
-   * Below lg, let the title give way so the center switch stays put when the title text changes.
-   * The title needs a fixed width on phones for the same reason.
-   */
-  steadyCenter?: boolean;
   ariaLabel?: string;
   className?: string;
 }
@@ -38,7 +33,6 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
   trailing,
   density = 'default',
   fluid = false,
-  steadyCenter = false,
   ariaLabel,
   className = '',
 }) => {
@@ -58,9 +52,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
           fluid
             ? 'flex-1 basis-0'
             : centerSymmetric
-            ? steadyCenter
-              ? 'shrink-0 sm:shrink sm:flex-1'
-              : 'shrink-0 lg:shrink lg:flex-1'
+            ? 'shrink-0 lg:shrink lg:flex-1'
             : 'shrink-0'
         }`}
       >
