@@ -68,7 +68,7 @@ import { resolvePathDeepLink } from '../../shared/navigation';
 import { api, generateRequestId } from '../../data/api';
 import { ClassFilterSelect, useClassSelectionLabel } from '../course/ClassFilterSelect';
 import { useCourseSections } from '../course/useCourseSections';
-import { useStudentClasses } from '../course/useStudentClasses';
+import { useStudentClassesState } from '../course/useStudentClasses';
 import {
   InspectorTabs,
   StatusPill,
@@ -189,8 +189,11 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
 
   const session = contextSession ?? fetchedSession;
 
-  const { sections: courseClasses } = useCourseSections(courseId, Boolean(courseId));
-  const studentClasses = useStudentClasses(courseId, Boolean(courseId));
+  const { sections: courseClasses, ready: classesReady } = useCourseSections(courseId, Boolean(courseId));
+  const { map: studentClasses, status: studentClassesStatus } = useStudentClassesState(
+    courseId,
+    Boolean(courseId)
+  );
   const classLabelOf = useClassSelectionLabel(courseClasses);
 
   // Course-scoped live sessions for toolbar session switcher
@@ -1093,12 +1096,14 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     );
   }
 
-  if (workspaceLoading || (loadingSession && !session)) {
-    return (
-      <div className="py-16 flex justify-center">
-        <LogoLoader label={t('common.loading')} />
-      </div>
-    );
+  // Wait for the classes too: they add a filter above the student list and decide who is in it.
+  if (
+    workspaceLoading ||
+    (loadingSession && !session) ||
+    !classesReady ||
+    studentClassesStatus === 'loading'
+  ) {
+    return <LogoLoader label={t('common.loading')} />;
   }
 
   if (!session) {

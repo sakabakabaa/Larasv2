@@ -385,7 +385,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   // Class (A/B) view: lecturers only. Students never get class data.
   const classEnabled = role === 'dosen';
   const classCourseId = courseFilter === 'all' ? activeAssignment?.courseId ?? '' : courseFilter;
-  const { sections: courseClasses } = useCourseSections(classCourseId, classEnabled && Boolean(classCourseId));
+  const { sections: courseClasses, ready: classesReady } = useCourseSections(classCourseId, classEnabled && Boolean(classCourseId));
   // A task for one class has nothing to filter; a class picked earlier must not empty the list.
   const hasClasses = classEnabled && courseClasses.length > 0 && !activeAssignment?.sectionId;
   const activeClass: SectionSelection = hasClasses
@@ -1766,6 +1766,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               hasClasses={hasClasses}
+              ready={classesReady}
               classValue={activeClass}
               onClassChange={handleClassChange}
               sections={courseClasses}

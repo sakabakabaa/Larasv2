@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowUpDown, ListFilter, Search, Users, X } from 'lucide-react';
 import { useT, type TKey } from '../../i18n';
 import type { ClassSection } from '../../data/api/types';
@@ -68,6 +68,8 @@ interface ParticipantRailFiltersProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   hasClasses: boolean;
+  /** False while the classes load: the filter row keeps its place but stays hidden, so its boxes do not move. */
+  ready: boolean;
   classValue: SectionSelection;
   onClassChange: (value: SectionSelection) => void;
   sections: readonly ClassSection[];
@@ -86,6 +88,7 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
   searchQuery,
   onSearchChange,
   hasClasses,
+  ready,
   classValue,
   onClassChange,
   sections,
@@ -96,6 +99,11 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
   onSortChange,
 }) => {
   const t = useT();
+  // Only for the first load; switching course later must not make the row disappear
+  const [shown, setShown] = useState(ready);
+  useEffect(() => {
+    if (ready) setShown(true);
+  }, [ready]);
   const classLabel = useClassSelectionLabel(sections);
   const classShort =
     classValue === 'all'
@@ -132,7 +140,7 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className={`flex items-center gap-1.5 ${shown ? '' : 'invisible'}`}>
         {hasClasses && (
           <RailSelectFace
             icon={<Users />}
