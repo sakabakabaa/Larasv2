@@ -16,7 +16,6 @@ import {
   deriveWeekDateRange,
   detectExamWeekKind,
   filterItemsByClassScope,
-  filterWeeklyOverviewWeeks,
   formatWeekDateRange,
   readSavedWeeklyClass,
   resolveInitialWeeklyClassSelection,
@@ -356,7 +355,7 @@ describe('classifyWeekStatus', () => {
   });
 });
 
-describe('buildWeeklyOverviewModel & filterWeeklyOverviewWeeks', () => {
+describe('buildWeeklyOverviewModel', () => {
   const rpsSections: CourseSection[] = [
     {
       id: 'rps-1',
@@ -527,20 +526,6 @@ describe('buildWeeklyOverviewModel & filterWeeklyOverviewWeeks', () => {
     // Week 3: upcoming UTS badge
     assert.equal(w3.status, 'upcoming');
     assert.equal(w3.examKind, 'uts');
-
-    // Filter chips
-    assert.deepEqual(
-      filterWeeklyOverviewWeeks(model.weeks, 'current').map((w) => w.week),
-      [2]
-    );
-    assert.deepEqual(
-      filterWeeklyOverviewWeeks(model.weeks, 'upcoming').map((w) => w.week),
-      [3]
-    );
-    assert.deepEqual(
-      filterWeeklyOverviewWeeks(model.weeks, 'has_tasks').map((w) => w.week),
-      [2]
-    );
   });
 
   it('builds single-class view with class-scoped items + course-wide items + shared lessons in date order', () => {
@@ -727,5 +712,42 @@ describe('resolveWeekMarker', () => {
     assert.equal(resolveWeekMarker(week('past', 2, true), 'dosen'), 'past');
     assert.equal(resolveWeekMarker(week('current', 2, false), 'dosen'), 'current');
     assert.equal(resolveWeekMarker(week('upcoming', 2, false), 'mahasiswa'), 'upcoming');
+  });
+});
+
+describe('week meetings in the overview', () => {
+  const classes: WeeklyClassSection[] = [
+    { id: 'sec-a', name: 'A', sortOrder: 0, meeting: { daysOfWeek: [2], startTime: '13:00', endTime: '15:30', room: 'R2' } },
+    { id: 'sec-b', name: 'B', sortOrder: 1 },
+  ];
+  const meetingsFor = (selection: string) =>
+    buildWeeklyOverviewModel({
+      role: 'dosen',
+      sections: [
+        { id: 's1', week: 1, title: 'Start', topic: '' } as CourseSection,
+        { id: 's2', week: 2, title: 'Ujian Tengah Semester', topic: '' } as CourseSection,
+      ],
+      lessons: [],
+      liveSessions: [],
+      attendanceSessions: [],
+      assignments: [],
+      submissions: [],
+      classSections: classes,
+      courseMeeting: { daysOfWeek: [1], startTime: '10:00', endTime: '11:20', room: 'R1' },
+      courseStartDate: '2026-09-07',
+      selection,
+      todayIso: '2026-09-08',
+    }).weeks.map((w) => w.meetings.map((m) => `${m.sectionName ?? '-'} ${m.dateIso} ${m.startTime} ${m.room}`));
+
+  it('names each class when all are shown, with the course time for a class without its own', () => {
+    assert.deepEqual(meetingsFor('all')[0], ['B 2026-09-07 10:00 R1', 'A 2026-09-08 13:00 R2']);
+  });
+
+  it('leaves the class name out when one class is selected', () => {
+    assert.deepEqual(meetingsFor('sec-a')[0], ['- 2026-09-08 13:00 R2']);
+  });
+
+  it('does not assume the usual time in an exam week', () => {
+    assert.deepEqual(meetingsFor('all')[1], []);
   });
 });
