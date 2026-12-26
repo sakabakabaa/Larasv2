@@ -723,7 +723,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
             ))}
           </Select>
 
-          <div className="bento-pill inline-flex items-center rounded-xl p-1 text-xs h-9">
+          <div className="bento-pill inline-flex items-center rounded-xl p-1 text-xs h-9 max-w-full overflow-x-auto no-scrollbar">
             {(
               [
                 { id: 'course', labelKey: 'analytics.tab.course', icon: BarChart3 },
