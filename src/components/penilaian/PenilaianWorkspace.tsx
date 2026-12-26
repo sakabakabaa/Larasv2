@@ -240,10 +240,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     Boolean(baseCourse),
     knownSections
   );
-  const [classesSeen, setClassesSeen] = useState(sectionsReady);
-  useEffect(() => {
-    if (sectionsReady) setClassesSeen(true);
-  }, [sectionsReady]);
   const { map: rosterClasses, status: rosterStatus } = useStudentClassesState(
     baseCourse?.id ?? '',
     Boolean(baseCourse)
@@ -1496,6 +1492,13 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   };
 
   const showSkeleton = (loadingOverrides || rosterLoading) && !classLedger;
+  // First open waits once, so the page appears whole instead of in steps. Inside a course the
+  // header is already known, so only the class list matters there.
+  const stillOpening = isEmbedded ? !sectionsReady : showSkeleton;
+  const [opened, setOpened] = useState(!stillOpening);
+  useEffect(() => {
+    if (!stillOpening) setOpened(true);
+  }, [stillOpening]);
 
   const hasWorkspaceOverlayOpen = Boolean(
     drawerStudentId ||
@@ -1763,9 +1766,9 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     );
   }
 
-  // First open: the class picker decides whether the header takes one or two lines, so wait for it.
-  if (!classesSeen && !sectionsReady) {
-    return <LogoLoader embedded={isEmbedded} label={t('states.loading.penilaian')} />;
+  // Inline on purpose: the full-screen loader covers the sidebar too, which looks like a hard blink.
+  if (!opened && stillOpening) {
+    return <LogoLoader embedded label={t('states.loading.penilaian')} minHeightClass="min-h-[50vh]" />;
   }
 
   return (
