@@ -1,30 +1,35 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BarChart2,
-  ClipboardCheck,
+  Check,
+  ChevronDown,
   Copy,
   FileScan,
   LayoutGrid,
-  Plus,
+  PencilLine,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Assignment, Course, StudentProfile } from '../types/lms';
-import {
-  formatDueLabel,
-  getStatusPillClasses,
-  getStudentAssignmentStatus,
-} from '../utils/formatters';
 import { countTaskStudents } from '../shared/taskClass';
-import { defaultAssignmentDueDate } from '../shared/assignmentBuilder';
+import {
+  groupLecturerTasks,
+  groupStudentTasks,
+  type LecturerTaskRow,
+  type StudentTaskRow,
+} from '../shared/courseTasks';
+import { isValidIsoDate } from '../shared/calendarLayout';
+import { formatJakartaTime24 } from '../shared/liveClassHelpers';
 import { api } from '../data/api';
 import { PaperExtractModal } from './grading/GradingModals';
-import { useT, type TKey } from '../i18n';
-import { AnimatedModal } from './motion';
+import { formatNumber, useI18n, type TKey } from '../i18n';
+import { AnimatedAccordion, AnimatedModal } from './motion';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
-import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
-import { useWorkspaceMinWidth } from './workspace/tokens';
+import { DateTile } from './course/DateTile';
+import { TASK_BUTTON_PRIMARY, TASK_BUTTON_QUIET, TaskRow, TaskTile } from './course/TaskRow';
+import { useCreateTaskDraft } from './course/useCreateTaskDraft';
 
 const CATEGORY_KEY: Record<string, TKey> = {
   Assignments: 'courseAsg.category.assignments',
@@ -35,6 +40,15 @@ const CATEGORY_KEY: Record<string, TKey> = {
   Final: 'courseAsg.category.final',
 };
 
+const LIST = 'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden';
+
+const TaskGroup: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <section>
+    <h2 className="mb-2 text-[13px] font-semibold text-[var(--text-ink-2)]">{title}</h2>
+    <ul className={LIST}>{children}</ul>
+  </section>
+);
+
 export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
     role,
@@ -42,27 +56,41 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     submissions,
     courseSectionsByCourse,
     studentSectionsByCourse,
-    getStudentSubmission,
-    getNeedsGradingQueue,
-    addAssignment,
+    currentStudent,
     submitAssignment,
     navigate,
     pushToast,
   } = useLMS();
-  const t = useT();
-  const builderFits = useWorkspaceMinWidth(DESKTOP_ONLY_MIN_WIDTH);
-  const [creating, setCreating] = useState(false);
+  const { t, locale } = useI18n();
+  const { createTaskDraft, creating } = useCreateTaskDraft(course);
 
-  // Defense-in-depth: students never see unpublished drafts
-  const courseAssignments = assignments.filter(
-    (a) => a.courseId === course.id && (role === 'dosen' || a.published)
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const [finishedOpen, setFinishedOpen] = useState(false);
+
+  const courseTasks = useMemo(() => assignments.filter((a) => a.courseId === course.id), [assignments, course.id]);
+  const lecturerTasks = useMemo(
+    () => groupLecturerTasks({ tasks: courseTasks, submissions, now }),
+    [courseTasks, submissions, now]
   );
+  // Students never see unpublished drafts, groupStudentTasks leaves them out
+  const studentTasks = useMemo(
+    () => groupStudentTasks({ tasks: courseTasks, submissions, studentId: currentStudent.id, now }),
+    [courseTasks, submissions, currentStudent.id, now]
+  );
+
+  const classes = courseSectionsByCourse[course.id] ?? [];
   const studentCountOf = (asg: Assignment) =>
     countTaskStudents(asg, course.enrolledCount, studentSectionsByCourse[course.id]);
-  const classNameOf = (asg: Assignment) =>
-    (courseSectionsByCourse[course.id] ?? []).find((s) => s.id === asg.sectionId)?.name;
-  const publishedCount = courseAssignments.filter((a) => a.published).length;
-  const draftCount = courseAssignments.length - publishedCount;
+  const classLabelOf = (asg: Assignment) => {
+    if (classes.length === 0) return null;
+    const own = classes.find((s) => s.id === asg.sectionId);
+    return own ? t('sections.label', { name: own.name }) : t('courseAsg.classAll');
+  };
 
   // Bulk Paper Submission modal (real server extraction & enrolled student match)
   const [paperAsg, setPaperAsg] = useState<Assignment | null>(null);
@@ -81,248 +109,258 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     });
   };
 
-  const handleCreateInBuilder = async () => {
-    if (creating) return;
-    if (!builderFits) {
-      pushToast(t('courseAsg.createDesktopOnly'), 'info');
-      return;
-    }
-    setCreating(true);
-    try {
-      const created = await addAssignment(course.id, {
-        title: t('courseAsg.untitledDraftTitle', { n: courseAssignments.length + 1 }),
-        category: 'Assignments',
-        dueDate: defaultAssignmentDueDate(),
-        dueTime: '23:59',
-        points: 100,
-        allowedAttempts: 2,
-        published: false,
-        brief: '',
-        instructions: [],
-        criteria: [],
-        elements: [],
-      });
-      if (!created) return;
-      navigate({
-        view: 'builder',
-        courseId: course.id,
-        targetType: 'assignment',
-        targetId: created.id,
-      });
-    } finally {
-      setCreating(false);
-    }
-  };
-
   if (role === 'admin') {
     return null;
   }
 
+  const openTask = (asg: Assignment) =>
+    navigate({ view: 'assignment', courseId: course.id, assignmentId: asg.id });
+  const openBuilder = (asg: Assignment) =>
+    navigate({ view: 'builder', courseId: course.id, targetType: 'assignment', targetId: asg.id });
+  const openGrading = (asg: Assignment) =>
+    navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id, assignmentId: asg.id });
+  const copyLink = (asg: Assignment) => {
+    void navigator.clipboard?.writeText(`${window.location.origin}/?tugas=${asg.publicToken}`);
+    pushToast(t('courseAsg.copied', { token: asg.publicToken }), 'success');
+  };
+
+  const timeLabel = (dueTime: string) =>
+    dueTime ? (
+      <b className="text-[13px] font-bold text-[var(--text-ink)]">{formatJakartaTime24(dueTime)}</b>
+    ) : null;
+  const categoryLabel = (asg: Assignment) =>
+    CATEGORY_KEY[asg.category] ? t(CATEGORY_KEY[asg.category]) : asg.category;
+  const dateLead = (dueDate: string, late = false) =>
+    isValidIsoDate(dueDate) ? (
+      <DateTile dateIso={dueDate} tone={late ? 'accent' : 'neutral'} />
+    ) : (
+      <TaskTile tone="neutral">–</TaskTile>
+    );
+
+  const renderLecturerRow = ({ task, handedIn, toGrade, unshared }: LecturerTaskRow) => {
+    const submissionCount = submissions.filter((s) => s.assignmentId === task.id).length;
+    if (!task.published) {
+      return (
+        <TaskRow
+          key={task.id}
+          lead={
+            <TaskTile tone="draft">
+              <PencilLine className="w-[18px] h-[18px]" aria-hidden="true" />
+            </TaskTile>
+          }
+          title={task.title}
+          meta={[t('courseTasks.draftHint')]}
+          onOpen={() => openBuilder(task)}
+          action={
+            <button type="button" onClick={() => openBuilder(task)} className={TASK_BUTTON_QUIET}>
+              {t('courseTasks.continueEdit')}
+            </button>
+          }
+          menu={<AssignmentActionsMenu assignment={task} submissionCount={submissionCount} variant="row" />}
+        />
+      );
+    }
+    const total = studentCountOf(task);
+    return (
+      <TaskRow
+        key={task.id}
+        lead={dateLead(task.dueDate)}
+        title={task.title}
+        meta={[timeLabel(task.dueTime), categoryLabel(task), classLabelOf(task)]}
+        progress={
+          <p className="mt-1 flex items-center gap-2 text-xs tabular-nums text-[var(--text-ink-3)]">
+            <span
+              className="hidden sm:block h-[5px] w-20 shrink-0 overflow-hidden rounded-full bg-[var(--bg-surface-3)]"
+              aria-hidden="true"
+            >
+              <span
+                className="block h-full rounded-full bg-[var(--text-ink-2)]"
+                style={{ width: `${total > 0 ? Math.min(100, (handedIn / total) * 100) : 0}%` }}
+              />
+            </span>
+            <span>
+              {t('courseTasks.handedIn', { submitted: handedIn, total })}
+              {unshared > 0 && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span className="whitespace-nowrap font-semibold text-[var(--semantic-warning)]">
+                    {t('courseTasks.unshared', { count: unshared })}
+                  </span>
+                </>
+              )}
+            </span>
+          </p>
+        }
+        onOpen={() => openTask(task)}
+        action={
+          toGrade > 0 ? (
+            <button type="button" onClick={() => openGrading(task)} className={TASK_BUTTON_PRIMARY}>
+              {t('courseTasks.grade', { count: toGrade })}
+            </button>
+          ) : unshared > 0 ? (
+            <button type="button" onClick={() => openGrading(task)} className={TASK_BUTTON_QUIET}>
+              {t('courseWs.todoReview')}
+            </button>
+          ) : undefined
+        }
+        menu={
+          <AssignmentActionsMenu
+            assignment={task}
+            submissionCount={submissionCount}
+            variant="row"
+            extraItems={[
+              { icon: LayoutGrid, label: t('courseTasks.edit'), onSelect: () => openBuilder(task) },
+              { icon: Copy, label: t('courseTasks.copyLink'), onSelect: () => copyLink(task) },
+              { icon: FileScan, label: t('courseAsg.paperScan'), onSelect: () => openPaperModal(task) },
+              { icon: BarChart2, label: t('courseAsg.insights'), onSelect: () => setInsightsAsg(task) },
+            ]}
+          />
+        }
+      />
+    );
+  };
+
+  const renderTodoRow = (row: StudentTaskRow) => {
+    const { task, daysLeft, isLate, isRevision } = row;
+    // A revision without its own due date keeps the old, passed date: showing it would mislead
+    const showDue = !isRevision || isLate || (daysLeft !== null && daysLeft >= 0);
+    const when = isLate ? (
+      <span className="font-semibold text-[var(--brand-text)]">
+        {daysLeft !== null && daysLeft < 0
+          ? t('courseTasks.lateDays', { count: -daysLeft })
+          : t('courseWs.stripOverdue')}
+      </span>
+    ) : daysLeft === 0 || daysLeft === 1 ? (
+      <span className="font-semibold text-[var(--semantic-warning)]">
+        {t(daysLeft === 0 ? 'weeklyOv.day.today' : 'weeklyOv.day.tomorrow')}
+      </span>
+    ) : daysLeft !== null ? (
+      t('courseTasks.daysLeft', { count: daysLeft })
+    ) : null;
+    return (
+      <TaskRow
+        key={task.id}
+        lead={
+          showDue ? (
+            dateLead(row.dueDate, isLate)
+          ) : (
+            <TaskTile tone="neutral">
+              <RotateCcw className="w-[18px] h-[18px]" aria-hidden="true" />
+            </TaskTile>
+          )
+        }
+        title={task.title}
+        meta={[
+          isRevision && (
+            <span className="font-semibold text-[var(--semantic-warning)]">{t('courseTasks.revision')}</span>
+          ),
+          showDue && !isLate && timeLabel(row.dueTime),
+          showDue && when,
+          !isLate && t('courseTasks.points', { points: task.points }),
+        ]}
+        onOpen={() => openTask(task)}
+        action={
+          isLate ? (
+            <button type="button" onClick={() => openTask(task)} className={TASK_BUTTON_PRIMARY}>
+              {t('courseTasks.handIn')}
+            </button>
+          ) : undefined
+        }
+      />
+    );
+  };
+
+  const renderDoneRow = ({ task, score, hasComment }: StudentTaskRow) => (
+    <TaskRow
+      key={task.id}
+      lead={
+        score !== null ? (
+          <TaskTile tone="success">
+            <span className="text-lg font-bold leading-5 tabular-nums">
+              {formatNumber(score, locale, { maximumFractionDigits: 1 })}
+            </span>
+            <span className="text-[11px] font-semibold leading-tight tabular-nums">/ {task.points}</span>
+          </TaskTile>
+        ) : (
+          <TaskTile tone="success">
+            <Check className="w-5 h-5" aria-hidden="true" />
+          </TaskTile>
+        )
+      }
+      title={task.title}
+      meta={[
+        score === null
+          ? t('courseTasks.waiting')
+          : t(hasComment ? 'courseTasks.hasComment' : 'courseTasks.graded'),
+      ]}
+      onOpen={() => openTask(task)}
+    />
+  );
+
+  const isDosen = role === 'dosen';
+  const isEmpty = isDosen
+    ? courseTasks.length === 0
+    : studentTasks.todo.length + studentTasks.done.length === 0;
+  const { pastUnfinished, open, drafts, finished } = lecturerTasks;
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('courseAsg.title')}</h2>
-          <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-            {t('courseAsg.published', { count: publishedCount, code: course.code })}
-            {role === 'dosen' && draftCount > 0
-              ? ` · ${t('courseAsg.draftCountSuffix', { count: draftCount })}`
-              : ''}
-          </p>
-        </div>
-        {role === 'dosen' && (
-          <button
-            type="button"
-            disabled={creating}
-            onClick={() => void handleCreateInBuilder()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            {t('courseAsg.newAssignment')}
-          </button>
-        )}
-      </div>
-
-      {courseAssignments.length === 0 ? (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center">
+      {isEmpty ? (
+        <div className={`${LIST} p-10 text-center`}>
           <p className="text-sm text-[var(--text-ink-2)]">{t('courseAsg.empty')}</p>
-          {role === 'dosen' && (
+          {isDosen && (
             <button
               type="button"
               disabled={creating}
-              onClick={() => void handleCreateInBuilder()}
-              className="mt-3 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+              onClick={() => void createTaskDraft()}
+              className={`${TASK_BUTTON_PRIMARY} mt-3 disabled:opacity-50`}
             >
               {t('courseAsg.newAssignmentPlus')}
             </button>
           )}
         </div>
-      ) : (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)] overflow-hidden">
-          {courseAssignments.map((asg) => {
-            const sub = getStudentSubmission(asg.id);
-            const status = getStudentAssignmentStatus(asg, sub);
-            const asgSubs = submissions.filter((s) => s.assignmentId === asg.id);
-            const submittedCount = asgSubs.filter(
-              (s) => s.status === 'submitted' || s.status === 'graded'
-            ).length;
-            const queueCount = getNeedsGradingQueue(course.id, asg.id).length;
-            const isDraft = !asg.published;
-
-            return (
-              <div
-                key={asg.id}
-                onClick={() =>
-                  isDraft && role === 'dosen'
-                    ? navigate({
-                        view: 'builder',
-                        courseId: course.id,
-                        targetType: 'assignment',
-                        targetId: asg.id,
-                      })
-                    : navigate({ view: 'assignment', courseId: course.id, assignmentId: asg.id })
-                }
-                className="p-4 sm:px-5 hover:bg-[var(--bg-surface-2)]/80 transition-colors cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-3"
+      ) : isDosen ? (
+        <>
+          {pastUnfinished.length > 0 && (
+            <TaskGroup title={t('courseTasks.pastUnfinished')}>{pastUnfinished.map(renderLecturerRow)}</TaskGroup>
+          )}
+          {open.length > 0 && <TaskGroup title={t('courseTasks.open')}>{open.map(renderLecturerRow)}</TaskGroup>}
+          {drafts.length > 0 && (
+            <TaskGroup title={t('courseTasks.drafts')}>{drafts.map(renderLecturerRow)}</TaskGroup>
+          )}
+          {finished.length > 0 && (
+            <div className={LIST}>
+              <button
+                type="button"
+                aria-expanded={finishedOpen}
+                onClick={() => setFinishedOpen((v) => !v)}
+                className="flex w-full items-center gap-3 px-4 py-3 min-h-12 text-left text-sm font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)]"
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] text-[11px] font-medium">
-                      {CATEGORY_KEY[asg.category] ? t(CATEGORY_KEY[asg.category]) : asg.category}
-                    </span>
-                    {role === 'dosen' && isDraft && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
-                        {t('courseAsg.draftBadge')}
-                      </span>
-                    )}
-                    <h3 className="text-sm font-semibold text-[var(--text-ink)] min-w-0">
-                      {/* No handler of its own: the click reaches the row, and the button makes it work by keyboard */}
-                      <button type="button" className="block max-w-full truncate text-left cursor-pointer">
-                        {asg.title}
-                      </button>
-                    </h3>
-                  </div>
-                  <p className="text-xs text-[var(--text-ink-3)] tabular-nums">
-                    {role === 'dosen' && classNameOf(asg) && `${t('sections.label', { name: classNameOf(asg)! })} · `}
-                    {t('courseAsg.dueLine', {
-                      due: formatDueLabel(asg.dueDate, asg.dueTime),
-                      points: asg.points,
-                      attempts: t('courseAsg.attemptsAllowed', { count: asg.allowedAttempts }),
-                    })}
-                  </p>
-                </div>
-
-                {role === 'mahasiswa' ? (
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${getStatusPillClasses(
-                        status.tone
-                      )}`}
-                    >
-                      {status.label}
-                    </span>
-                    <span className="text-xs font-medium text-[var(--brand-text)] whitespace-nowrap">
-                      {sub?.status === 'submitted' || sub?.status === 'graded'
-                        ? t('courseAsg.view')
-                        : t('courseAsg.handIn')}
-                    </span>
-                  </div>
-                ) : isDraft ? (
-                  <div
-                    className="flex flex-wrap items-center gap-2 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate({
-                          view: 'builder',
-                          courseId: course.id,
-                          targetType: 'assignment',
-                          targetId: asg.id,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap transition-colors"
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      {t('courseAsg.continueInBuilder')}
-                    </button>
-                    <AssignmentActionsMenu assignment={asg} submissionCount={asgSubs.length} variant="row" />
-                  </div>
-                ) : (
-                  <div
-                    className="flex flex-wrap items-center gap-2 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <span className="text-xs text-[var(--text-ink-2)] tabular-nums mr-1">
-                      {t('courseAsg.handedIn', { submitted: submittedCount, total: studentCountOf(asg) })}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate({
-                          view: 'builder',
-                          courseId: course.id,
-                          targetType: 'assignment',
-                          targetId: asg.id,
-                        })
-                      }
-                      title={t('courseAsg.openBuilder')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap transition-colors"
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      {t('courseAsg.builder')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.origin}/?tugas=${asg.publicToken}`;
-                        navigator.clipboard?.writeText(url);
-                        pushToast(t('courseAsg.copied', { token: asg.publicToken }), 'success');
-                      }}
-                      title={t('courseAsg.copyLink')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      {t('courseAsg.link')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openPaperModal(asg)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-                    >
-                      <FileScan className="w-3.5 h-3.5" />
-                      {t('courseAsg.paperScan')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInsightsAsg(asg)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-                    >
-                      <BarChart2 className="w-3.5 h-3.5" />
-                      {t('courseAsg.insights')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id, assignmentId: asg.id })
-                      }
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                        queueCount > 0
-                          ? 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
-                          : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]'
-                      }`}
-                    >
-                      <ClipboardCheck className="w-3.5 h-3.5" />
-                      {queueCount > 0 ? t('courseAsg.grade', { count: queueCount }) : t('courseAsg.review')}
-                    </button>
-                    <AssignmentActionsMenu assignment={asg} submissionCount={asgSubs.length} variant="row" />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                <span className="min-w-0 flex-1 tabular-nums">
+                  {t('courseTasks.finished', { count: finished.length })}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 text-[var(--text-ink-3)] transition-transform duration-200 ${
+                    finishedOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+              <AnimatedAccordion open={finishedOpen}>
+                <ul className="border-t border-[var(--border-subtle)]">{finished.map(renderLecturerRow)}</ul>
+              </AnimatedAccordion>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {studentTasks.todo.length > 0 && (
+            <TaskGroup title={t('courseTasks.todo')}>{studentTasks.todo.map(renderTodoRow)}</TaskGroup>
+          )}
+          {studentTasks.done.length > 0 && (
+            <TaskGroup title={t('courseTasks.done')}>{studentTasks.done.map(renderDoneRow)}</TaskGroup>
+          )}
+        </>
       )}
 
       {/* Real Paper Extraction & Enrolled Student Match Modal */}
@@ -381,11 +419,11 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   <p className="text-lg font-semibold text-[var(--text-ink)] tabular-nums">{rate}%</p>
                   <p className="text-[11px] text-[var(--text-ink-3)]">{t('courseAsg.submitted')}</p>
                 </div>
-                <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/80">
+                <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30">
                   <p className="text-lg font-semibold text-[var(--semantic-warning)] tabular-nums">{late.length}</p>
                   <p className="text-[11px] text-[var(--semantic-warning)]">{t('courseAsg.late')}</p>
                 </div>
-                <div className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30/80">
+                <div className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30">
                   <p className="text-lg font-semibold text-[var(--semantic-danger)] tabular-nums">{Math.max(0, missing)}</p>
                   <p className="text-[11px] text-[var(--semantic-danger)]">{t('courseAsg.missing')}</p>
                 </div>
