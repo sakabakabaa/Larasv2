@@ -6444,6 +6444,7 @@ export const en = {
   'weeklyOv.status.current': 'Current week',
   'weeklyOv.status.upcoming': 'Upcoming week',
   'weeklyOv.status.completed': 'Completed',
+  'weeklyOv.status.unfinished': 'Not finished',
   'weeklyOv.count.materi': '{count} materials',
   'weeklyOv.count.tugas': '{count} tasks',
   'weeklyOv.count.kuis': '{count} quizzes',

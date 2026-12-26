@@ -25,6 +25,7 @@ import {
   evaluateLiveSessionDateWarnings,
   type LiveSessionDateWarning,
 } from '../../shared/academicSchedule';
+import { resolveLecturerLiveAction } from '../../shared/courseWorkspaceHelpers';
 import { studentsInSection } from '../../shared/liveSessionAudience';
 import { sectionNameOf } from './useCourseSections';
 import { useI18n } from '../../i18n';
@@ -178,6 +179,7 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
   const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
   const win = computeLiveSessionWindow(session, now, localeKey);
   const released = isLiveResultsReleased(session, myAttempt);
+  const showResults = resolveLecturerLiveAction(session, now) === 'results';
   const sessionDuration = session.durationMinutes ?? 60;
   const sectionBadgeName =
     role === 'dosen' ? sectionNameOf(classSections, session.sectionId) : null;
@@ -317,9 +319,13 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                 onClick={() =>
                   navigate({ view: 'live_class', courseId: course.id, sessionId: session.id })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                  showResults
+                    ? 'border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                    : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
+                }`}
               >
-                {t('courseLive.monitor')}
+                {t(showResults ? 'courseLive.viewResults' : 'courseLive.monitor')}
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
               <button

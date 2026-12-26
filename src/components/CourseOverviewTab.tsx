@@ -33,6 +33,7 @@ import {
   buildCourseActionStrip,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
+  resolveLecturerLiveAction,
 } from '../shared/courseWorkspaceHelpers';
 import {
   computeLiveSessionWindow,
@@ -53,10 +54,13 @@ import {
   formatWeekDateRange,
   readSavedWeeklyClass,
   resolveInitialWeeklyClassSelection,
+  resolveOverviewClassSections,
+  resolveWeekMarker,
   writeSavedWeeklyClass,
   type WeeklyClassSection,
   type WeeklyFilterChip,
   type WeeklyOverviewWeek,
+  type WeekMarker,
 } from '../shared/weeklyOverview';
 import { getStatusPillClasses, getStudentAssignmentStatus } from '../utils/formatters';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
@@ -86,6 +90,28 @@ const FILTER_CHIPS: ReadonlyArray<{
   { id: 'upcoming', labelKey: 'weeklyOv.filter.upcoming' },
   { id: 'has_tasks', labelKey: 'weeklyOv.filter.hasTasks' },
 ];
+
+const WEEK_MARKER_LABELS: Record<
+  WeekMarker,
+  | 'weeklyOv.status.completed'
+  | 'weeklyOv.status.unfinished'
+  | 'weeklyOv.status.current'
+  | 'weeklyOv.status.past'
+  | 'weeklyOv.status.upcoming'
+> = {
+  done: 'weeklyOv.status.completed',
+  unfinished: 'weeklyOv.status.unfinished',
+  current: 'weeklyOv.status.current',
+  past: 'weeklyOv.status.past',
+  upcoming: 'weeklyOv.status.upcoming',
+};
+
+const WEEK_MARKER_DOTS: Record<Exclude<WeekMarker, 'done'>, string> = {
+  unfinished: 'border-2 border-[var(--semantic-warning)]',
+  current: 'bg-[var(--brand-action)] ring-4 ring-[var(--brand-tint)]',
+  past: 'bg-[var(--border-strong)]',
+  upcoming: 'border-2 border-[var(--border-strong)]',
+};
 
 export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   course,
@@ -129,18 +155,18 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   }, []);
 
   // Merge freshly fetched classSections with context courseSectionsByCourse to avoid initial flicker
-  const effectiveClassSections = useMemo<WeeklyClassSection[]>(() => {
-    if (classSections.length > 0) return classSections;
-    const cached = courseSectionsByCourse[course.id] ?? [];
-    return [...cached].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  }, [classSections, courseSectionsByCourse, course.id]);
-
-  const studentOwnSectionId = useMemo(
+  const ownClass =
+    role === 'mahasiswa' ? studentSectionsByCourse[course.id]?.[currentStudent.id] ?? null : null;
+  const studentOwnSectionId = ownClass?.sectionId ?? null;
+  const effectiveClassSections = useMemo<WeeklyClassSection[]>(
     () =>
-      role === 'mahasiswa'
-        ? studentSectionsByCourse[course.id]?.[currentStudent.id]?.sectionId ?? null
-        : null,
-    [role, studentSectionsByCourse, course.id, currentStudent.id]
+      resolveOverviewClassSections({
+        role,
+        sections:
+          classSections.length > 0 ? classSections : courseSectionsByCourse[course.id] ?? [],
+        ownClass,
+      }),
+    [role, classSections, courseSectionsByCourse, course.id, ownClass]
   );
 
   const sectionIdsKey = useMemo(
@@ -1003,6 +1029,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               const compactCounts = formatCompactCounts(week);
               const showClassLines = week.classLines.length > 0;
               const outcomesOpen = expandedOutcomes.has(week.week);
+              const marker = resolveWeekMarker(week, role);
+              const markerLabel = t(WEEK_MARKER_LABELS[marker]);
 
               return (
                 <div
@@ -1033,38 +1061,21 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0 flex-1">
-                        {/* Status dot (past / current / upcoming; student checkmark when all materi done) */}
+                        {/* Week marker: green only for a student who finished every material */}
                         <span
                           className="mt-1 w-4 h-4 flex items-center justify-center shrink-0"
-                          title={
-                            role === 'mahasiswa' && week.materiCount > 0 && week.isStudentCompleted
-                              ? t('weeklyOv.status.completed')
-                              : week.status === 'current'
-                              ? t('weeklyOv.status.current')
-                              : week.status === 'past'
-                              ? t('weeklyOv.status.past')
-                              : t('weeklyOv.status.upcoming')
-                          }
+                          title={markerLabel}
                         >
-                          {role === 'mahasiswa' && week.materiCount > 0 && week.isStudentCompleted ? (
+                          {marker === 'done' ? (
                             <CheckCircle2
                               className="w-4 h-4 text-[var(--semantic-success)]"
-                              aria-label={t('weeklyOv.status.completed')}
-                            />
-                          ) : week.status === 'current' ? (
-                            <span
-                              className="w-2.5 h-2.5 rounded-full bg-[var(--brand-action)] ring-4 ring-[var(--brand-tint)]"
-                              aria-label={t('weeklyOv.status.current')}
-                            />
-                          ) : week.status === 'past' ? (
-                            <span
-                              className="w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)]/75"
-                              aria-label={t('weeklyOv.status.past')}
+                              aria-label={markerLabel}
                             />
                           ) : (
                             <span
-                              className="w-2.5 h-2.5 rounded-full border-2 border-[var(--border-strong)] bg-transparent"
-                              aria-label={t('weeklyOv.status.upcoming')}
+                              role="img"
+                              aria-label={markerLabel}
+                              className={`w-2.5 h-2.5 rounded-full ${WEEK_MARKER_DOTS[marker]}`}
                             />
                           )}
                         </span>
@@ -1244,6 +1255,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                             const win = computeLiveSessionWindow(session, now, displayLocale);
                             const myAttempt = session.attempts[currentStudent.id];
                             const released = isLiveResultsReleased(session, myAttempt);
+                            const showResults = resolveLecturerLiveAction(session, now) === 'results';
 
                             return (
                               <div
@@ -1312,12 +1324,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                           })
                                         }
                                         className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                                          win.classWindowOpen
+                                          showResults
+                                            ? 'border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                                            : win.classWindowOpen
                                             ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]'
                                             : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
                                         }`}
                                       >
-                                        {t('courseLive.monitor')}
+                                        {t(showResults ? 'courseLive.viewResults' : 'courseLive.monitor')}
                                       </button>
                                     </>
                                   ) : (

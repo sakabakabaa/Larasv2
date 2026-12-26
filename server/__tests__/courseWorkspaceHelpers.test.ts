@@ -1,11 +1,13 @@
-import test from 'node:test';
+import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCourseActionStrip,
+  computeClassAverage,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
   groupLiveSessionsByWeek,
   resolveCoursePrimaryAction,
+  resolveLecturerLiveAction,
 } from '../../src/shared/courseWorkspaceHelpers.ts';
 import type {
   Announcement,
@@ -340,3 +342,37 @@ test('groupLiveSessionsByWeek partitions sessions by matching weekly group and s
   );
 });
 
+
+describe('computeClassAverage', () => {
+  const sub = (over: Partial<Submission>) =>
+    ({ id: 'x', courseId: 'c-1', status: 'graded', score: 80, ...over }) as Submission;
+
+  it('is null when nothing in the course is graded', () => {
+    assert.equal(computeClassAverage([], 'c-1'), null);
+    assert.equal(
+      computeClassAverage([sub({ status: 'submitted', score: undefined }), sub({ courseId: 'c-2' })], 'c-1'),
+      null
+    );
+  });
+
+  it('averages graded work and prefers the lecturer override', () => {
+    assert.equal(computeClassAverage([sub({ score: 80 }), sub({ score: 10, overrideScore: 90 })], 'c-1'), 85);
+  });
+});
+
+describe('resolveLecturerLiveAction', () => {
+  const live = { scheduledDate: '2026-09-08', startTime: '10:00', durationMinutes: 60 };
+  const action = (status: LiveClassSession['status'], nowIso: string) =>
+    resolveLecturerLiveAction({ ...live, status } as LiveClassSession, new Date(nowIso));
+
+  it('offers results once the class is over', () => {
+    assert.equal(action('completed', '2026-09-08T03:30:00Z'), 'results');
+    // Never closed by hand, but the time has passed (10:00 WIB + 60 min)
+    assert.equal(action('live', '2026-09-08T05:00:00Z'), 'results');
+  });
+
+  it('keeps monitoring before and during the class', () => {
+    assert.equal(action('live', '2026-09-08T03:30:00Z'), 'monitor');
+    assert.equal(action('scheduled', '2026-09-07T03:00:00Z'), 'monitor');
+  });
+});

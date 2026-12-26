@@ -29,6 +29,7 @@ import type {
   Lesson,
   LiveClassSession,
   SpecialWeek,
+  StudentSectionAssignment,
   Submission,
   UserRole,
 } from '../types/lms';
@@ -442,6 +443,35 @@ export function formatWeekDateRange(
     return `${sd} ${months[sm]}–${ed} ${months[em]}`;
   }
   return `${sd} ${months[sm]} ${sy}–${ed} ${months[em]} ${ey}`;
+}
+
+export type WeekMarker = 'done' | 'unfinished' | 'current' | 'past' | 'upcoming';
+
+/** Marker beside a week. A passed date alone never counts as done. */
+export function resolveWeekMarker(
+  week: Pick<WeeklyOverviewWeek, 'status' | 'materiCount' | 'isStudentCompleted'>,
+  role: UserRole
+): WeekMarker {
+  if (role === 'mahasiswa' && week.materiCount > 0) {
+    if (week.isStudentCompleted) return 'done';
+    if (week.status === 'past') return 'unfinished';
+  }
+  return week.status;
+}
+
+/** Classes used by the overview. Students never receive the class list, only their own class. */
+export function resolveOverviewClassSections(params: {
+  role: UserRole;
+  sections: readonly WeeklyClassSection[];
+  ownClass?: StudentSectionAssignment | null;
+}): WeeklyClassSection[] {
+  const { role, sections, ownClass } = params;
+  if (role === 'mahasiswa') {
+    return ownClass
+      ? [{ id: ownClass.sectionId, name: ownClass.sectionName, meeting: ownClass.meeting ?? null }]
+      : [];
+  }
+  return [...sections].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 }
 
 /** Classify a week as past, current, or upcoming relative to `todayIso`. */
