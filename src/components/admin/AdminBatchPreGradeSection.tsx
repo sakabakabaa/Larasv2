@@ -32,7 +32,8 @@ function formatTokens(value: number): string {
   return value.toLocaleString();
 }
 
-export const AdminBatchPreGradeSection: React.FC = () => {
+/** `after` is shown once this section has loaded, so it never gets pushed down. */
+export const AdminBatchPreGradeSection: React.FC<{ after?: React.ReactNode }> = ({ after }) => {
   const { t } = useI18n();
   const { pushToast } = useLMS();
   const [loading, setLoading] = useState(true);
@@ -126,6 +127,7 @@ export const AdminBatchPreGradeSection: React.FC = () => {
     : 0;
 
   return (
+    <>
     <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
       <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -434,5 +436,7 @@ export const AdminBatchPreGradeSection: React.FC = () => {
         ) : null}
       </div>
     </section>
+    {loading && !overview ? null : after}
+    </>
   );
 };

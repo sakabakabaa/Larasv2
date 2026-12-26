@@ -499,6 +499,9 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
     );
   }
 
+  // First load: one loader for the whole page, so the summary cannot push the filters down later.
+  if (summary === null && !error) return <LogoLoader label={t('adminSupport.loading')} />;
+
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-12 space-y-5">
       {/* Header */}

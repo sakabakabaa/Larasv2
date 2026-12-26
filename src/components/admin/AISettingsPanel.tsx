@@ -1156,8 +1156,7 @@ export const AISettingsPanel: React.FC = () => {
       {/* TAB 3: BATCH GRADING & QUALITY */}
       {activeTab === 'grading' && (
         <div className="space-y-6">
-          <AdminBatchPreGradeSection />
-          <AdminAgreementReportSection />
+          <AdminBatchPreGradeSection after={<AdminAgreementReportSection />} />
         </div>
       )}
     </div>

@@ -626,7 +626,7 @@ export const CourseRosterTab: React.FC<{
               ))}
             </Select>
             <span className="text-xs text-[var(--text-ink-3)] tabular-nums sm:ml-auto">
-              {!rosterPending && t('courseRoster.summary', { count: filteredStudents.length })}
+              {t('courseRoster.summary', { count: rosterPending ? course.enrolledCount : filteredStudents.length })}
             </span>
           </div>
 
@@ -708,7 +708,7 @@ export const CourseRosterTab: React.FC<{
               />
             </div>
           ) : (
-            <div className="overflow-x-auto w-full min-w-0 max-w-full">
+            <div className="relative overflow-x-auto w-full min-w-0 max-w-full">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                   <tr>
