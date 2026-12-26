@@ -155,7 +155,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const [scheduleLiveOpen, setScheduleLiveOpen] = useState(false);
   const [weeklyScheduleOpen, setWeeklyScheduleOpen] = useState(false);
   const [announcements, setAnnouncements] = useState<'closed' | 'list' | 'compose'>('closed');
-  const { sections: classSections, setListing: setClassSectionsListing } = useCourseSections(
+  const {
+    sections: classSections,
+    unassignedCount,
+    setListing: setClassSectionsListing,
+  } = useCourseSections(
     courseId,
     role === 'dosen'
   );
@@ -430,10 +434,14 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         {activeTab === 'tugas' && <CourseAssignmentsTab course={course} />}
         {activeTab === 'diskusi' && <CourseQATab course={course} />}
         {activeTab === 'mahasiswa' && role === 'dosen' && (
-          <CourseRosterTab course={course} initialSubTab={rosterSubTab} />
+          <CourseRosterTab
+            course={course}
+            initialSubTab={rosterSubTab}
+            knownSections={{ sections: classSections, unassignedCount }}
+          />
         )}
         {activeTab === 'berkas' && <CourseFilesView filterCourseId={course.id} embedded />}
-        {activeTab === 'nilai' && <CourseGradesTab course={course} />}
+        {activeTab === 'nilai' && <CourseGradesTab course={course} knownSections={{ sections: classSections, unassignedCount }} />}
         {activeTab === 'audit' && role === 'dosen' && <CourseAuditTab course={course} />}
       </div>
 

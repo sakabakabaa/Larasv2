@@ -79,6 +79,8 @@ import {
   type KomponenMainItem,
 } from '../../shared/penilaianComponents';
 import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
+import { listGradedClasses } from '../../shared/gradedClasses';
+import type { CourseSectionsListing } from '../../data/api/types';
 import { useCourseSections } from '../course/useCourseSections';
 import { useStudentClassesState } from '../course/useStudentClasses';
 import { runWithViewTransition } from '../../shared/viewTransition';
@@ -118,6 +120,8 @@ const RELEASE_ACTION_KEY: Record<GradeReleaseAction, TKey> = {
 export interface PenilaianWorkspaceProps {
   /** When set (Course > Nilai tab), locks to this course without the standalone course picker. */
   embeddedCourseId?: string;
+  /** Classes of the embedded course when the page already loaded them. */
+  knownSections?: CourseSectionsListing;
   initialCourseId?: string;
   initialSectionId?: string;
   initialTab?: PenilaianTab;
@@ -149,6 +153,7 @@ const weightSignature = (components: readonly AssessmentComponent[] | null | und
 
 export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   embeddedCourseId,
+  knownSections,
   initialCourseId,
   initialSectionId,
   initialTab = 'nilai',
@@ -230,14 +235,19 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [activeTab, setActiveTab] = useState<PenilaianTab>(initialTab);
   const [pickedSection, setPickedSection] = useState<SectionSelection>(initialSectionId || 'all');
   // Class sections & student section membership
-  const { sections, ready: sectionsReady } = useCourseSections(baseCourse?.id ?? '', Boolean(baseCourse));
+  const { sections, ready: sectionsReady } = useCourseSections(
+    baseCourse?.id ?? '',
+    Boolean(baseCourse),
+    knownSections
+  );
   const { map: rosterClasses, status: rosterStatus } = useStudentClassesState(
     baseCourse?.id ?? '',
     Boolean(baseCourse)
   );
   // Only the students enrolled in this course (the LMS list holds every student in the system).
   // If the roster could not be loaded, fall back to the full list instead of showing nothing.
-  const rosterLoading = Boolean(baseCourse) && rosterStatus === 'loading';
+  // Wait for the class list too: without it the grades of the wrong class would show first.
+  const rosterLoading = Boolean(baseCourse) && (rosterStatus === 'loading' || !sectionsReady);
   const courseId = baseCourse?.id ?? '';
   const studentClasses: StudentSectionMap = useMemo(
     () =>
@@ -263,19 +273,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     }
     return { total: courseStudents.length, unassigned, bySectionId };
   }, [courseStudents]);
-  const gradedClasses = useMemo(() => {
-    const listed = sections.filter((s) => (sectionCounts.bySectionId[s.id] ?? 0) > 0);
-    if (listed.length > 0) return listed;
-    // The class list failed to load; the students still carry their class.
-    const names = new Map<string, string>();
-    for (const s of courseStudents) if (s.sectionId) names.set(s.sectionId, s.sectionName ?? s.sectionId);
-    return [...names].map(([id, name], sortOrder) => ({
-      id,
-      name,
-      sortOrder,
-      studentCount: sectionCounts.bySectionId[id] ?? 0,
-    }));
-  }, [sections, sectionCounts, courseStudents]);
+  const gradedClasses = useMemo(() => listGradedClasses(sections, courseStudents), [sections, courseStudents]);
   const selectedSection: SectionSelection =
     gradedClasses.length === 0
       ? 'all'
@@ -1946,52 +1944,37 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         </div>
       )}
 
-      {/* 2. FIVE SMALL KPI CARDS */}
-      {kpis && (
+      {/* 2. FIVE SMALL KPI CARDS (their place is kept while grades load, so nothing jumps) */}
+      {(kpis || (showSkeleton && activeCourse.enrolledCount > 0)) && (
         <section
           aria-label="Grade book summary metrics"
           className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"
         >
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3">
-            <span className="text-[11px] font-medium text-[var(--text-ink-3)] block">
-              {t('penilaian.kpi.students')}
-            </span>
-            <p className="text-xl font-bold font-mono tabular-nums text-[var(--text-ink)] mt-0.5">
-              {kpis.studentCount}
-            </p>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3">
-            <span className="text-[11px] font-medium text-[var(--text-ink-3)] block">
-              {t('penilaian.kpi.average')}
-            </span>
-            <p className="text-xl font-bold font-mono tabular-nums text-[var(--text-ink)] mt-0.5">
-              {kpis.averagePct !== null ? kpis.averagePct.toFixed(1) : '-'}
-            </p>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3">
-            <span className="text-[11px] font-medium text-[var(--text-ink-3)] block">
-              {t('penilaian.kpi.highest')}
-            </span>
-            <p className="text-xl font-bold font-mono tabular-nums text-[var(--semantic-success)] mt-0.5">
-              {kpis.highestPct !== null ? kpis.highestPct.toFixed(1) : '-'}
-            </p>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3">
-            <span className="text-[11px] font-medium text-[var(--text-ink-3)] block">
-              {t('penilaian.kpi.lowest')}
-            </span>
-            <p className="text-xl font-bold font-mono tabular-nums text-[var(--semantic-warning)] mt-0.5">
-              {kpis.lowestPct !== null ? kpis.lowestPct.toFixed(1) : '-'}
-            </p>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3">
-            <span className="text-[11px] font-medium text-[var(--text-ink-3)] block">
-              {t('penilaian.kpi.incomplete')}
-            </span>
-            <p className="text-xl font-bold font-mono tabular-nums text-[var(--brand-text)] mt-0.5">
-              {kpis.incompleteCount}
-            </p>
-          </div>
+          {(
+            [
+              ['students', 'text-[var(--text-ink)]', kpis?.studentCount],
+              ['average', 'text-[var(--text-ink)]', kpis?.averagePct?.toFixed(1)],
+              ['highest', 'text-[var(--semantic-success)]', kpis?.highestPct?.toFixed(1)],
+              ['lowest', 'text-[var(--semantic-warning)]', kpis?.lowestPct?.toFixed(1)],
+              ['incomplete', 'text-[var(--brand-text)]', kpis?.incompleteCount],
+            ] as const
+          ).map(([key, tone, value]) => (
+            <div
+              key={key}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3"
+            >
+              <span className="text-[11px] font-medium text-[var(--text-ink-3)] block">
+                {t(`penilaian.kpi.${key}`)}
+              </span>
+              <p className={`text-xl font-bold font-mono tabular-nums mt-0.5 ${tone}`}>
+                {kpis ? (
+                  value ?? '-'
+                ) : (
+                  <span className="laras-skel-bone inline-block h-4 w-12 rounded-md align-middle" aria-hidden="true" />
+                )}
+              </p>
+            </div>
+          ))}
         </section>
       )}
 
@@ -2042,7 +2025,9 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         {/* Status line under tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
           <div className="flex flex-wrap items-center gap-2">
-            {isCoursePublished ? (
+            {showSkeleton ? (
+              <span className="laras-skel-bone h-[26px] w-32 rounded-lg" aria-hidden="true" />
+            ) : isCoursePublished ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 text-xs font-semibold text-[var(--semantic-success)]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {t('penilaian.release.publishedBadge')}

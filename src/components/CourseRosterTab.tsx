@@ -22,7 +22,7 @@ import {
   StudentLearningProfile,
 } from '../types/lms';
 import { ApiError, api, generateRequestId, getApi, toApiError, unwrapResult } from '../data/api';
-import type { ClassSection, EnrollStudentStatus } from '../data/api/types';
+import type { CourseSectionsListing, ClassSection, EnrollStudentStatus } from '../data/api/types';
 import { filterBySection, type PenilaianSortKey, type SectionSelection } from '../shared/penilaianSort';
 import {
   buildRosterView,
@@ -89,7 +89,9 @@ const ATTENDANCE_LABEL_KEY: Record<AttendanceStatus, TKey> = {
 export const CourseRosterTab: React.FC<{
   course: Course;
   initialSubTab?: 'roster' | 'attendance' | 'enrollment';
-}> = ({ course, initialSubTab }) => {
+  /** Classes the course page already loaded, so the filter is there from the start. */
+  knownSections?: CourseSectionsListing;
+}> = ({ course, initialSubTab, knownSections }) => {
   const {
     role,
     navigate,
@@ -123,9 +125,10 @@ export const CourseRosterTab: React.FC<{
   const isDesktop = useIsDesktop();
   const {
     sections,
+    unassignedCount,
     setListing: setSectionsListing,
     reload: reloadSections,
-  } = useCourseSections(course.id, role === 'dosen');
+  } = useCourseSections(course.id, role === 'dosen', knownSections);
   const [classFilter, setClassFilter] = useState<SectionSelection>('all');
   const [attClassFilter, setAttClassFilter] = useState<SectionSelection>('all');
   const [sortKey, setSortKey] = useState<PenilaianSortKey>('name-asc');
@@ -261,6 +264,13 @@ export const CourseRosterTab: React.FC<{
 
   const sectionIds = useMemo(() => sections.map((sec) => sec.id), [sections]);
   const hasSections = sections.length > 0;
+  const rosterPending = rosterLoading && enrolledStudents.length === 0;
+  // Until the list arrives, count what the course already knows instead of showing 0
+  const expectedCounts = {
+    all: course.enrolledCount,
+    unassigned: unassignedCount,
+    bySection: Object.fromEntries(sections.map((sec) => [sec.id, sec.studentCount])),
+  };
   const activeFilter = effectiveSectionSelection(classFilter, sectionIds);
   const rosterCounts = useMemo(() => countRosterBySection(enrolledStudents), [enrolledStudents]);
 
@@ -490,7 +500,7 @@ export const CourseRosterTab: React.FC<{
               />
             )}
             <span className="relative z-10">
-              {t('courseRoster.rosterTab', { count: enrolledStudents.length })}
+              {t('courseRoster.rosterTab', { count: rosterPending ? course.enrolledCount : enrolledStudents.length })}
             </span>
           </button>
           <button
@@ -600,7 +610,7 @@ export const CourseRosterTab: React.FC<{
                 value={activeFilter}
                 onChange={setClassFilter}
                 sections={sections}
-                counts={rosterCounts}
+                counts={rosterPending ? expectedCounts : rosterCounts}
               />
             )}
             <Select
@@ -616,7 +626,7 @@ export const CourseRosterTab: React.FC<{
               ))}
             </Select>
             <span className="text-xs text-[var(--text-ink-3)] tabular-nums sm:ml-auto">
-              {t('courseRoster.summary', { count: filteredStudents.length })}
+              {!rosterPending && t('courseRoster.summary', { count: filteredStudents.length })}
             </span>
           </div>
 
@@ -661,7 +671,7 @@ export const CourseRosterTab: React.FC<{
             </div>
           )}
 
-          {rosterLoading && enrolledStudents.length === 0 ? (
+          {rosterPending ? (
             <div className="p-4">
               <LoadingSkeleton variant="table" count={5} label={t('courseRoster.loadingList')} />
             </div>

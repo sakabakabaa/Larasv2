@@ -32,10 +32,13 @@ export function sectionNameOf(sections: readonly ClassSection[], id: string | nu
 
 /**
  * Loads the classes (A/B) of a course for a lecturer. Does nothing when `enabled`
- * is false, so students never request class data.
+ * is false, so students never request class data. Pass `known` when the page already has
+ * the classes: they show at once, and a fresh copy is still loaded.
  */
-export function useCourseSections(courseId: string, enabled: boolean) {
-  const [listing, setListing] = useState<CourseSectionsListing>(EMPTY);
+export function useCourseSections(courseId: string, enabled: boolean, known?: CourseSectionsListing) {
+  const [listing, setListing] = useState<CourseSectionsListing>(known ?? EMPTY);
+  const knownRef = useRef(known);
+  knownRef.current = known;
   const [loading, setLoading] = useState(false);
   // Course whose sections have been loaded; lets callers tell "still loading" from "no classes".
   const [loadedCourseId, setLoadedCourseId] = useState<string | null>(null);
@@ -57,10 +60,10 @@ export function useCourseSections(courseId: string, enabled: boolean) {
   }, [courseId, enabled]);
 
   useEffect(() => {
-    setListing(EMPTY);
+    setListing(knownRef.current ?? EMPTY);
     void reload();
   }, [reload]);
 
-  const ready = !enabled || loadedCourseId === courseId;
+  const ready = !enabled || loadedCourseId === courseId || Boolean(known && known.sections.length > 0);
   return { sections: listing.sections, unassignedCount: listing.unassignedCount, loading, ready, setListing, reload };
 }

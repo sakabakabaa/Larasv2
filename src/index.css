@@ -1085,6 +1085,11 @@ main:has([data-vt="grade-table"][aria-modal="true"]) {
     cursor: not-allowed;
   }
 
+  /* Keep room for the scrollbar, so short and long pages line up and nothing jumps sideways */
+  html:has(main[data-app-main]) {
+    scrollbar-gutter: stable;
+  }
+
   /* Thin overlay scrollbars (light and dark) */
   html,
   .overflow-auto,
