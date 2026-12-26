@@ -20,6 +20,8 @@ import {
   formatWeekDateRange,
   readSavedWeeklyClass,
   resolveInitialWeeklyClassSelection,
+  resolveOverviewClassSections,
+  resolveWeekMarker,
   writeSavedWeeklyClass,
   type WeeklyClassSection,
 } from '../weeklyOverview';
@@ -657,5 +659,73 @@ describe('course ?class= URL param round-trip', () => {
       ),
       true
     );
+  });
+});
+
+describe("a student's own class time", () => {
+  const courseMeeting = { daysOfWeek: [1, 3], startTime: '10:00', endTime: '11:20', room: 'R1' };
+  const ownClass = {
+    sectionId: 'sec-a',
+    sectionName: 'A',
+    meeting: { daysOfWeek: [2], startTime: '13:00', endTime: '15:30', room: 'R2' },
+  };
+  const weekLabel = (own: typeof ownClass | { sectionId: string; sectionName: string; meeting: null } | null) =>
+    buildWeeklyOverviewModel({
+      role: 'mahasiswa',
+      sections: [{ id: 's1', week: 1, title: 'Start', topic: '' } as CourseSection],
+      lessons: [],
+      liveSessions: [],
+      attendanceSessions: [],
+      assignments: [],
+      submissions: [],
+      classSections: resolveOverviewClassSections({ role: 'mahasiswa', sections: [], ownClass: own }),
+      courseMeeting,
+      courseStartDate: '2026-09-07',
+      selection: own?.sectionId ?? 'all',
+      todayIso: '2026-09-08',
+      locale: 'id',
+    }).weeks[0].meetingDayTimeLabel;
+
+  it('wins over the course default time', () => {
+    assert.equal(weekLabel(ownClass), 'Sel 13:00');
+  });
+
+  it('falls back to the course time when the class has none, or the student has no class', () => {
+    assert.equal(weekLabel({ ...ownClass, meeting: null }), 'Sen, Rab 10:00');
+    assert.equal(weekLabel(null), 'Sen, Rab 10:00');
+  });
+
+  it('keeps the class list and its order for lecturers', () => {
+    const sections: WeeklyClassSection[] = [
+      { id: 'sec-b', name: 'B', sortOrder: 1 },
+      { id: 'sec-a', name: 'A', sortOrder: 0 },
+    ];
+    assert.deepEqual(
+      resolveOverviewClassSections({ role: 'dosen', sections, ownClass }).map((s) => s.id),
+      ['sec-a', 'sec-b']
+    );
+  });
+});
+
+describe('resolveWeekMarker', () => {
+  const week = (status: 'past' | 'current' | 'upcoming', materiCount: number, isStudentCompleted: boolean) => ({
+    status,
+    materiCount,
+    isStudentCompleted,
+  });
+
+  it('shows a student done only when every material is done', () => {
+    assert.equal(resolveWeekMarker(week('past', 2, true), 'mahasiswa'), 'done');
+    assert.equal(resolveWeekMarker(week('past', 2, false), 'mahasiswa'), 'unfinished');
+  });
+
+  it('does not call an empty past week done or unfinished', () => {
+    assert.equal(resolveWeekMarker(week('past', 0, true), 'mahasiswa'), 'past');
+  });
+
+  it('never marks a week done for lecturers, only passed', () => {
+    assert.equal(resolveWeekMarker(week('past', 2, true), 'dosen'), 'past');
+    assert.equal(resolveWeekMarker(week('current', 2, false), 'dosen'), 'current');
+    assert.equal(resolveWeekMarker(week('upcoming', 2, false), 'mahasiswa'), 'upcoming');
   });
 });

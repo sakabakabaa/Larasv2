@@ -382,3 +382,20 @@ export function buildCourseActionStrip(params: {
     hasItems: Boolean(liveHighlight || dueHighlight || latestAnnouncement),
   };
 }
+
+/** Average score of graded work in a course, or null when nothing is graded yet. */
+export function computeClassAverage(submissions: readonly Submission[], courseId: string): number | null {
+  const graded = submissions.filter(
+    (s) => s.courseId === courseId && s.status === 'graded' && s.score !== undefined
+  );
+  if (graded.length === 0) return null;
+  const sum = graded.reduce((acc, s) => acc + (s.overrideScore ?? s.score ?? 0), 0);
+  return Math.min(100, Math.round(sum / graded.length));
+}
+
+export type LecturerLiveAction = 'monitor' | 'results';
+
+/** What a lecturer can do with a live class: follow it, or see its results once it is over. */
+export function resolveLecturerLiveAction(session: LiveClassSession, now: Date): LecturerLiveAction {
+  return computeLiveSessionWindow(session, now).isCompleted ? 'results' : 'monitor';
+}

@@ -6227,6 +6227,7 @@ export const de: Catalog = {
   "weeklyOv.status.current": "Aktuelle Woche",
   "weeklyOv.status.upcoming": "Kommend",
   "weeklyOv.status.completed": "Fertig",
+  "weeklyOv.status.unfinished": "Nicht fertig",
   "weeklyOv.count.materi": "{count} Materialien",
   "weeklyOv.count.tugas": "{count} Aufgaben",
   "weeklyOv.count.kuis": "{count} Quiz",

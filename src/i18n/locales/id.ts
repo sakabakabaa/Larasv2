@@ -6447,6 +6447,7 @@ export const id: Record<TranslationKey, string> = {
   'weeklyOv.status.current': 'Minggu berjalan',
   'weeklyOv.status.upcoming': 'Minggu mendatang',
   'weeklyOv.status.completed': 'Selesai',
+  'weeklyOv.status.unfinished': 'Belum selesai',
   'weeklyOv.count.materi': '{count} materi',
   'weeklyOv.count.tugas': '{count} tugas',
   'weeklyOv.count.kuis': '{count} kuis',

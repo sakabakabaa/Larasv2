@@ -26,7 +26,7 @@ import {
 import { useI18n } from '../i18n';
 import { SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
-import { resolveCoursePrimaryAction } from '../shared/courseWorkspaceHelpers';
+import { computeClassAverage, resolveCoursePrimaryAction } from '../shared/courseWorkspaceHelpers';
 import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 import { formatCourseTerm } from '../shared/courseOverview';
 
@@ -84,14 +84,10 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     [liveSessions, courseId]
   );
 
-  const classAvg = useMemo(() => {
-    const graded = submissions.filter(
-      (s) => s.courseId === courseId && s.status === 'graded' && s.score !== undefined
-    );
-    if (graded.length === 0) return 86;
-    const sum = graded.reduce((acc, s) => acc + (s.overrideScore ?? s.score ?? 0), 0);
-    return Math.min(100, Math.round(sum / graded.length));
-  }, [submissions, courseId]);
+  const classAvg = useMemo(
+    () => computeClassAverage(submissions, courseId),
+    [submissions, courseId]
+  );
 
   const studentPendingAssignmentsCount = useMemo(() => {
     if (role !== 'mahasiswa') return 0;
@@ -264,10 +260,14 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   <span className="font-mono-tabular">
                     {t('courseWs.statStudents', { count: course.enrolledCount })}
                   </span>
-                  <span>·</span>
-                  <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
-                    {t('courseWs.statAvg', { score: classAvg })}
-                  </span>
+                  {classAvg !== null && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+                        {t('courseWs.statAvg', { score: classAvg })}
+                      </span>
+                    </>
+                  )}
                 </>
               )}
             </div>
