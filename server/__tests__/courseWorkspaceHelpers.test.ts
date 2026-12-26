@@ -2,11 +2,9 @@ import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCourseActionStrip,
-  computeClassAverage,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
   groupLiveSessionsByWeek,
-  resolveCoursePrimaryAction,
   resolveLecturerLiveAction,
 } from '../../src/shared/courseWorkspaceHelpers.ts';
 import type {
@@ -126,83 +124,6 @@ test('getDefaultExpandedWeeks falls back cleanly when all lessons are completed 
     []
   );
   assert.deepEqual(getDefaultExpandedWeeks(allDone), [1]);
-});
-
-test('resolveCoursePrimaryAction prioritizes active live class, then next lesson / grading queue', () => {
-  // 2026-11-27 10:05 WIB == 2026-11-27T03:05:00Z
-  const duringLive = new Date('2026-11-27T03:05:00.000Z');
-  const afterLive = new Date('2026-11-27T06:00:00.000Z');
-  const liveSession = makeLiveSession();
-  const lessons = [
-    makeLesson({ id: 'l-1', week: 1, completed: true }),
-    makeLesson({ id: 'l-2', week: 2, completed: false }),
-  ];
-
-  assert.deepEqual(
-    resolveCoursePrimaryAction({
-      role: 'mahasiswa',
-      lessons,
-      liveSessions: [liveSession],
-      needsGradingCount: 0,
-      now: duringLive,
-    }),
-    { kind: 'join_live', sessionId: 'live-1', sessionTitle: 'Konversation A2' }
-  );
-
-  assert.deepEqual(
-    resolveCoursePrimaryAction({
-      role: 'dosen',
-      lessons,
-      liveSessions: [liveSession],
-      needsGradingCount: 4,
-      now: duringLive,
-    }),
-    { kind: 'monitor_live', sessionId: 'live-1', sessionTitle: 'Konversation A2' }
-  );
-
-  assert.deepEqual(
-    resolveCoursePrimaryAction({
-      role: 'mahasiswa',
-      lessons,
-      liveSessions: [liveSession],
-      needsGradingCount: 0,
-      now: afterLive,
-    }),
-    { kind: 'continue_lesson', lessonId: 'l-2', week: 2, lessonTitle: 'Lesson l-2' }
-  );
-
-  assert.deepEqual(
-    resolveCoursePrimaryAction({
-      role: 'mahasiswa',
-      lessons: [makeLesson({ id: 'l-1', week: 1, completed: true })],
-      liveSessions: [],
-      needsGradingCount: 0,
-      now: afterLive,
-    }),
-    { kind: 'practice' }
-  );
-
-  assert.deepEqual(
-    resolveCoursePrimaryAction({
-      role: 'dosen',
-      lessons,
-      liveSessions: [],
-      needsGradingCount: 3,
-      now: afterLive,
-    }),
-    { kind: 'grade_queue', count: 3 }
-  );
-
-  assert.deepEqual(
-    resolveCoursePrimaryAction({
-      role: 'dosen',
-      lessons,
-      liveSessions: [],
-      needsGradingCount: 0,
-      now: afterLive,
-    }),
-    { kind: 'add_lesson' }
-  );
 });
 
 test('buildCourseActionStrip surfaces live/due/announcement items and hides completely when empty', () => {
@@ -342,23 +263,6 @@ test('groupLiveSessionsByWeek partitions sessions by matching weekly group and s
   );
 });
 
-
-describe('computeClassAverage', () => {
-  const sub = (over: Partial<Submission>) =>
-    ({ id: 'x', courseId: 'c-1', status: 'graded', score: 80, ...over }) as Submission;
-
-  it('is null when nothing in the course is graded', () => {
-    assert.equal(computeClassAverage([], 'c-1'), null);
-    assert.equal(
-      computeClassAverage([sub({ status: 'submitted', score: undefined }), sub({ courseId: 'c-2' })], 'c-1'),
-      null
-    );
-  });
-
-  it('averages graded work and prefers the lecturer override', () => {
-    assert.equal(computeClassAverage([sub({ score: 80 }), sub({ score: 10, overrideScore: 90 })], 'c-1'), 85);
-  });
-});
 
 describe('resolveLecturerLiveAction', () => {
   const live = { scheduledDate: '2026-09-08', startTime: '10:00', durationMinutes: 60 };

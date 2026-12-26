@@ -227,7 +227,7 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                   : t('liveClass.lecturer.statusNotStarted')}
               </span>
               {showRpsWeekBadge && typeof session.rpsWeek === 'number' && (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold font-mono-tabular bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border border-[var(--semantic-info)]/25">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border border-[var(--semantic-info)]/25">
                   {t('courseLive.rpsWeekBadge', { week: session.rpsWeek })}
                 </span>
               )}
@@ -236,12 +236,12 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                   {t('sections.label', { name: sectionBadgeName })}
                 </span>
               )}
-              <span className="text-xs font-mono-tabular text-[var(--text-ink-3)] inline-flex items-center gap-1">
+              <span className="text-xs tabular-nums text-[var(--text-ink-3)] inline-flex items-center gap-1">
                 <Calendar className="w-3 h-3" aria-hidden="true" />
                 {formatJakartaDateShort(session.scheduledDate, localeKey)} ·{' '}
                 {formatJakartaTime24(session.startTime)}
               </span>
-              <span className="text-xs font-mono-tabular text-[var(--text-ink-3)] inline-flex items-center gap-1">
+              <span className="text-xs tabular-nums text-[var(--text-ink-3)] inline-flex items-center gap-1">
                 <Clock className="w-3 h-3" aria-hidden="true" />
                 {t('courseLive.durationMinutesShort', { minutes: sessionDuration })}
               </span>
@@ -447,7 +447,7 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => setEditDurationMinutes(preset)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-xs tabular-nums font-semibold border transition-colors ${
                       active
                         ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]'
                         : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
@@ -466,7 +466,7 @@ export const LiveSessionRow: React.FC<LiveSessionRowProps> = ({
                   aria-label={t('courseLive.durationCustomAria')}
                   value={editDurationMinutes}
                   onChange={(e) => setEditDurationMinutes(Number(e.target.value))}
-                  className="w-16 px-2 py-1 rounded-lg border border-[var(--border-strong)] text-xs font-mono-tabular bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  className="w-16 px-2 py-1 rounded-lg border border-[var(--border-strong)] text-xs tabular-nums bg-[var(--bg-surface)] text-[var(--text-ink)]"
                 />
                 <span className="text-[11px] text-[var(--text-ink-3)]">
                   {t('courseLive.minutesUnit')}

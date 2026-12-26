@@ -33,6 +33,7 @@ import type {
   Submission,
   UserRole,
 } from '../types/lms';
+import { buildWeekMeetings, type WeekMeeting, type WeekMeetingClass } from './weekMeetings';
 import type { SectionSelection } from './penilaianSort';
 import {
   addDaysIso,
@@ -47,7 +48,6 @@ import {
 import { diffDaysIso, isoWeekday1To7 } from './academicSchedule';
 import { getJakartaTodayIso } from './liveClassHelpers';
 
-export type WeeklyFilterChip = 'all' | 'current' | 'upcoming' | 'has_tasks';
 export type WeekStatus = 'past' | 'current' | 'upcoming';
 export type ExamWeekKind = 'uts' | 'uas' | null;
 export type WeekDateRangeSource = 'course_start' | 'class_session' | 'week_item';
@@ -144,6 +144,8 @@ export interface WeeklyOverviewWeek {
   assignments: Assignment[];
   agenda: WeeklyAgendaItem[];
   classLines: ClassWeekSummaryLine[];
+  /** Dated class meetings of this week, in order. */
+  meetings: WeekMeeting[];
   outcomeCodes: string[];
 }
 
@@ -924,6 +926,22 @@ export function buildWeeklyOverviewModel(params: BuildWeeklyOverviewParams): Wee
       ? classSections[0]
       : null;
 
+  // Class names are only worth showing when several classes share the view.
+  const meetingClasses: WeekMeetingClass[] =
+    selection === 'all' && classSections.length > 1
+      ? classSections.map((sec) => ({
+          id: sec.id,
+          name: sec.name,
+          meeting: hasConfiguredMeeting(sec.meeting) ? sec.meeting : courseMeeting,
+        }))
+      : [
+          {
+            id: activeSectionMeta?.id ?? null,
+            name: null,
+            meeting: hasConfiguredMeeting(activeSectionMeta?.meeting) ? activeSectionMeta?.meeting : courseMeeting,
+          },
+        ];
+
   const builtWeeks: WeeklyOverviewWeek[] = weekNumbers.map((week) => {
     const rpsSection = rpsByWeek.get(week);
     const weekLessons = lessonsByWeek.get(week) ?? [];
@@ -1148,6 +1166,15 @@ export function buildWeeklyOverviewModel(params: BuildWeeklyOverviewParams): Wee
       }
     }
 
+    const meetings = buildWeekMeetings({
+      week,
+      dateRange,
+      isExamWeek: examKind !== null,
+      classes: meetingClasses,
+      liveSessions: scopedLive,
+      attendanceSessions: scopedAtt,
+    });
+
     const outcomeCodes = dedupeStrings([
       ...(rpsSection?.cpmkCodes ?? []),
       ...(rpsSection?.subCpmkCodes ?? []),
@@ -1177,6 +1204,7 @@ export function buildWeeklyOverviewModel(params: BuildWeeklyOverviewParams): Wee
       assignments: scopedAsg,
       agenda,
       classLines,
+      meetings,
       outcomeCodes,
     };
   });
@@ -1195,22 +1223,4 @@ export function buildWeeklyOverviewModel(params: BuildWeeklyOverviewParams): Wee
     unlinkedLiveSessions: filterItemsByClassScope(allUnlinkedLive, selection),
     unlinkedAssignments: filterItemsByClassScope(allUnlinkedAssignments, selection),
   };
-}
-
-/** Apply the weekly overview filter chip. */
-export function filterWeeklyOverviewWeeks(
-  weeks: readonly WeeklyOverviewWeek[],
-  filter: WeeklyFilterChip
-): WeeklyOverviewWeek[] {
-  switch (filter) {
-    case 'current':
-      return weeks.filter((w) => w.isCurrent);
-    case 'upcoming':
-      return weeks.filter((w) => w.status === 'upcoming');
-    case 'has_tasks':
-      return weeks.filter((w) => w.hasTasks);
-    case 'all':
-    default:
-      return [...weeks];
-  }
 }

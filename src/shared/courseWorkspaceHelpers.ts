@@ -25,14 +25,6 @@ export interface WeeklyModuleGroup {
   hasCurrentLesson: boolean;
 }
 
-export type CoursePrimaryAction =
-  | { kind: 'join_live'; sessionId: string; sessionTitle: string }
-  | { kind: 'monitor_live'; sessionId: string; sessionTitle: string }
-  | { kind: 'continue_lesson'; lessonId: string; week: number; lessonTitle: string }
-  | { kind: 'practice' }
-  | { kind: 'grade_queue'; count: number }
-  | { kind: 'add_lesson' };
-
 export interface LiveStripHighlight {
   session: LiveClassSession;
   window: LiveSessionWindowInfo;
@@ -172,64 +164,6 @@ export function getDefaultExpandedWeeks(
 
   const firstWithLessons = groups.find((g) => g.lessons.length > 0);
   return [firstWithLessons ? firstWithLessons.week : groups[0].week];
-}
-
-/**
- * Resolve the single highest-priority contextual CTA for the slim Kelas header.
- */
-export function resolveCoursePrimaryAction(params: {
-  role: UserRole;
-  lessons: Lesson[];
-  liveSessions: LiveClassSession[];
-  needsGradingCount: number;
-  now?: Date;
-  locale?: 'id' | 'en';
-}): CoursePrimaryAction {
-  const { role, lessons, liveSessions, needsGradingCount, now = new Date(), locale = 'id' } = params;
-
-  const activeLive = liveSessions.find(
-    (s) => computeLiveSessionWindow(s, now, locale).classWindowOpen
-  );
-
-  if (role === 'dosen') {
-    if (activeLive) {
-      return {
-        kind: 'monitor_live',
-        sessionId: activeLive.id,
-        sessionTitle: activeLive.title,
-      };
-    }
-    if (needsGradingCount > 0) {
-      return {
-        kind: 'grade_queue',
-        count: needsGradingCount,
-      };
-    }
-    return { kind: 'add_lesson' };
-  }
-
-  if (activeLive) {
-    return {
-      kind: 'join_live',
-      sessionId: activeLive.id,
-      sessionTitle: activeLive.title,
-    };
-  }
-
-  const nextLesson = [...lessons]
-    .sort((a, b) => a.week - b.week)
-    .find((l) => !l.completed);
-
-  if (nextLesson) {
-    return {
-      kind: 'continue_lesson',
-      lessonId: nextLesson.id,
-      week: nextLesson.week,
-      lessonTitle: nextLesson.title,
-    };
-  }
-
-  return { kind: 'practice' };
 }
 
 function parseAssignmentDueMs(assignment: Pick<Assignment, 'dueDate' | 'dueTime'>): number | null {
@@ -381,16 +315,6 @@ export function buildCourseActionStrip(params: {
     totalAnnouncements: announcements.length,
     hasItems: Boolean(liveHighlight || dueHighlight || latestAnnouncement),
   };
-}
-
-/** Average score of graded work in a course, or null when nothing is graded yet. */
-export function computeClassAverage(submissions: readonly Submission[], courseId: string): number | null {
-  const graded = submissions.filter(
-    (s) => s.courseId === courseId && s.status === 'graded' && s.score !== undefined
-  );
-  if (graded.length === 0) return null;
-  const sum = graded.reduce((acc, s) => acc + (s.overrideScore ?? s.score ?? 0), 0);
-  return Math.min(100, Math.round(sum / graded.length));
 }
 
 export type LecturerLiveAction = 'monitor' | 'results';

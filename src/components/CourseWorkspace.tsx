@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ClipboardCheck,
-  Play,
+  CalendarClock,
+  ClipboardList,
+  Ellipsis,
+  FileText,
+  Megaphone,
   Plus,
   Radio,
-  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
@@ -17,6 +19,9 @@ import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
 import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
+import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
+import { WeeklyScheduleModal } from './course/WeeklyScheduleModal';
+import { useCourseSections } from './course/useCourseSections';
 import {
   ErrorState,
   ForbiddenState,
@@ -24,9 +29,8 @@ import {
   NotFoundState,
 } from './states';
 import { useI18n } from '../i18n';
-import { SlidingTabIndicator } from './motion';
+import { AnimatedPopover, SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
-import { computeClassAverage, resolveCoursePrimaryAction } from '../shared/courseWorkspaceHelpers';
 import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 import { formatCourseTerm } from '../shared/courseOverview';
 
@@ -38,6 +42,85 @@ interface CourseWorkspaceProps {
   rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
 }
 
+const ICON_BUTTON =
+  'relative inline-flex items-center justify-center w-11 h-11 sm:w-10 sm:h-10 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors';
+
+interface HeaderMenuItem {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  onSelect: () => void;
+}
+
+/** Button that opens a short list of actions. Closes on outside click, Escape, or a choice. */
+const HeaderMenu: React.FC<{
+  label: string;
+  className: string;
+  items: HeaderMenuItem[];
+  children: React.ReactNode;
+}> = ({ label, className, items, children }) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={className}
+      >
+        {children}
+      </button>
+      <AnimatedPopover
+        open={open}
+        placement="bottom-right"
+        role="menu"
+        ariaLabel={label}
+        className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 p-1"
+      >
+        {items.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              item.onSelect();
+            }}
+            className="flex w-full items-center gap-2.5 min-h-10 rounded-lg px-3 text-left text-[13px] font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+          >
+            <item.icon className="w-4 h-4 shrink-0 text-[var(--text-ink-3)]" />
+            {item.label}
+          </button>
+        ))}
+      </AnimatedPopover>
+    </div>
+  );
+};
+
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   courseId,
   activeTab,
@@ -47,18 +130,17 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const {
     role,
     academicTerms,
-    lessons,
     assignments,
     submissions,
     liveSessions,
     files,
+    announcements: allAnnouncements,
+    studentSectionsByCourse,
     currentStudent,
     workspaceLoading,
     workspaceError,
     refreshWorkspace,
     getCourseById,
-    getCourseProgress,
-    getCourseStudentAverage,
     getNeedsGradingQueue,
     navigate,
     goBack,
@@ -68,25 +150,30 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
   const [aiLimitsOpen, setAiLimitsOpen] = useState(false);
   const [addLessonSignal, setAddLessonSignal] = useState(0);
+  const [scheduleLiveOpen, setScheduleLiveOpen] = useState(false);
+  const [weeklyScheduleOpen, setWeeklyScheduleOpen] = useState(false);
+  const [announcements, setAnnouncements] = useState<'closed' | 'list' | 'compose'>('closed');
+  const { sections: classSections, setListing: setClassSectionsListing } = useCourseSections(
+    courseId,
+    role === 'dosen'
+  );
+
+  useEffect(() => {
+    setScheduleLiveOpen(false);
+    setWeeklyScheduleOpen(false);
+    setAnnouncements('closed');
+  }, [courseId]);
 
   const course = getCourseById(courseId);
-
-  const courseLessons = useMemo(
-    () =>
-      lessons
-        .filter((l) => l.courseId === courseId)
-        .sort((a, b) => a.week - b.week),
-    [lessons, courseId]
-  );
 
   const courseLiveSessions = useMemo(
     () => liveSessions.filter((s) => s.courseId === courseId),
     [liveSessions, courseId]
   );
 
-  const classAvg = useMemo(
-    () => computeClassAverage(submissions, courseId),
-    [submissions, courseId]
+  const courseAnnouncements = useMemo(
+    () => allAnnouncements.filter((a) => a.courseId === courseId),
+    [allAnnouncements, courseId]
   );
 
   const studentPendingAssignmentsCount = useMemo(() => {
@@ -141,52 +228,21 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     );
   }
 
-  const prog = getCourseProgress(course.id);
   const queueCount = getNeedsGradingQueue(course.id).length;
   const liveCount = courseLiveSessions.filter(
     (s) => computeLiveSessionWindow(s, new Date(), displayLocale).classWindowOpen
   ).length;
-  const studentAvg = getCourseStudentAverage(course.id);
-  const remainingLessons = courseLessons.filter((l) => !l.completed).length;
+  const ownClassName =
+    role === 'mahasiswa'
+      ? studentSectionsByCourse[course.id]?.[currentStudent.id]?.sectionName ?? null
+      : null;
+  const unreadAnnouncements =
+    role === 'mahasiswa' ? courseAnnouncements.filter((a) => a.unread).length : 0;
 
-  const primaryAction = resolveCoursePrimaryAction({
-    role,
-    lessons: courseLessons,
-    liveSessions: courseLiveSessions,
-    needsGradingCount: queueCount,
-    locale: displayLocale,
-  });
-
-  const handlePrimaryAction = () => {
-    switch (primaryAction.kind) {
-      case 'join_live':
-      case 'monitor_live':
-        navigate({
-          view: 'live_class',
-          courseId: course.id,
-          sessionId: primaryAction.sessionId,
-        });
-        break;
-      case 'continue_lesson':
-        navigate({
-          view: 'lesson',
-          courseId: course.id,
-          lessonId: primaryAction.lessonId,
-        });
-        break;
-      case 'practice':
-        navigate({ view: 'latihan', courseId: course.id });
-        break;
-      case 'grade_queue':
-        navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id });
-        break;
-      case 'add_lesson':
-        if (activeTab !== 'materi') {
-          navigate({ view: 'course', courseId: course.id, tab: 'materi' });
-        }
-        setAddLessonSignal((n) => n + 1);
-        break;
-    }
+  /** Lessons and live classes are added inside the Materi tab. */
+  const openInMateri = (action: () => void) => {
+    if (activeTab !== 'materi') navigate({ view: 'course', courseId: course.id, tab: 'materi' });
+    action();
   };
 
   const tugasBadgeCount = role === 'dosen' ? queueCount : studentPendingAssignmentsCount;
@@ -201,145 +257,94 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
   return (
     <div className="max-w-6xl w-full min-w-0 mx-auto px-4 sm:px-8 pt-4 pb-12 space-y-4">
-      {/* 1. Slim Course Header with Inline Tabular Stats & Contextual Next-Up CTA */}
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-        <div className="flex items-start sm:items-center gap-3 min-w-0">
-          <BackButton
-            fallback={{ view: 'kelas' }}
-            variant="icon"
-            className="mt-0.5 sm:mt-0"
-          />
-
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-ink)] truncate leading-tight">
-              {course.title}
-            </h1>
-
-            {/* Single-line inline course metadata + tabular stats (zero floating pills) */}
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-ink-3)]">
-              <span className="font-semibold text-[var(--text-ink-2)]">{course.code}</span>
-              <span>·</span>
-              <span>{formatCourseTerm(course, academicTerms)}</span>
-              {course.curriculumSemester ? (
-                <>
-                  <span>·</span>
-                  <span>{t('coursesDir.curriculumSemesterOption', { n: course.curriculumSemester })}</span>
-                </>
-              ) : null}
-
-              {role === 'mahasiswa' ? (
-                <>
-                  <span>·</span>
-                  <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[var(--text-ink-2)]">
-                    <span className="w-12 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden inline-block align-middle">
-                      <span
-                        className="block h-full rounded-full bg-[var(--brand-action)]"
-                        style={{ width: `${prog.percent}%` }}
-                      />
-                    </span>
-                    <span>{t('courseWs.statDone', { percent: prog.percent })}</span>
-                  </span>
-                  <span>·</span>
-                  <span className="font-mono-tabular">
-                    {remainingLessons > 0
-                      ? t('courseWs.leftCount', { count: remainingLessons })
-                      : t('courseWs.statAllDone')}
-                  </span>
-                  {studentAvg !== null && (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
-                        {t('courseWs.statGrade', { score: studentAvg })}
-                      </span>
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span>·</span>
-                  <span className="font-mono-tabular">
-                    {t('courseWs.statStudents', { count: course.enrolledCount })}
-                  </span>
-                  {classAvg !== null && (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
-                        {t('courseWs.statAvg', { score: classAvg })}
-                      </span>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+      {/* 1. Course name and the few actions that belong to the whole course */}
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5 min-w-0">
+        <BackButton fallback={{ view: 'kelas' }} variant="icon" />
+        {/* On phones the lecturer's three buttons need their own line; the student's one does not */}
+        <div className={`min-w-0 sm:flex-1 ${role === 'dosen' ? 'flex-[1_0_calc(100%-3.75rem)]' : 'flex-1'}`}>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-ink)] leading-tight">
+            {course.title}
+          </h1>
+          <p className="mt-0.5 text-xs text-[var(--text-ink-3)] tabular-nums">
+            {[
+              course.code,
+              formatCourseTerm(course, academicTerms),
+              ownClassName ? t('sections.label', { name: ownClassName }) : null,
+              role === 'dosen' ? t('courseWs.statStudents', { count: course.enrolledCount }) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
         </div>
 
-        {/* Right Contextual Actions */}
-        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full sm:shrink-0">
-          {role === 'dosen' && (
-            <>
-              <button
-                type="button"
-                onClick={() => navigate({ view: 'rps', courseId: course.id })}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>{t('courseWs.rpsButton')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAiLimitsOpen(true)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{t('courseWs.aiButton')}</span>
-              </button>
-            </>
-          )}
-
-          {role === 'mahasiswa' && primaryAction.kind !== 'practice' && (
+        <div className="ml-auto flex items-center gap-2">
+          {(role === 'dosen' || courseAnnouncements.length > 0) && (
             <button
               type="button"
-              onClick={() => navigate({ view: 'latihan', courseId: course.id })}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
+              aria-label={
+                unreadAnnouncements > 0
+                  ? t('courseWs.announcementsUnread', { count: unreadAnnouncements })
+                  : t('courseWs.announcementsBtn')
+              }
+              title={t('courseWs.announcementsBtn')}
+              onClick={() => setAnnouncements('list')}
+              className={ICON_BUTTON}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{t('courseWs.selfPractice')}</span>
+              <Megaphone className="w-4 h-4" aria-hidden="true" />
+              {unreadAnnouncements > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[var(--brand-action)] text-white text-[10px] leading-4 font-semibold text-center">
+                  {unreadAnnouncements}
+                </span>
+              )}
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handlePrimaryAction}
-            className={`inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap flex-1 sm:flex-initial ${
-              primaryAction.kind === 'join_live' || primaryAction.kind === 'monitor_live'
-                ? 'bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] text-[var(--on-success-solid)]'
-                : 'bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white'
-            }`}
-          >
-            {(primaryAction.kind === 'join_live' || primaryAction.kind === 'monitor_live') && (
-              <Radio className="w-4 h-4 shrink-0" />
-            )}
-            {primaryAction.kind === 'continue_lesson' && <Play className="w-3.5 h-3.5 shrink-0" />}
-            {primaryAction.kind === 'practice' && <Sparkles className="w-3.5 h-3.5 shrink-0" />}
-            {primaryAction.kind === 'grade_queue' && (
-              <ClipboardCheck className="w-4 h-4 shrink-0" />
-            )}
-            {primaryAction.kind === 'add_lesson' && <Plus className="w-4 h-4 shrink-0" />}
-            <span>
-              {primaryAction.kind === 'join_live'
-                ? t('courseWs.ctaJoinLive')
-                : primaryAction.kind === 'monitor_live'
-                ? t('courseWs.ctaMonitorLive')
-                : primaryAction.kind === 'continue_lesson'
-                ? t('courseWs.ctaContinueWeek', { week: primaryAction.week })
-                : primaryAction.kind === 'practice'
-                ? t('courseWs.selfPractice')
-                : primaryAction.kind === 'grade_queue'
-                ? t('courseWs.ctaGradeCount', { count: primaryAction.count })
-                : t('courseOv.addLesson')}
-            </span>
-          </button>
+          {role === 'dosen' && (
+            <>
+              <HeaderMenu
+                label={t('courseWs.moreMenu')}
+                className={ICON_BUTTON}
+                items={[
+                  {
+                    icon: ClipboardList,
+                    label: t('courseWs.rpsButton'),
+                    onSelect: () => navigate({ view: 'rps', courseId: course.id }),
+                  },
+                  { icon: Sparkles, label: t('courseWs.aiButton'), onSelect: () => setAiLimitsOpen(true) },
+                  {
+                    icon: CalendarClock,
+                    label: t('courseWs.classSchedule'),
+                    onSelect: () => setWeeklyScheduleOpen(true),
+                  },
+                ]}
+              >
+                <Ellipsis className="w-4 h-4" aria-hidden="true" />
+              </HeaderMenu>
+              <HeaderMenu
+                label={t('courseWs.addMenu')}
+                className="inline-flex items-center gap-1.5 h-11 sm:h-10 px-4 rounded-xl bg-[var(--brand-action)] text-white text-sm font-semibold hover:bg-[var(--brand-action-hover)] transition-colors whitespace-nowrap"
+                items={[
+                  {
+                    icon: FileText,
+                    label: t('courseWs.addLesson'),
+                    onSelect: () => openInMateri(() => setAddLessonSignal((n) => n + 1)),
+                  },
+                  {
+                    icon: Radio,
+                    label: t('courseWs.addLive'),
+                    onSelect: () => openInMateri(() => setScheduleLiveOpen(true)),
+                  },
+                  {
+                    icon: Megaphone,
+                    label: t('courseWs.announcementsBtn'),
+                    onSelect: () => setAnnouncements('compose'),
+                  },
+                ]}
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                {t('courseWs.addMenu')}
+              </HeaderMenu>
+            </>
+          )}
         </div>
       </header>
 
@@ -379,12 +384,12 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             >
               <span>{t(tab.labelKey)}</span>
               {tab.countBadge !== undefined && (
-                <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-ink-3)]">
+                <span className="tabular-nums text-[11px] font-semibold text-[var(--text-ink-3)]">
                   {tab.countBadge}
                 </span>
               )}
               {tab.liveBadge && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold text-[var(--semantic-success)]">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--semantic-success)]">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)] animate-pulse" />
                   LIVE
                 </span>
@@ -409,6 +414,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             course={course}
             addLessonSignal={addLessonSignal}
             initialSectionId={sectionId}
+            classSections={classSections}
+            scheduleLiveOpen={scheduleLiveOpen}
+            onCloseScheduleLive={() => setScheduleLiveOpen(false)}
           />
         )}
         {activeTab === 'tugas' && <CourseAssignmentsTab course={course} />}
@@ -421,12 +429,29 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         {activeTab === 'audit' && role === 'dosen' && <CourseAuditTab course={course} />}
       </div>
 
+      <CourseAnnouncementsModal
+        course={course}
+        announcements={courseAnnouncements}
+        open={announcements !== 'closed'}
+        startComposerOpen={announcements === 'compose'}
+        onClose={() => setAnnouncements('closed')}
+      />
+
       {role === 'dosen' && (
-        <CourseAiLimitsModal
-          course={course}
-          open={aiLimitsOpen}
-          onClose={() => setAiLimitsOpen(false)}
-        />
+        <>
+          <CourseAiLimitsModal
+            course={course}
+            open={aiLimitsOpen}
+            onClose={() => setAiLimitsOpen(false)}
+          />
+          <WeeklyScheduleModal
+            course={course}
+            open={weeklyScheduleOpen}
+            onClose={() => setWeeklyScheduleOpen(false)}
+            classSections={classSections}
+            onSectionsUpdated={setClassSectionsListing}
+          />
+        </>
       )}
     </div>
   );
