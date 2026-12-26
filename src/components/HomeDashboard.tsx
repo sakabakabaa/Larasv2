@@ -25,6 +25,8 @@ import {
   getHomeIsoDate,
   type HomeCountdownPhase,
 } from '../shared/homeCountdown';
+import { diffDaysIso } from '../shared/academicSchedule';
+import { getOpenRevisionRequest } from '../shared/submissionRevisions';
 import {
   pickLecturerAction,
   pickStudentAction,
@@ -166,6 +168,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
+  // Today is the real Jakarta date from `now`, not the seed TODAY_ISO.
+  const realTodayIso = getHomeIsoDate(now);
 
   // My Tasks state
   const [taskFilter, setTaskFilter] = useState<'all' | 'pending' | 'done'>('pending');
@@ -215,7 +219,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
         }),
     [liveSessions]
   );
-  // Prefer a class that has not ended yet; fall back to the latest one so the card still shows "Class ended".
+  // Prefer a class that has not ended yet; only keep an ended class if it was scheduled today.
   const nextLiveClass = useMemo(() => {
     const notEnded = activeLiveSessions.filter(
       (s) =>
@@ -230,8 +234,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
           },
         }).phase !== 'ended'
     );
-    return notEnded[0] ?? activeLiveSessions[activeLiveSessions.length - 1];
-  }, [activeLiveSessions, now]);
+    if (notEnded.length > 0) return notEnded[0];
+    const endedToday = activeLiveSessions.filter((s) => s.scheduledDate === realTodayIso);
+    return endedToday[endedToday.length - 1];
+  }, [activeLiveSessions, now, realTodayIso]);
   const primaryCourse = courses[0];
   /** Opens a tab of the first course, or the course list when there is no course yet. */
   const openPrimaryCourse = (
@@ -246,6 +252,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   );
 
   const gradingQueue = getNeedsGradingQueue();
+  const toGradeCount = useMemo(
+    () => gradingQueue.filter((s) => s.status === 'submitted').length,
+    [gradingQueue]
+  );
+  const unsharedGradeCount = useMemo(
+    () => gradingQueue.filter((s) => s.status === 'graded' && !s.released).length,
+    [gradingQueue]
+  );
   const liveGradingSummary = useMemo(
     () => (role === 'dosen' ? summarizeLecturerLiveSessions(liveSessions) : null),
     [role, liveSessions]
@@ -254,39 +268,75 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   const upcomingAssignments = useMemo(
     () =>
       assignments
-        .map((asg) => ({ asg, sub: getStudentSubmission(asg.id) }))
-        .filter(({ sub }) => !sub || sub.status === 'not_started' || sub.status === 'missing')
-        .sort((a, b) => a.asg.dueDate.localeCompare(b.asg.dueDate)),
-    [assignments, getStudentSubmission]
+        .filter((asg) => role !== 'mahasiswa' || asg.published)
+        .map((asg) => {
+          const sub = getStudentSubmission(asg.id);
+          const hasRevision = Boolean(sub && getOpenRevisionRequest(sub));
+          return { asg, sub, hasRevision };
+        })
+        .filter(
+          ({ sub, hasRevision }) =>
+            hasRevision || !sub || sub.status === 'not_started' || sub.status === 'missing'
+        )
+        .sort((a, b) => {
+          if (a.hasRevision !== b.hasRevision) return a.hasRevision ? -1 : 1;
+          return a.asg.dueDate.localeCompare(b.asg.dueDate);
+        }),
+    [assignments, getStudentSubmission, role]
   );
 
-  const urgentAssignment = upcomingAssignments[0]?.asg;
+  const urgentAssignmentItem = upcomingAssignments[0];
+  const urgentAssignment = urgentAssignmentItem?.asg;
 
-  // Build unified My Tasks list (live course lessons + custom tasks)
+  // Build unified My Tasks list:
+  // - Students see real open/late/revision assignments first, plus personal custom tasks.
+  // - Lecturers keep lesson prep items plus personal custom tasks.
   const unifiedTasks = useMemo(() => {
-    const lessonTasks = lessons.slice(0, 5).map((l) => {
-      const c = getCourseById(l.courseId);
-      return {
-        id: l.id,
-        kind: 'lesson' as const,
-        title: l.title,
-        subtitle: c
-          ? `${c.code} · ${t('homeDash.weekLabel', { week: l.week })}`
-          : t('homeDash.weekLabel', { week: l.week }),
-        done: l.completed,
-        courseId: l.courseId,
-      };
-    });
+    const primaryItems =
+      role === 'mahasiswa'
+        ? upcomingAssignments.slice(0, 6).map(({ asg, hasRevision }) => {
+            const c = getCourseById(asg.courseId);
+            const lateDays = diffDaysIso(asg.dueDate, realTodayIso);
+            const stateText = hasRevision
+              ? t('homeDash.hero.revisionDue')
+              : lateDays > 0
+              ? t('homeDash.hero.daysLate', { count: lateDays })
+              : t('homeDash.dueAt', { time: asg.dueTime });
+            return {
+              id: asg.id,
+              kind: 'assignment' as const,
+              title: asg.title,
+              subtitle: c ? `${c.code} · ${stateText}` : stateText,
+              done: false,
+              urgent: hasRevision || lateDays > 0,
+              courseId: asg.courseId,
+            };
+          })
+        : lessons.slice(0, 5).map((l) => {
+            const c = getCourseById(l.courseId);
+            return {
+              id: l.id,
+              kind: 'lesson' as const,
+              title: l.title,
+              subtitle: c
+                ? `${c.code} · ${t('homeDash.weekLabel', { week: l.week })}`
+                : t('homeDash.weekLabel', { week: l.week }),
+              done: l.completed,
+              urgent: false,
+              courseId: l.courseId,
+            };
+          });
     const extras = customTasks.map((ct) => ({
       id: ct.id,
       kind: 'custom' as const,
       title: ct.title,
       subtitle: t('homeDash.personalTask'),
       done: ct.done,
+      urgent: false,
       courseId: undefined,
     }));
-    return [...lessonTasks, ...extras];
-  }, [lessons, customTasks, getCourseById, t]);
+    return [...primaryItems, ...extras];
+  }, [role, upcomingAssignments, lessons, customTasks, getCourseById, t, realTodayIso]);
 
   const filteredTasks = useMemo(() => {
     if (taskFilter === 'pending') return unifiedTasks.filter((t) => !t.done);
@@ -295,6 +345,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   }, [unifiedTasks, taskFilter]);
 
   const handleToggleTask = (item: (typeof unifiedTasks)[number]) => {
+    if (item.kind === 'assignment') {
+      if (item.courseId) {
+        navigate({ view: 'assignment', courseId: item.courseId, assignmentId: item.id });
+      }
+      return;
+    }
     if (item.kind === 'lesson') {
       toggleLessonComplete(item.id);
     } else {
@@ -392,8 +448,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     if (selectedDay !== null) {
       return monthEvents.filter((e) => e.day === selectedDay);
     }
-    return monthEvents.slice(0, 4);
-  }, [monthEvents, selectedDay]);
+    return monthEvents.filter((e) => e.dateIso >= realTodayIso).slice(0, 4);
+  }, [monthEvents, selectedDay, realTodayIso]);
 
   const calendarCells = useMemo(() => {
     const firstDayOfWeek = new Date(calYear, calMonth, 1).getDay();
@@ -462,27 +518,45 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     }
     let graded = 0;
     let submitted = 0;
+    let late = 0;
     let upcoming = 0;
     for (const asg of assignments) {
+      if (!asg.published) continue;
       const sub = getStudentSubmission(asg.id);
-      if (sub?.status === 'graded') graded += 1;
-      else if (sub?.status === 'submitted') submitted += 1;
-      else upcoming += 1;
+      const hasRevision = Boolean(sub && getOpenRevisionRequest(sub));
+      if (hasRevision) {
+        late += 1;
+      } else if (sub?.status === 'graded') {
+        graded += 1;
+      } else if (sub?.status === 'submitted') {
+        submitted += 1;
+      } else if (sub?.status === 'missing' || asg.dueDate < realTodayIso) {
+        late += 1;
+      } else {
+        upcoming += 1;
+      }
     }
-    const total = Math.max(1, assignments.length);
+    const publishedTotal = graded + submitted + late + upcoming;
+    const total = Math.max(1, publishedTotal);
     const done = graded + submitted;
+    const segments = [
+      { label: t('homeDash.seg.graded'), count: graded, color: 'var(--semantic-success)' },
+      { label: t('homeDash.seg.submitted'), count: submitted, color: 'var(--semantic-accent)' },
+      ...(late > 0
+        ? [{ label: t('homeDash.seg.late'), count: late, color: 'var(--semantic-danger, var(--brand-action))' }]
+        : []),
+      ...(upcoming > 0 || late === 0
+        ? [{ label: t('homeDash.seg.upcoming'), count: upcoming, color: 'var(--semantic-warning)' }]
+        : []),
+    ];
     return {
       primaryCount: done,
       total,
       centerLabel: `${done} of ${total}`,
       centerSub: t('homeDash.seg.centerDone'),
-      segments: [
-        { label: t('homeDash.seg.graded'), count: graded, color: 'var(--semantic-success)' },
-        { label: t('homeDash.seg.submitted'), count: submitted, color: 'var(--semantic-accent)' },
-        { label: t('homeDash.seg.upcoming'), count: upcoming, color: 'var(--semantic-warning)' },
-      ],
+      segments,
     };
-  }, [role, submissions, assignments, getStudentSubmission, t]);
+  }, [role, submissions, assignments, getStudentSubmission, t, realTodayIso]);
 
   // Quick-Action 2x4 tiles
   const nextIncompleteLesson = lessons.find((l) => !l.completed) ?? lessons[0];
@@ -656,35 +730,72 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     ? formatHMS(Math.ceil(countdown.targetMs / 1000))
     : { hhmm: '--:--', ss: '--' };
   const heroTimeText = `${heroTime.hhmm}:${heroTime.ss}`;
-  const heroCourse = nextLiveClass ? getCourseById(nextLiveClass.courseId) : primaryCourse;
-  const heroSubtitle = role === 'dosen'
-    ? nextLiveClass
-      ? t('homeDash.nextClass', {
-          title: nextLiveClass.title,
-          present: Object.keys(nextLiveClass.attempts).length,
-          total: students.length,
-        })
-      : t('homeDash.lecturerQueue', { grading: gradingQueue.length, drafts: pendingDrafts.length })
-    : nextLiveClass
-    ? t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
-        time: heroTimeText,
-        course: heroCourse?.title ?? t('homeDash.liveClassFallback'),
-      })
+  const heroCourse = nextLiveClass
+    ? getCourseById(nextLiveClass.courseId)
     : urgentAssignment
-    ? hasCountdown
-      ? t('homeDash.dueIn', { time: heroTimeText, title: urgentAssignment.title })
-      : t('homeDash.dueSoon', { title: urgentAssignment.title })
-    : t('homeDash.allDone');
+    ? getCourseById(urgentAssignment.courseId)
+    : primaryCourse;
+  const urgentLateDays = urgentAssignment ? diffDaysIso(urgentAssignment.dueDate, realTodayIso) : 0;
+  const urgentIsRevision = Boolean(urgentAssignmentItem?.hasRevision);
+  const heroHeadline = (() => {
+    if (role === 'dosen') {
+      if (nextLiveClass && hasCountdown) return heroTimeText;
+      if (gradingQueue.length > 0) return String(toGradeCount > 0 ? toGradeCount : gradingQueue.length);
+      return t('homeDash.hero.noClassToday');
+    }
+    if (studentClassOpen && hasCountdown) return heroTimeText;
+    if (urgentAssignment) {
+      if (urgentIsRevision) return t('homeDash.hero.revisionDue');
+      if (urgentLateDays > 0) return t('homeDash.hero.daysLate', { count: urgentLateDays });
+      if (hasCountdown) return heroTimeText;
+    }
+    if (hasCountdown) return heroTimeText;
+    return t('homeDash.allDone');
+  })();
+  const heroHeadlineIsClock =
+    (role === 'dosen' && Boolean(nextLiveClass) && hasCountdown) ||
+    (role === 'mahasiswa' && studentClassOpen && hasCountdown) ||
+    (role === 'mahasiswa' && Boolean(urgentAssignment) && !urgentIsRevision && urgentLateDays <= 0 && hasCountdown);
+
+  const heroSubtitle =
+    role === 'dosen'
+      ? nextLiveClass
+        ? t('homeDash.nextClass', {
+            title: nextLiveClass.title,
+            present: Object.keys(nextLiveClass.attempts).length,
+            total: students.length,
+          })
+        : gradingQueue.length > 0
+        ? t('homeDash.needsGradingSplit', {
+            toGrade: toGradeCount,
+            unshared: unsharedGradeCount,
+          })
+        : t('homeDash.lecturerQueue', { grading: gradingQueue.length, drafts: pendingDrafts.length })
+      : nextLiveClass && studentClassOpen
+      ? t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
+          time: heroTimeText,
+          course: heroCourse?.title ?? t('homeDash.liveClassFallback'),
+        })
+      : urgentAssignment
+      ? `${heroCourse?.code ? `${heroCourse.code} · ` : ''}${urgentAssignment.title}`
+      : nextLiveClass
+      ? t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
+          time: heroTimeText,
+          course: heroCourse?.title ?? t('homeDash.liveClassFallback'),
+        })
+      : t('homeDash.allDone');
 
   const heroCtaLabel =
     role === 'dosen'
       ? gradingQueue.length > 0
-        ? t('homeDash.cta.grade', { count: gradingQueue.length })
+        ? t('homeDash.cta.grade', { count: toGradeCount > 0 ? toGradeCount : gradingQueue.length })
         : t('homeDash.cta.startClass')
       : studentClassOpen
       ? t('homeDash.cta.joinClass')
       : urgentAssignment
-      ? t('homeDash.cta.hand')
+      ? urgentIsRevision
+        ? t('homeDash.cta.revise')
+        : t('homeDash.cta.hand')
       : t('homeDash.cta.viewCourses');
 
   const handleHeroCta = () => {
@@ -734,16 +845,31 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     [courses, courseFilterId]
   );
 
-  // Course performance bars
+  // Course performance bars — always derived from real grades, never made-up numbers.
   const performanceRows = useMemo(
     () =>
       courses.map((c) => {
-        const avg = getCourseStudentAverage(c.id);
         const prog = getCourseProgress(c.id);
-        const score =
-          role === 'dosen'
-            ? Math.max(68, Math.min(96, 76 + (c.sections.length * 4) % 19))
-            : avg ?? prog.percent;
+        let score: number | null = null;
+        if (role === 'dosen') {
+          const courseAsgMap = new Map(
+            assignments.filter((a) => a.courseId === c.id && a.points > 0).map((a) => [a.id, a.points])
+          );
+          let earned = 0;
+          let possible = 0;
+          for (const sub of submissions) {
+            if (sub.courseId !== c.id || sub.status !== 'graded') continue;
+            const maxPts = courseAsgMap.get(sub.assignmentId);
+            const val = sub.overrideScore ?? sub.score;
+            if (maxPts && typeof val === 'number' && Number.isFinite(val)) {
+              earned += val;
+              possible += maxPts;
+            }
+          }
+          score = possible > 0 ? Math.round((earned / possible) * 100) : null;
+        } else {
+          score = getCourseStudentAverage(c.id);
+        }
         return {
           id: c.id,
           code: c.code,
@@ -753,7 +879,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
           progPct: prog.percent,
         };
       }),
-    [courses, getCourseStudentAverage, getCourseProgress, role]
+    [courses, assignments, submissions, getCourseStudentAverage, getCourseProgress, role]
   );
 
   // SVG Donut Helpers
@@ -883,7 +1009,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     };
   });
   // Today is the real Jakarta date from `now`, not the seed TODAY_ISO. Ended classes sort last.
-  const realTodayIso = getHomeIsoDate(now);
   const mobileTodaysClasses = activeLiveSessions
     .filter((s) => s.scheduledDate === realTodayIso)
     .map((s) => ({
@@ -1300,11 +1425,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                     {t('homeDash.needsGrading')}
                   </p>
                   <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
-                    {t('homeDash.answersWaiting', { count: gradingQueue.length })}
+                    {unsharedGradeCount > 0
+                      ? t('homeDash.needsGradingSplit', {
+                          toGrade: toGradeCount,
+                          unshared: unsharedGradeCount,
+                        })
+                      : t('homeDash.answersWaiting', { count: toGradeCount })}
                   </p>
                 </div>
                 <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] shrink-0">
-                  {gradingQueue.length}
+                  {toGradeCount}
                 </span>
               </button>
             </StaggerItem>
@@ -1450,20 +1580,34 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
           <div className="col-span-12 lg:col-span-4 flex flex-col gap-5 lg:h-[748px]">
             {/* 1. Brand Live Hero Card (static height: 184px) */}
             <section className="relative h-[184px] shrink-0 overflow-hidden rounded-[24px] bg-gradient-to-br from-[var(--brand-900)] via-[var(--brand-700)] to-[var(--brand-action)] text-white p-5 shadow-[0_16px_38px_rgba(127,29,22,0.28)] flex flex-col justify-between">
-              {/* Hero Rute route art covers the whole card; object-cover rescales it to the card height and crops the left edge so the text side stays calm. */}
+              {/* Hero Rute route art covers the whole card; soft left scrim keeps longer headlines crisp. */}
               <img
                 src={heroRouteSrc}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-right"
+                className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-right opacity-85"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[var(--brand-900)]/80 via-[var(--brand-900)]/35 to-transparent"
               />
 
               <div className="relative z-10 flex flex-col justify-between h-full">
                 <div>
-                  <div className="font-mono-tabular text-[32px] font-bold tracking-tight leading-none">
-                    <span>{heroTime.hhmm}</span>
-                    <span className="text-white/55">:{heroTime.ss}</span>
+                  <div
+                    className={`${
+                      heroHeadlineIsClock ? 'font-mono-tabular text-[32px]' : 'text-[26px]'
+                    } font-bold tracking-tight leading-none`}
+                  >
+                    {heroHeadlineIsClock ? (
+                      <>
+                        <span>{heroTime.hhmm}</span>
+                        <span className="text-white/55">:{heroTime.ss}</span>
+                      </>
+                    ) : (
+                      <span>{heroHeadline}</span>
+                    )}
                   </div>
                   <p className="mt-1.5 text-[12.5px] font-medium text-white/85 truncate pr-14">
                     {heroSubtitle}
@@ -1580,32 +1724,57 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                       >
                         <span
                           className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
-                            task.done
+                            task.kind === 'assignment'
+                              ? task.urgent
+                                ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                                : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
+                              : task.done
                               ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                               : 'border-[1.5px] border-[var(--border-strong)] group-hover:border-[var(--brand-action)] bg-[var(--bg-surface)]'
                           }`}
                         >
-                          {task.done && <Check className="w-3 h-3 stroke-[3]" />}
+                          {task.kind === 'assignment' ? (
+                            <FileText className="w-2.5 h-2.5" />
+                          ) : (
+                            task.done && <Check className="w-3 h-3 stroke-[3]" />
+                          )}
                         </span>
-                        <span
-                          className={`text-[13px] truncate ${
-                            task.done
-                              ? 'line-through text-[var(--text-ink-3)]'
-                              : 'text-[var(--text-ink-2)] font-medium'
-                          }`}
-                        >
-                          {task.title}
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block text-[13px] truncate ${
+                              task.done
+                                ? 'line-through text-[var(--text-ink-3)]'
+                                : 'text-[var(--text-ink-2)] font-medium'
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+                          {task.kind === 'assignment' && (
+                            <span
+                              className={`block text-[11px] truncate ${
+                                task.urgent ? 'text-[var(--brand-text)] font-medium' : 'text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              {task.subtitle}
+                            </span>
+                          )}
                         </span>
                       </button>
                       {task.courseId && (
                         <button
                           type="button"
                           onClick={() =>
-                            navigate({
-                              view: 'lesson',
-                              courseId: task.courseId!,
-                              lessonId: task.id,
-                            })
+                            task.kind === 'assignment'
+                              ? navigate({
+                                  view: 'assignment',
+                                  courseId: task.courseId!,
+                                  assignmentId: task.id,
+                                })
+                              : navigate({
+                                  view: 'lesson',
+                                  courseId: task.courseId!,
+                                  lessonId: task.id,
+                                })
                           }
                           className="text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--brand-text)] shrink-0 whitespace-nowrap"
                         >
@@ -1863,7 +2032,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                                 )}
                                 {visibleEvents.length === 0 ? (
                                   <p className="py-3 text-center text-xs text-[var(--semantic-warning)]/80">
-                                    {t('homeDash.noItemsDay')}
+                                    {selectedDay === null
+                                      ? t('homeDash.noUpcomingEvents')
+                                      : t('homeDash.noItemsDay')}
                                   </p>
                                 ) : (
                                   visibleEvents.map((ev, idx) => (
@@ -2169,7 +2340,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
 
               <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1">
                 {performanceRows.map((row) => {
-                  const val = perfPeriod === 'term' ? row.score : row.progPct;
+                  const rawVal = perfPeriod === 'term' ? row.score : row.progPct;
+                  const barVal = rawVal ?? 0;
                   return (
                     <button
                       key={row.id}
@@ -2184,16 +2356,22 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                           {row.code} · {row.title}
                         </span>
                         <span className="font-mono-tabular font-semibold text-[var(--text-ink)] shrink-0">
-                          {val}%
+                          {rawVal === null ? '–' : `${rawVal}%`}
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
                         <div
                           className="h-full rounded-full transition-all duration-300"
                           style={{
-                            width: `${val}%`,
+                            width: `${barVal}%`,
                             backgroundColor:
-                              val >= 85 ? 'var(--semantic-success)' : val >= 70 ? 'var(--brand-action)' : 'var(--semantic-warning)',
+                              rawVal === null
+                                ? 'var(--border-strong)'
+                                : rawVal >= 85
+                                ? 'var(--semantic-success)'
+                                : rawVal >= 70
+                                ? 'var(--brand-action)'
+                                : 'var(--semantic-warning)',
                           }}
                         />
                       </div>

@@ -26,6 +26,7 @@ import { LiveClassList, buildLiveClassListItems } from './LiveClassList';
 import { countTaskStudents } from '../shared/taskClass';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
+import { getOpenRevisionRequest } from '../shared/submissionRevisions';
 import { resolvePenilaianReturnRoute, routeToPath } from '../shared/navigationHistory';
 import { liveGradingRoute } from '../shared/navigation';
 import { summarizeLecturerLiveSessions } from '../shared/liveClassHelpers';
@@ -292,15 +293,16 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
       const sub = getStudentSubmission(asg.id);
       const status = getStudentAssignmentStatus(asg, sub);
+      const hasOpenRevision = Boolean(sub && getOpenRevisionRequest(sub));
       const effectiveScore = sub?.released ? getEffectiveScore(sub) : undefined;
       const isHiddenGraded = Boolean(sub?.status === 'graded' && !sub.released);
-      const done = sub?.status === 'submitted' || sub?.status === 'graded';
+      const done = (sub?.status === 'submitted' || sub?.status === 'graded') && !hasOpenRevision;
       return {
         ...base,
         needsGrading: 0,
         submitted: 0,
         enrolled: 0,
-        attention: !done && daysUntil(todayIso, asg.dueDate) <= 1,
+        attention: hasOpenRevision || (!done && daysUntil(todayIso, asg.dueDate) <= 1),
         done,
         statusLabel: status.label,
         statusTone: status.tone,

@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, RefreshCw, Shield } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { Course } from '../types/lms';
 import { ApiError, AuditEntry, api, toApiError, unwrapResult } from '../data/api';
+import { formatAuditDetails, formatAuditTarget } from '../shared/formatAuditDetails';
 import { downloadTextFile } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 import { Select } from './ui/controls';
 
 export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
   const { role, navigate, pushToast } = useLMS();
-  const t = useT();
+  const { t, formatDate } = useI18n();
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -143,7 +144,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
                 {visibleLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-[var(--bg-surface-2)]/70">
                     <td className="py-3 px-4 font-mono text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
-                      {new Date(log.timestamp).toLocaleString('id-ID', {
+                      {formatDate(new Date(log.timestamp), {
                         month: 'short',
                         day: 'numeric',
                         hour: '2-digit',
@@ -160,9 +161,9 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
                     </td>
                     <td className="py-3 px-4">
                       <p className="font-medium text-[var(--text-ink)]">{log.action}</p>
-                      <p className="text-[var(--text-ink-3)]">{log.target}</p>
+                      <p className="text-[var(--text-ink-3)]">{formatAuditTarget(log.target)}</p>
                     </td>
-                    <td className="py-3 px-4 text-[var(--text-ink-2)]">{log.details}</td>
+                    <td className="py-3 px-4 text-[var(--text-ink-2)]">{formatAuditDetails(log.details)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -15,7 +15,7 @@ import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, Submission } from '../types/lms';
 import type { ClassSection } from '../data/api/types';
 import { useI18n } from '../i18n';
-import { AnimatedAccordion } from './motion';
+import { AnimatedAccordion, AnimatedModal } from './motion';
 import { Select } from './ui/controls';
 import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
 import { useWorkspaceMinWidth } from './workspace/tokens';
@@ -302,27 +302,46 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     return Math.min(16, maxWeek + 1 || 1);
   }, [overviewModel.weeks]);
 
-  // Adding a lesson goes straight to the visual lesson builder (there is no separate pop-up form).
+  // Adding a lesson asks for a title and topic first so one click never creates a live placeholder.
   const [creatingLesson, setCreatingLesson] = useState(false);
+  const [addLessonDraft, setAddLessonDraft] = useState<{
+    week: number;
+    title: string;
+    topic: string;
+  } | null>(null);
   const builderFits = useWorkspaceMinWidth(DESKTOP_ONLY_MIN_WIDTH);
-  const openAddLessonForWeek = async (week: number, topic?: string) => {
+  const openAddLessonForWeek = (week: number, topic?: string) => {
     if (creatingLesson) return;
     if (!builderFits) {
       pushToast(t('courseOv.addLessonDesktopOnly'), 'info');
       return;
     }
+    setAddLessonDraft({
+      week,
+      title: t('courseOv.newLesson.title', { week }),
+      topic: topic?.trim() || t('courseOv.newLesson.topic'),
+    });
+  };
+
+  const confirmAddLesson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addLessonDraft || creatingLesson) return;
+    const title = addLessonDraft.title.trim();
+    const topic = addLessonDraft.topic.trim() || t('courseOv.newLesson.topic');
+    if (!title) return;
     setCreatingLesson(true);
     try {
       const created = await addLesson(course.id, {
-        title: t('courseOv.newLesson.title', { week }),
-        topic: topic?.trim() || t('courseOv.newLesson.topic'),
-        week,
+        title,
+        topic,
+        week: addLessonDraft.week,
         type: 'reading',
         duration: '15 min',
         summary: t('courseOv.newLesson.summary'),
         content: '',
       });
       if (!created) return;
+      setAddLessonDraft(null);
       navigate({ view: 'builder', courseId: course.id, targetType: 'lesson', targetId: created.id });
     } finally {
       setCreatingLesson(false);
@@ -858,6 +877,69 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         fallbackWeek={lessonPlanTarget?.week ?? 1}
         fallbackTitle={lessonPlanTarget?.title ?? ''}
       />
+
+      <AnimatedModal
+        open={addLessonDraft !== null}
+        onBackdropClick={() => {
+          if (!creatingLesson) setAddLessonDraft(null);
+        }}
+        ariaLabelledBy="add-lesson-dialog-title"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl"
+      >
+        <h3 id="add-lesson-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
+          {addLessonDraft ? t('courseOv.addLessonDialog.title', { week: addLessonDraft.week }) : ''}
+        </h3>
+        <form onSubmit={(e) => void confirmAddLesson(e)} className="space-y-3">
+          <div>
+            <label htmlFor="add-lesson-title" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+              {t('courseOv.addLessonDialog.titleLabel')}
+            </label>
+            <input
+              id="add-lesson-title"
+              autoFocus
+              required
+              value={addLessonDraft?.title ?? ''}
+              onChange={(e) =>
+                setAddLessonDraft((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+              }
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-lesson-topic" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+              {t('courseOv.addLessonDialog.topicLabel')}
+            </label>
+            <input
+              id="add-lesson-topic"
+              value={addLessonDraft?.topic ?? ''}
+              onChange={(e) =>
+                setAddLessonDraft((prev) => (prev ? { ...prev, topic: e.target.value } : prev))
+              }
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            />
+          </div>
+          <p className="text-xs text-[var(--text-ink-3)]">
+            {t('courseOv.addLessonDialog.visibleNote')}
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={creatingLesson}
+              onClick={() => setAddLessonDraft(null)}
+              className="px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={creatingLesson || !addLessonDraft?.title.trim()}
+              className="px-3.5 py-2 rounded-lg bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+            >
+              {creatingLesson ? t('common.saving') : t('courseOv.addLessonDialog.confirm')}
+            </button>
+          </div>
+        </form>
+      </AnimatedModal>
     </div>
   );
 };
