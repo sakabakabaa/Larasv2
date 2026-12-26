@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '../../i18n';
 import { DEFAULT_LOADING_DELAY_MS } from '../../shared/loadingDelay';
@@ -15,16 +15,16 @@ export interface LogoLoaderProps {
   mode?: LogoLoaderMode;
   /** Icon sizing: 'sm' (44px inline/drawer), 'md' (76px), 'lg' (104px full-screen). */
   size?: LogoLoaderSize;
-  /** Force full-viewport overlay covering the entire app shell. Default: true unless `embedded` is true. */
+  /** Cover the entire app, sidebar included. Only for app start: anywhere else it looks like a hard blink. */
   fullScreen?: boolean;
-  /** Inline container mode for embedded tabs, cards, drawers, or popovers. */
+  /** Compact container for tabs, cards, drawers, or popovers. Without it the loader fills the page's content area. */
   embedded?: boolean;
   /** Render the subtle pulsing label below the SVG mark. Default: true. */
   showLabel?: boolean;
   /**
    * Anti-flash delay in milliseconds before showing the loader.
-   * Defaults to 0 for full-screen / page loads (avoids double-delay blank gaps)
-   * and 150ms for embedded/inline fetches.
+   * Defaults to 0 for app start and 150ms elsewhere, or 0 when it takes over from
+   * another loader (page code downloaded, now its data loads), so the logo does not flicker.
    */
   delayMs?: number;
   /** Override container min-height class when needed (embedded mode). */
@@ -43,11 +43,15 @@ const SIZE_PX: Record<LogoLoaderSize, number> = {
   lg: 104,
 };
 
+const HANDOVER_MS = 100;
+let shownCount = 0;
+let lastHiddenAt = -Infinity;
+const takesOverFromAnotherLoader = () => shownCount > 0 || Date.now() - lastHiddenAt < HANDOVER_MS;
+
 /**
  * Branded 4-petal animated LARAS logo loader.
- * Full-page loads portal a fixed full-viewport overlay above the entire shell
- * (sidebar, header, mobile nav, impersonation bar). Embedded mode stays inline
- * inside drawers, popovers, cards, and tabs.
+ * Stays inside the content area, so the sidebar and top bar remain visible.
+ * Only `fullScreen` (app start) covers the entire app.
  */
 export const LogoLoader: React.FC<LogoLoaderProps> = ({
   label,
@@ -63,16 +67,25 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
 }) => {
   const t = useT();
   const uid = useId().replace(/:/g, '');
-  const isFullScreen = fullScreen || !embedded;
+  const isFullScreen = fullScreen;
+  const [takesOver] = useState(takesOverFromAnotherLoader);
   const resolvedSize: LogoLoaderSize = size ?? (isFullScreen ? 'lg' : 'sm');
-  const resolvedDelay = delayMs ?? (isFullScreen ? 0 : DEFAULT_LOADING_DELAY_MS);
+  const resolvedDelay = delayMs ?? (isFullScreen || takesOver ? 0 : DEFAULT_LOADING_DELAY_MS);
   const visible = useDelayedLoading(true, resolvedDelay);
+  useEffect(() => {
+    if (!visible) return;
+    shownCount += 1;
+    return () => {
+      shownCount -= 1;
+      lastHiddenAt = Date.now();
+    };
+  }, [visible]);
   const statusLabel = label ?? t('states.loading.default');
 
   const containerClass = isFullScreen
     ? `fixed inset-0 z-[100] w-screen h-dvh bg-[var(--bg-canvas)] text-[var(--text-ink)] hidden lg:flex items-center justify-center p-6 ${className}`
     : `w-full hidden lg:flex items-center justify-center ${
-        minHeightClass ?? 'min-h-[180px] py-8'
+        minHeightClass ?? (embedded ? 'min-h-[180px] py-8' : 'min-h-[50vh]')
       } px-4 ${className}`;
 
   // Below `lg` the logo is replaced by a skeleton (app boot = full shell, pages/embeds = content only).
@@ -122,7 +135,7 @@ export const LogoLoader: React.FC<LogoLoaderProps> = ({
       >
         <span className="sr-only">{statusLabel}</span>
       </div>,
-      false
+      !embedded
     );
   }
 

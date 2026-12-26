@@ -1766,7 +1766,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     );
   }
 
-  // Inline on purpose: the full-screen loader covers the sidebar too, which looks like a hard blink.
   if (!opened && stillOpening) {
     return <LogoLoader embedded label={t('states.loading.penilaian')} minHeightClass="min-h-[50vh]" />;
   }
