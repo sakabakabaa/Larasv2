@@ -254,7 +254,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     className="flex flex-wrap items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <span className="text-xs font-mono text-[var(--text-ink-2)] tabular-nums mr-1">
+                    <span className="text-xs text-[var(--text-ink-2)] tabular-nums mr-1">
                       {t('courseAsg.handedIn', { submitted: submittedCount, total: studentCountOf(asg) })}
                     </span>
                     <button
@@ -364,7 +364,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
             <>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-mono text-[var(--brand-text)]">{t('courseAsg.insightsTitle')}</p>
+                  <p className="text-xs tabular-nums text-[var(--brand-text)]">{t('courseAsg.insightsTitle')}</p>
                   <h3 className="text-base font-semibold text-[var(--text-ink)] mt-0.5">{insightsAsg.title}</h3>
                 </div>
                 <button
@@ -378,15 +378,15 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
               <div className="grid grid-cols-3 gap-2.5 text-center">
                 <div className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
-                  <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">{rate}%</p>
+                  <p className="text-lg font-semibold text-[var(--text-ink)] tabular-nums">{rate}%</p>
                   <p className="text-[11px] text-[var(--text-ink-3)]">{t('courseAsg.submitted')}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/80">
-                  <p className="text-lg font-mono font-semibold text-[var(--semantic-warning)] tabular-nums">{late.length}</p>
+                  <p className="text-lg font-semibold text-[var(--semantic-warning)] tabular-nums">{late.length}</p>
                   <p className="text-[11px] text-[var(--semantic-warning)]">{t('courseAsg.late')}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30/80">
-                  <p className="text-lg font-mono font-semibold text-[var(--semantic-danger)] tabular-nums">{Math.max(0, missing)}</p>
+                  <p className="text-lg font-semibold text-[var(--semantic-danger)] tabular-nums">{Math.max(0, missing)}</p>
                   <p className="text-[11px] text-[var(--semantic-danger)]">{t('courseAsg.missing')}</p>
                 </div>
               </div>

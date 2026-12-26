@@ -65,7 +65,7 @@ export const CourseAnnouncementsModal: React.FC<CourseAnnouncementsModalProps> =
           <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight truncate">
             {t('courseOv.announcements')}
           </h2>
-          <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
+          <span className="tabular-nums text-xs text-[var(--text-ink-3)]">
             {announcements.length}
           </span>
         </div>
@@ -75,10 +75,12 @@ export const CourseAnnouncementsModal: React.FC<CourseAnnouncementsModalProps> =
             <button
               type="button"
               onClick={() => setComposerOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+              aria-label={t('courseOv.postUpdate')}
+              title={t('courseOv.postUpdate')}
+              className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 px-2 sm:px-3 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{t('courseOv.postUpdate')}</span>
+              <span className="hidden sm:inline">{t('courseOv.postUpdate')}</span>
             </button>
           )}
           <button
@@ -141,7 +143,7 @@ export const CourseAnnouncementsModal: React.FC<CourseAnnouncementsModalProps> =
               <article key={a.id} className="py-3.5 first:pt-0 last:pb-0">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="text-sm font-semibold text-[var(--text-ink)]">{a.title}</h3>
-                  <span className="text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                  <span className="text-xs tabular-nums text-[var(--text-ink-3)] shrink-0">
                     {a.postedAt}
                   </span>
                 </div>

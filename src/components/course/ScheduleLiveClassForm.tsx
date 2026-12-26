@@ -189,13 +189,13 @@ export const ScheduleLiveClassForm: React.FC<ScheduleLiveClassFormProps> = ({
               required
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+              className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs tabular-nums bg-[var(--bg-surface)] text-[var(--text-ink)]"
             />
             <TimeField
               required
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+              className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs tabular-nums bg-[var(--bg-surface)] text-[var(--text-ink)]"
             />
           </div>
         </div>
@@ -237,7 +237,7 @@ export const ScheduleLiveClassForm: React.FC<ScheduleLiveClassFormProps> = ({
                 key={preset}
                 type="button"
                 onClick={() => setDurationMinutes(preset)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors ${
+                className={`px-2.5 py-1 rounded-lg text-xs tabular-nums font-semibold border transition-colors ${
                   active
                     ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]'
                     : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
@@ -256,7 +256,7 @@ export const ScheduleLiveClassForm: React.FC<ScheduleLiveClassFormProps> = ({
               aria-label={t('courseLive.durationCustomAria')}
               value={durationMinutes}
               onChange={(e) => setDurationMinutes(Number(e.target.value))}
-              className="w-16 px-2 py-1 rounded-lg border border-[var(--border-strong)] text-xs font-mono-tabular bg-[var(--bg-surface)] text-[var(--text-ink)]"
+              className="w-16 px-2 py-1 rounded-lg border border-[var(--border-strong)] text-xs tabular-nums bg-[var(--bg-surface)] text-[var(--text-ink)]"
             />
             <span className="text-[11px] text-[var(--text-ink-3)]">
               {t('courseLive.minutesUnit')}

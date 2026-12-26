@@ -12,6 +12,7 @@ import {
   parseScheduledStartJakarta,
   type LiveSessionWindowInfo,
 } from './liveClassHelpers';
+import { addDaysIso, isValidIsoDate } from './calendarLayout';
 
 export interface WeeklyModuleGroup {
   week: number;
@@ -322,4 +323,18 @@ export type LecturerLiveAction = 'monitor' | 'results';
 /** What a lecturer can do with a live class: follow it, or see its results once it is over. */
 export function resolveLecturerLiveAction(session: LiveClassSession, now: Date): LecturerLiveAction {
   return computeLiveSessionWindow(session, now).isCompleted ? 'results' : 'monitor';
+}
+
+/**
+ * The lesson "Continue learning" opens: this week's first, then older unfinished ones,
+ * then what comes next.
+ */
+export function pickNextLesson(lessons: readonly Lesson[], currentWeek: number | null): Lesson | null {
+  const unfinished = lessons.filter((l) => !l.completed).sort((a, b) => a.week - b.week);
+  return unfinished.find((l) => l.week === currentWeek) ?? unfinished[0] ?? null;
+}
+
+/** Late, or due today, tomorrow or the day after. Dates are Jakarta calendar days. */
+export function isDueWithinTwoDays(dueDateIso: string, todayIso: string): boolean {
+  return isValidIsoDate(dueDateIso) && dueDateIso <= addDaysIso(todayIso, 2);
 }

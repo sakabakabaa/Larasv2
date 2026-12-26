@@ -280,9 +280,9 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
       panelClassName="w-full max-w-3xl max-h-[88vh] flex flex-col bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] rounded-2xl shadow-xl overflow-hidden"
     >
       {/* Header */}
-      <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs text-[var(--text-ink-3)] font-mono-tabular">
+      <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-[calc(100%-2.75rem)] sm:basis-0">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-ink-3)] tabular-nums">
             <span>{course.code}</span>
             <span>·</span>
             <span>{t('lessonPlan.weekLabel', { week: weekNumber })}</span>
@@ -301,8 +301,9 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-xs">
+        {/* On phones the two tabs get their own line, so the title is not cut off */}
+        <div className="contents sm:flex sm:items-center sm:gap-2 sm:shrink-0">
+          <div className="order-last sm:order-none inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
@@ -326,7 +327,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
             >
               <History className="w-3.5 h-3.5" />
               {t('lessonPlan.tabRevisions')}
-              <span className="font-mono-tabular text-[11px] opacity-80">({revisions.length})</span>
+              <span className="tabular-nums text-[11px] opacity-80">({revisions.length})</span>
             </button>
           </div>
           <button
@@ -372,7 +373,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                     max={1440}
                     value={durationMinutes}
                     onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                    className="w-full px-3 py-2 pr-14 text-sm font-mono-tabular rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+                    className="w-full px-3 py-2 pr-14 text-sm tabular-nums rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--text-ink-3)]">
                     {t('lessonPlan.minutesUnit')}
@@ -400,12 +401,12 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
 
             {/* Activities */}
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1.5">
                 <label className="text-xs font-medium text-[var(--text-ink-2)]">
                   {t('lessonPlan.fieldActivities')}
                 </label>
-                <div className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1 text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="inline-flex items-center gap-1 text-xs tabular-nums whitespace-nowrap text-[var(--text-ink-3)]">
                     <Clock className="w-3.5 h-3.5" />
                     {t('lessonPlan.activityTotalMinutes', {
                       total: totalActivityMinutes,
@@ -415,7 +416,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                   <button
                     type="button"
                     onClick={handleAddActivity}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline"
+                    className="whitespace-nowrap inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     {t('lessonPlan.addActivity')}
@@ -435,9 +436,9 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                         value={act.title}
                         onChange={(e) => handleUpdateActivity(idx, { title: e.target.value })}
                         placeholder={t('lessonPlan.activityTitlePlaceholder')}
-                        className="flex-1 px-2.5 py-1.5 text-sm rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+                        className="min-w-0 flex-1 px-2.5 py-1.5 text-sm rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
                       />
-                      <div className="w-24 relative shrink-0">
+                      <div className="w-20 sm:w-24 relative shrink-0">
                         <input
                           type="number"
                           min={0}
@@ -447,7 +448,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                             handleUpdateActivity(idx, { minutes: Number(e.target.value) })
                           }
                           aria-label={t('lessonPlan.activityMinutesAria')}
-                          className="w-full px-2.5 py-1.5 pr-9 text-sm font-mono-tabular rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+                          className="w-full px-2.5 py-1.5 pr-9 text-sm tabular-nums rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
                         />
                         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-[var(--text-ink-3)]">
                           {t('lessonPlan.minutesShort')}
@@ -503,7 +504,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                         type="button"
                         title={item.label}
                         onClick={() => toggleOutcomeCode(item.code)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-mono-tabular border transition-colors ${
+                        className={`px-2.5 py-1 rounded-lg text-xs tabular-nums border transition-colors ${
                           selected
                             ? 'bg-[var(--brand-action)] text-white border-[var(--brand-action)]'
                             : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50'
@@ -546,7 +547,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                         key={code}
                         type="button"
                         onClick={() => toggleOutcomeCode(code)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono-tabular bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-subtle)]"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs tabular-nums bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-subtle)]"
                       >
                         {code}
                         <X className="w-3 h-3 opacity-60" />
@@ -588,7 +589,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono-tabular text-xs font-semibold text-[var(--text-ink)]">
+                          <span className="tabular-nums text-xs font-semibold text-[var(--text-ink)]">
                             {t('lessonPlan.revisionBadge', { rev: rev.revisionNumber })}
                           </span>
                           {isLatest && (
@@ -660,7 +661,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                           ) : (
                             <ul className="space-y-0.5 text-[var(--text-ink)]">
                               {rev.snapshot.activities.map((a, i) => (
-                                <li key={i} className="font-mono-tabular">
+                                <li key={i} className="tabular-nums">
                                   {a.minutes}m — {a.title}
                                 </li>
                               ))}
@@ -685,7 +686,7 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
                           <p className="font-medium text-[var(--text-ink-2)] mb-1">
                             {t('lessonPlan.fieldOutcomeCodes')}
                           </p>
-                          <p className="font-mono-tabular text-[var(--text-ink)]">
+                          <p className="tabular-nums text-[var(--text-ink)]">
                             {rev.snapshot.outcomeCodes.length > 0
                               ? rev.snapshot.outcomeCodes.join(', ')
                               : '—'}
