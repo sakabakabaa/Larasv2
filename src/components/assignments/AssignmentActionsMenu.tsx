@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { EyeOff, LayoutGrid, MoreVertical, Play, Sparkles, Trash2 } from 'lucide-react';
+import { Ellipsis, EyeOff, LayoutGrid, MoreVertical, Play, Sparkles, Trash2 } from 'lucide-react';
 import type { Assignment } from '../../types/lms';
 import { useLMS } from '../../context/LMSContext';
 import { useT } from '../../i18n';
@@ -19,6 +19,12 @@ export interface AssignmentActionsMenuProps {
   onOpenBuilder?: () => void;
   /** Optional AI Batch Pre-Grade action; shown inside overflow when provided. */
   onPreGradeWithAi?: () => void;
+  /** More actions of the page, listed first. */
+  extraItems?: Array<{
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    onSelect: () => void;
+  }>;
 }
 
 export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
@@ -28,6 +34,7 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
   onDeleted,
   onOpenBuilder,
   onPreGradeWithAi,
+  extraItems = [],
 }) => {
   const { updateAssignmentElements, deleteAssignment, navigate, pushToast } = useLMS();
   const t = useT();
@@ -47,8 +54,8 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     const menuWidth = 244;
-    const extraItems = (onOpenBuilder ? 1 : 0) + (onPreGradeWithAi ? 1 : 0);
-    const estimatedHeight = 148 + extraItems * 54;
+    const tallItems = (onOpenBuilder ? 1 : 0) + (onPreGradeWithAi ? 1 : 0);
+    const estimatedHeight = 148 + tallItems * 54 + extraItems.length * 36;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const openUp = rect.bottom + estimatedHeight > window.innerHeight && rect.top > estimatedHeight;
     const top = openUp
@@ -191,7 +198,11 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
         }}
         className={triggerClass}
       >
-        <MoreVertical className="w-4 h-4" aria-hidden="true" />
+        {variant === 'row' ? (
+          <Ellipsis className="w-4 h-4" aria-hidden="true" />
+        ) : (
+          <MoreVertical className="w-4 h-4" aria-hidden="true" />
+        )}
       </button>
 
       <AnimatedPortalPopover
@@ -203,6 +214,24 @@ export const AssignmentActionsMenu: React.FC<AssignmentActionsMenuProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="fixed z-50 w-[244px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xl"
       >
+            {extraItems.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  item.onSelect();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 min-h-9 rounded-lg text-left text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors disabled:opacity-45"
+              >
+                <item.icon className="w-4 h-4 shrink-0 text-[var(--text-ink-2)]" />
+                {item.label}
+              </button>
+            ))}
+            {extraItems.length > 0 && <div className="my-1 border-t border-[var(--border-subtle)]" />}
+
             {onOpenBuilder && (
               <button
                 type="button"

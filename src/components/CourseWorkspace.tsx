@@ -3,6 +3,7 @@ import {
   CalendarClock,
   ClipboardList,
   Ellipsis,
+  ClipboardCheck,
   FileText,
   Megaphone,
   Plus,
@@ -22,6 +23,8 @@ import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 import { WeeklyScheduleModal } from './course/WeeklyScheduleModal';
 import { useCourseSections } from './course/useCourseSections';
+import { useCreateTaskDraft } from './course/useCreateTaskDraft';
+import { groupStudentTasks } from '../shared/courseTasks';
 import {
   ErrorState,
   ForbiddenState,
@@ -141,7 +144,6 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     workspaceError,
     refreshWorkspace,
     getCourseById,
-    getNeedsGradingQueue,
     navigate,
     goBack,
   } = useLMS();
@@ -165,6 +167,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   }, [courseId]);
 
   const course = getCourseById(courseId);
+  const { createTaskDraft } = useCreateTaskDraft(course);
 
   const courseLiveSessions = useMemo(
     () => liveSessions.filter((s) => s.courseId === courseId),
@@ -176,15 +179,15 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     [allAnnouncements, courseId]
   );
 
+  // Same rules as the Tugas tab, so the number on the tab matches its list
   const studentPendingAssignmentsCount = useMemo(() => {
     if (role !== 'mahasiswa') return 0;
-    const published = assignments.filter((a) => a.courseId === courseId && a.published);
-    return published.filter((asg) => {
-      const sub = submissions.find(
-        (s) => s.assignmentId === asg.id && s.studentId === currentStudent.id
-      );
-      return !sub || (sub.status !== 'submitted' && sub.status !== 'graded');
-    }).length;
+    return groupStudentTasks({
+      tasks: assignments.filter((a) => a.courseId === courseId),
+      submissions,
+      studentId: currentStudent.id,
+      now: new Date(),
+    }).todo.length;
   }, [role, assignments, submissions, courseId, currentStudent.id]);
 
   if (role === 'admin') {
@@ -228,7 +231,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     );
   }
 
-  const queueCount = getNeedsGradingQueue(course.id).length;
+  const queueCount = submissions.filter((s) => s.courseId === course.id && s.status === 'submitted').length;
   const liveCount = courseLiveSessions.filter(
     (s) => computeLiveSessionWindow(s, new Date(), displayLocale).classWindowOpen
   ).length;
@@ -327,6 +330,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                     icon: FileText,
                     label: t('courseWs.addLesson'),
                     onSelect: () => openInMateri(() => setAddLessonSignal((n) => n + 1)),
+                  },
+                  {
+                    icon: ClipboardCheck,
+                    label: t('courseWs.addTask'),
+                    onSelect: () => void createTaskDraft(),
                   },
                   {
                     icon: Radio,

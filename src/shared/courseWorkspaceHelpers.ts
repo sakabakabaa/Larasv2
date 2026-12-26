@@ -167,7 +167,7 @@ export function getDefaultExpandedWeeks(
   return [firstWithLessons ? firstWithLessons.week : groups[0].week];
 }
 
-function parseAssignmentDueMs(assignment: Pick<Assignment, 'dueDate' | 'dueTime'>): number | null {
+export function parseAssignmentDueMs(assignment: Pick<Assignment, 'dueDate' | 'dueTime'>): number | null {
   const withTime = parseScheduledStartJakarta(assignment.dueDate, assignment.dueTime || '23:59');
   if (withTime) return withTime.getTime();
   const endOfDay = parseScheduledStartJakarta(assignment.dueDate, '23:59');
