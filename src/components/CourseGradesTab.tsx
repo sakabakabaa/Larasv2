@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
+import type { CourseSectionsListing } from '../data/api/types';
 import { useLMS } from '../context/LMSContext';
 import { Course } from '../types/lms';
 import { buildCourseGradebook, courseForClass } from '../shared/gradebook';
@@ -7,7 +8,10 @@ import { DesktopOnlyGate } from './workspace';
 import { PenilaianWorkspace } from './penilaian';
 import { GradebookStudentView } from './gradebook/GradebookStudentView';
 
-export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
+export const CourseGradesTab: React.FC<{ course: Course; knownSections?: CourseSectionsListing }> = ({
+  course,
+  knownSections,
+}) => {
   const {
     role,
     assignments,
@@ -123,7 +127,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
       name={t('workspace.desktopOnly.namePenilaian')}
       backFallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
     >
-      <PenilaianWorkspace embeddedCourseId={course.id} />
+      <PenilaianWorkspace embeddedCourseId={course.id} knownSections={knownSections} />
     </DesktopOnlyGate>
   );
 };

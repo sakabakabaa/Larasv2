@@ -613,7 +613,7 @@ const AppShell: React.FC = () => {
           </div>
         </header>
 
-        <main className={`relative z-10 flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-[var(--mobile-dock-h)] lg:pb-0 flex flex-col' : 'pb-[calc(var(--mobile-dock-h)+20px)] lg:pb-10'}`}>
+        <main data-app-main className={`relative z-10 flex-1 min-w-0 max-w-full ${route.view === 'jadwal' || route.view === 'asisten' ? 'pb-[var(--mobile-dock-h)] lg:pb-0 flex flex-col' : 'pb-[calc(var(--mobile-dock-h)+20px)] lg:pb-10'}`}>
           {route.view !== 'asisten' && <BreadcrumbBar />}
           {sessionExpired && route.view !== 'live_class' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
